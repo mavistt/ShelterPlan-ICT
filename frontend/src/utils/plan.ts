@@ -44,6 +44,10 @@ export function isAssessTurn(turn: TurnEnvelope): boolean {
   return turn.status === 'SUCCEEDED' && (turn.task_type === 'assess' || turn.intent === 'assess')
 }
 
+export function isStressTurn(turn: TurnEnvelope): boolean {
+  return turn.status === 'SUCCEEDED' && (turn.task_type === 'stress_test' || turn.intent === 'stress_test')
+}
+
 export function isRecoveryTurn(turn: TurnEnvelope): boolean {
   return turn.status === 'SUCCEEDED'
     && (turn.task_type === 'disaster_recovery' || Boolean(turn.composite?.comparison))
@@ -96,6 +100,15 @@ export function buildAssessPrompt(
   demandRatio: number = DEFAULT_DEMAND_RATIO,
 ): string {
   return `评估${town}当前避难服务覆盖情况，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟。`
+}
+
+export function buildStressPrompt(
+  town: string,
+  damagedIds: string[],
+  walkMin: number = DEFAULT_WALK_MIN,
+  demandRatio: number = DEFAULT_DEMAND_RATIO,
+): string {
+  return `请对${town}执行受灾压力测试：停用场所 ${damagedIds.join('、')}，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟。`
 }
 
 export function buildRecoveryPrompt(

@@ -128,6 +128,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       sessionId: null,
       messages: [],
       page: 'plan',
+      planTab: 'assess',
       evidenceOpen: false,
       stressedShelterIds: [],
       recoveryPlan: null,
@@ -143,7 +144,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>)
   }
 
-  it('shows a simple two-page layout with three guided steps and no developer clutter', async () => {
+  it('shows a clean two-page layout with three standalone function tabs and no developer clutter', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const result = mockFetch(String(input), init)
       return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
@@ -153,23 +154,45 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(await screen.findByRole('tab', { name: '① 规划' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '② 效果' })).toBeInTheDocument()
     expect(screen.getByTestId('map-view')).toHaveTextContent('石岐街道')
-    expect(screen.getByText('看现状')).toBeInTheDocument()
-    expect(screen.getByText('模拟受灾')).toBeInTheDocument()
-    expect(screen.getByText('一键恢复')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '现状评估' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '受灾模拟' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '恢复规划' })).toBeInTheDocument()
     expect(screen.queryByText('DEMO ONLY')).not.toBeInTheDocument()
     expect(screen.queryByText(/敏感性/)).not.toBeInTheDocument()
     expect(screen.queryByText(/data_version|shelterplan_module_a/)).not.toBeInTheDocument()
     await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/c/v1/sessions', expect.objectContaining({ method: 'POST' })))
   })
 
-  it('lets a first-time user pick a damaged shelter and submit a one-click recovery request', async () => {
+  it('runs standalone recovery directly from the 恢复规划 tab with collapsible candidates', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/c/v1/sessions/session-test/reset' && init?.method === 'POST') {
         return new Response(JSON.stringify({ session_id: 'session-test', region_id: 'shiqi', data_version: regionMetadata.data_version, data_status: 'DEMO_ONLY' }), { status: 200 })
       }
       if (url === '/api/c/v1/sessions/session-test/turns' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { text: string }
+        if (body.text.includes('覆盖情况')) {
+          return new Response(JSON.stringify({
+            turn_id: 't-base',
+            session_id: 'session-test',
+            status: 'SUCCEEDED',
+            task_type: 'assess',
+            result_id: 'res-base',
+            user_text: body.text,
+            metrics: { served_demand: 11958, total_demand: 120343, coverage_ratio: 0.099 },
+          }), { status: 200 })
+        }
         return new Response(JSON.stringify({ turn_id: 't-1', session_id: 'session-test', status: 'RUNNING' }), { status: 200 })
+      }
+      if (url.startsWith('/api/c/v1/results/res-base/layers')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-base',
+          variant: 'auto',
+          layers: [{ layer_id: 'shelter_utilization', variant: 'auto', kind: 'table', rows: [{ shelter_id: 'zs_7c10257791', load_persons: 4800, utilization: 0.6 }] }],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
       }
       if (url === '/api/c/v1/turns/t-1') {
         return new Response(JSON.stringify({ turn_id: 't-1', session_id: 'session-test', status: 'NEEDS_CLARIFICATION', clarification: { question: '请补充预算' } }), { status: 200 })
@@ -180,10 +203,18 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     vi.stubGlobal('fetch', fetchMock)
     renderApp()
 
-    fireEvent.click(await screen.findByRole('button', { name: /模拟受灾/ }))
-    fireEvent.click(await screen.findByRole('button', { name: /帮我选一处/ }))
+    fireEvent.click(await screen.findByRole('tab', { name: '恢复规划' }))
+    const pickBtn = screen.getByRole('button', { name: /选负载最高的一处/ })
+    await waitFor(() => expect(pickBtn).not.toBeDisabled())
+    fireEvent.click(pickBtn)
     expect(await screen.findByText('中山市实验小学')).toBeInTheDocument()
-    expect(screen.getByText('附近可扩容场所')).toBeInTheDocument()
+
+    // Candidates stay collapsed until expanded
+    const candToggle = screen.getByRole('button', { name: /查看候选场所/ })
+    expect(candToggle).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(candToggle)
+    expect(candToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('中山市华侨中学高中部')).toBeInTheDocument()
 
     const runButton = screen.getByRole('button', { name: '生成恢复方案' })
     await waitFor(() => expect(runButton).not.toBeDisabled())
@@ -194,6 +225,63 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       expect.objectContaining({ method: 'POST', body: expect.stringContaining('停用场所 zs_7c10257791') }),
     ))
     expect(await screen.findByText('请补充预算')).toBeInTheDocument()
+  })
+
+  it('runs standalone damage simulation from a fresh load by auto-computing baseline first', async () => {
+    const submitted: string[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/c/v1/sessions/session-test/reset' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ session_id: 'session-test', region_id: 'shiqi', data_version: regionMetadata.data_version, data_status: 'DEMO_ONLY' }), { status: 200 })
+      }
+      if (url === '/api/c/v1/sessions/session-test/turns' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { text: string }
+        submitted.push(body.text)
+        if (body.text.includes('压力测试')) {
+          return new Response(JSON.stringify({
+            turn_id: 't-stress',
+            session_id: 'session-test',
+            status: 'SUCCEEDED',
+            task_type: 'stress_test',
+            user_text: body.text,
+            metrics: { served_demand: 9339, total_demand: 120343, coverage_ratio: 0.078 },
+          }), { status: 200 })
+        }
+        return new Response(JSON.stringify({
+          turn_id: 't-base',
+          session_id: 'session-test',
+          status: 'SUCCEEDED',
+          task_type: 'assess',
+          result_id: 'res-base',
+          user_text: body.text,
+          metrics: { served_demand: 11958, total_demand: 120343, coverage_ratio: 0.099 },
+        }), { status: 200 })
+      }
+      if (url.startsWith('/api/c/v1/results/')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-base',
+          variant: 'auto',
+          layers: [{ layer_id: 'shelter_utilization', variant: 'auto', kind: 'table', rows: [{ shelter_id: 'zs_7c10257791', load_persons: 4800, utilization: 0.6 }] }],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp()
+
+    fireEvent.click(await screen.findByRole('tab', { name: '受灾模拟' }))
+    const simBtn = screen.getByRole('button', { name: '开始受灾模拟' })
+    await waitFor(() => expect(simBtn).not.toBeDisabled())
+    fireEvent.click(simBtn)
+
+    await waitFor(() => expect(submitted.length).toBe(2))
+    expect(submitted[0]).toContain('评估石岐街道当前避难服务覆盖情况')
+    expect(submitted[1]).toContain('压力测试：停用场所 zs_7c10257791')
+    expect(await screen.findByText('−2,619 人')).toBeInTheDocument()
   })
 
   it('lets the user customize walk time and demand ratio and passes them in the assessment prompt', async () => {
@@ -219,9 +307,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     vi.stubGlobal('fetch', fetchMock)
     renderApp()
 
-    const condBtn = await screen.findByRole('button', { name: /分析条件/ })
-    fireEvent.click(condBtn)
-    fireEvent.click(screen.getByRole('radio', { name: /20 分钟/ }))
+    fireEvent.click(await screen.findByRole('radio', { name: /20 分钟/ }))
     fireEvent.change(screen.getByRole('slider', { name: '需求比例' }), { target: { value: '25' } })
 
     const startBtn = screen.getByRole('button', { name: '开始评估' })
@@ -237,6 +323,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     ))
     expect(useWorkspace.getState().walkMin).toBe(20)
     expect(useWorkspace.getState().demandRatio).toBe(0.25)
+    expect(await screen.findByText('12.3%')).toBeInTheDocument()
   })
 
   it('starts demo mode from the top bar and cancels cleanly on Escape', async () => {
@@ -261,7 +348,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     await waitFor(() => expect(demoBtn).not.toBeDisabled())
     fireEvent.click(demoBtn)
 
-    expect(await screen.findByRole('status')).toHaveTextContent(/01 看现状/)
+    expect(await screen.findByRole('status')).toHaveTextContent(/现状评估/)
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
   })
@@ -315,7 +402,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(screen.getByText('2/2 项校验通过')).toBeInTheDocument()
     expect(screen.getByText('中山市华侨中学高中部')).toBeInTheDocument()
     expect(screen.getByText(/全局优化多服务/)).toBeInTheDocument()
-    expect(screen.getByText('为什么要用结构化流程？')).toBeInTheDocument()
+    expect(screen.getByText('AI 助手可靠性（离线测试）')).toBeInTheDocument()
   })
 
   it('keeps Xiaolan viewable but does not open a planning session when admission is disabled', async () => {

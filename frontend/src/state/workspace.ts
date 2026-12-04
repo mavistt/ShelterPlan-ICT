@@ -10,6 +10,7 @@ export type WorkspaceMessage = {
 }
 
 export type AppPage = 'plan' | 'results'
+export type PlanTab = 'assess' | 'damage' | 'recover'
 export type BudgetId = 'low' | 'mid' | 'high'
 export type WalkMin = 10 | 15 | 20 | 30
 
@@ -48,6 +49,7 @@ export type WorkspaceState = {
   walkMin: number
   demandRatio: number
   budgetId: BudgetId
+  planTab: PlanTab
   // Map-First UI state
   activeMode: TaskMode
   drawerOpen: boolean
@@ -74,6 +76,7 @@ export type WorkspaceState = {
   setWalkMin: (walkMin: number) => void
   setDemandRatio: (demandRatio: number) => void
   setBudgetId: (budgetId: BudgetId) => void
+  setPlanTab: (planTab: PlanTab) => void
   setActiveMode: (mode: TaskMode) => void
   setDrawerOpen: (open: boolean) => void
   setCopilotOpen: (open: boolean) => void
@@ -107,6 +110,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   walkMin: DEFAULT_WALK_MIN,
   demandRatio: DEFAULT_DEMAND_RATIO,
   budgetId: 'mid',
+  planTab: 'assess',
   activeMode: 'assess',
   drawerOpen: true,
   copilotOpen: true,
@@ -135,6 +139,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
       optCandidates: [],
       recoveryPlan: null,
       page: 'plan',
+      planTab: 'assess',
     })
   },
   setSession: (sessionId) => set({ sessionId, sessionError: null }),
@@ -162,6 +167,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
     demandRatio: Math.round(Math.min(0.4, Math.max(0.1, demandRatio)) * 100) / 100,
   }),
   setBudgetId: (budgetId) => set({ budgetId }),
+  setPlanTab: (planTab) => set({ planTab }),
   setActiveMode: (activeMode) => set({ activeMode, drawerOpen: true }),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setCopilotOpen: (copilotOpen) => set({ copilotOpen }),

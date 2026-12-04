@@ -9,8 +9,9 @@ import { ResultsPage } from './components/ResultsPage'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
 import { useWorkspace, type WorkspaceMessage } from './state/workspace'
 import {
-  BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt, intFmt, isRecoveryTurn,
-  latestTurn, num, pct, pickCandidates, pickMostLoadedShelter, stripOptionPrefix,
+  BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt, buildStressPrompt,
+  intFmt, isRecoveryTurn, latestTurn, num, pct, pickCandidates,
+  pickMostLoadedShelter, stripOptionPrefix,
 } from './utils/plan'
 
 const BASE_LAYERS = ['boundary', 'population_heatmap', 'shelter_capacity']
@@ -184,8 +185,7 @@ function useWorkflow() {
     setSubmitting(true)
     setLocalError(null)
     try {
-      // A one-click assess/recovery always starts from the original baseline: clear any
-      // shelters disabled by earlier runs in this session (UI history is kept).
+      // Clear disabled shelters from earlier turns so each standalone run starts clean.
       if (options?.fresh) await api.resetSession(sid)
       if (options?.signal?.aborted) return null
       const ack = await api.submitTurn(sid, text, crypto.randomUUID())
@@ -207,14 +207,25 @@ function useWorkflow() {
           return null
         }
         current = await api.getTurn(ack.turn_id)
+        if (current.status === 'SUCCEEDED' && current.result_id) {
+          const rid = current.result_id
+          await queryClient.fetchQuery({
+            queryKey: ['result-layers', sid, rid],
+            queryFn: () => api.resultLayers(sid, rid),
+          }).catch(() => {})
+        }
         updateTurn(current)
       }
       if (!C_FINAL_STATUSES.has(current.status)) {
         setLocalError('计算超时，请稍后重试。')
         return current
       }
-      if (current.result_id) {
-        await queryClient.invalidateQueries({ queryKey: ['result-layers', sid, current.result_id] })
+      if (current.status === 'SUCCEEDED' && current.result_id) {
+        const rid = current.result_id
+        await queryClient.fetchQuery({
+          queryKey: ['result-layers', sid, rid],
+          queryFn: () => api.resultLayers(sid, rid),
+        }).catch(() => {})
       }
       return current
     } catch (error) {
@@ -246,6 +257,7 @@ export default function App() {
   const messages = useWorkspace((s) => s.messages)
   const page = useWorkspace((s) => s.page)
   const setPage = useWorkspace((s) => s.setPage)
+  const setPlanTab = useWorkspace((s) => s.setPlanTab)
   const evidenceOpen = useWorkspace((s) => s.evidenceOpen)
   const setEvidenceOpen = useWorkspace((s) => s.setEvidenceOpen)
   const clearSessionMessages = useWorkspace((s) => s.clearSessionMessages)
@@ -305,6 +317,19 @@ export default function App() {
       window.removeEventListener('keydown', onKeyDown)
     }
   }, [regionMenuOpen])
+
+  const fetchResultRows = useCallback(async (resultId: string): Promise<AssignmentRow[]> => {
+    const sid = useWorkspace.getState().sessionId ?? sessionId
+    if (!sid || !resultId) return []
+    const resp = await queryClient.fetchQuery({
+      queryKey: ['result-layers', sid, resultId],
+      queryFn: () => api.resultLayers(sid, resultId),
+    }).catch(() => null)
+    return resp?.layers.find((l) => l.layer_id === 'shelter_utilization')?.rows
+      ?? resp?.layers.find((l) => l.layer_id === 'shelter_utilization_baseline')?.rows
+      ?? resp?.layers[0]?.rows
+      ?? []
+  }, [queryClient, sessionId])
 
   const resultLayersQuery = useQuery({
     queryKey: ['result-layers', sessionId, activeResultId],
@@ -370,30 +395,22 @@ export default function App() {
     try {
       const { walkMin, demandRatio } = useWorkspace.getState()
       setPage('plan')
+      setPlanTab('assess')
       setSelectedShelterId(null)
       setStressedShelterIds([])
       clearSessionMessages()
       setDemoBanner({
         step: 1,
         total: 4,
-        caption: `01 看现状：计算 ${walkMin} 分钟步行可达（${Math.round(demandRatio * 100)}% 需求）…`,
+        caption: `现状评估：计算 ${walkMin} 分钟步行可达（${Math.round(demandRatio * 100)}% 需求）…`,
         tone: 'ink',
       })
-      if (!await waitWithAbort(450, signal)) return
+      if (!await waitWithAbort(400, signal)) return
 
       const assessTurn = await flow.run(buildAssessPrompt(region.town, walkMin, demandRatio), { fresh: true, signal })
       if (signal.aborted || !assessTurn || assessTurn.status !== 'SUCCEEDED') return
 
-      let assessRows: AssignmentRow[] = []
-      if (assessTurn.result_id) {
-        const layersResp = await queryClient.fetchQuery({
-          queryKey: ['result-layers', sessionId, assessTurn.result_id],
-          queryFn: () => api.resultLayers(sessionId, assessTurn.result_id!),
-        }).catch(() => null)
-        assessRows = layersResp?.layers.find((l) => l.layer_id === 'shelter_utilization')?.rows
-          ?? layersResp?.layers[0]?.rows
-          ?? []
-      }
+      const assessRows = assessTurn.result_id ? await fetchResultRows(assessTurn.result_id) : []
       if (signal.aborted) return
 
       const cov = num(assessTurn.metrics?.coverage_ratio)
@@ -402,12 +419,14 @@ export default function App() {
         step: 1,
         total: 4,
         caption: cov !== null && srv !== null
-          ? `01 看现状完成：${walkMin} 分钟覆盖率 ${pct(cov)}，已服务 ${intFmt.format(srv)} 人`
-          : '01 看现状完成：地图已标注全区避难场所负载分布',
+          ? `现状评估完成：覆盖率 ${pct(cov)}，已服务 ${intFmt.format(srv)} 人`
+          : '现状评估完成：已标注全区避难场所负载',
         tone: 'ink',
       })
-      if (!await waitWithAbort(1600, signal)) return
+      if (!await waitWithAbort(1400, signal)) return
 
+      // Step 2: 受灾模拟 tab
+      setPlanTab('damage')
       const target = pickMostLoadedShelter(shelters, assessRows)
       if (!target) return
       setStressedShelterIds([target.shelter_id])
@@ -415,11 +434,34 @@ export default function App() {
       setDemoBanner({
         step: 2,
         total: 4,
-        caption: `02 模拟受灾：停用负载最高的「${target.name}」`,
+        caption: `受灾模拟：停用负载最高的「${target.name}」…`,
         tone: 'vermilion',
       })
-      if (!await waitWithAbort(2200, signal)) return
+      if (!await waitWithAbort(900, signal)) return
 
+      const stressTurn = await flow.run(
+        buildStressPrompt(region.town, [target.shelter_id], walkMin, demandRatio),
+        { fresh: true, signal },
+      )
+      if (signal.aborted || !stressTurn || stressTurn.status !== 'SUCCEEDED') return
+
+      if (stressTurn.result_id) await fetchResultRows(stressTurn.result_id)
+      if (signal.aborted) return
+
+      const stressSrv = num(stressTurn.metrics?.served_demand)
+      const loss = srv !== null && stressSrv !== null ? Math.max(0, srv - stressSrv) : null
+      setDemoBanner({
+        step: 2,
+        total: 4,
+        caption: loss !== null
+          ? `受灾模拟完成：停用后少服务 ${intFmt.format(loss)} 人`
+          : `受灾模拟完成：已模拟「${target.name}」停用影响`,
+        tone: 'vermilion',
+      })
+      if (!await waitWithAbort(1600, signal)) return
+
+      // Step 3: 恢复规划 tab
+      setPlanTab('recover')
       const midPreset = BUDGET_PRESETS.find((b) => b.id === 'mid') ?? BUDGET_PRESETS[1]
       const candidates = pickCandidates(shelters, [target.shelter_id])
       if (!candidates.length) return
@@ -434,7 +476,7 @@ export default function App() {
       setDemoBanner({
         step: 3,
         total: 4,
-        caption: `03 一键恢复：适中预算（${midPreset.value} 单位）求解最优扩容…`,
+        caption: `恢复规划：适中预算（${midPreset.value} 单位）求解最优扩容…`,
         tone: 'pine',
       })
       const recTurn = await flow.run(
@@ -443,12 +485,7 @@ export default function App() {
       )
       if (signal.aborted || !recTurn || recTurn.status !== 'SUCCEEDED') return
 
-      if (recTurn.result_id) {
-        await queryClient.fetchQuery({
-          queryKey: ['result-layers', sessionId, recTurn.result_id],
-          queryFn: () => api.resultLayers(sessionId, recTurn.result_id!),
-        }).catch(() => null)
-      }
+      if (recTurn.result_id) await fetchResultRows(recTurn.result_id)
       if (signal.aborted) return
 
       setSelectedShelterId(null)
@@ -460,20 +497,21 @@ export default function App() {
         step: 3,
         total: 4,
         caption: recGain !== null
-          ? `03 恢复方案完成：多安置 +${intFmt.format(recGain)} 人，地图已切至恢复视图`
-          : '03 恢复方案完成：地图已高亮扩容场所与恢复后负载',
+          ? `恢复规划完成：恢复后多安置 +${intFmt.format(recGain)} 人`
+          : '恢复规划完成：地图已高亮扩容场所',
         tone: 'pine',
       })
-      if (!await waitWithAbort(2600, signal)) return
+      if (!await waitWithAbort(2200, signal)) return
 
+      // Step 4: 效果 page
       setPage('results')
       setDemoBanner({
         step: 4,
         total: 4,
-        caption: '04 效果简报：查看灾前 / 受灾后 / 恢复后三态对比',
+        caption: '效果简报：查看灾前 / 受灾后 / 恢复后对比与扩容方案',
         tone: 'pine',
       })
-      await waitWithAbort(2400, signal)
+      await waitWithAbort(2200, signal)
     } finally {
       if (demoAbortRef.current === controller) {
         demoAbortRef.current = null
@@ -481,9 +519,9 @@ export default function App() {
       }
     }
   }, [
-    clearSessionMessages, flow, flyTo, queryClient, ready, region, sessionId,
-    setBudgetId, setPage, setRecoveryPlan, setSelectedShelterId, setStressedShelterIds,
-    shelters, stopDemo,
+    clearSessionMessages, fetchResultRows, flow, flyTo, ready, region, sessionId,
+    setBudgetId, setPage, setPlanTab, setRecoveryPlan, setSelectedShelterId,
+    setStressedShelterIds, shelters, stopDemo,
   ])
 
   if (localRegions.isLoading || !region) {
@@ -503,7 +541,7 @@ export default function App() {
             <span className="dx-brand-mark" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
                 <rect x="1.5" y="1.5" width="17" height="17" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M10 1.5V18.5M1.5 10H18.5" stroke="currentColor" strokeWidth="1" strokeOpacity="0.32" />
+                <path d="M10 1.5V18.5M1.5 10H18.5" stroke="currentColor" strokeWidth="1" strokeOpacity="0.28" />
                 <rect x="6.5" y="6.5" width="7" height="7" fill="currentColor" />
                 <rect x="13.5" y="3.5" width="3" height="3" fill="#D9472B" />
               </svg>
@@ -637,7 +675,8 @@ export default function App() {
           demoRunning={demoRunning}
           localError={flow.localError}
           resultRows={resultRows}
-          onRun={(prompt, options) => void flow.run(prompt, options)}
+          onRun={(prompt, options) => flow.run(prompt, options)}
+          onFetchResultRows={fetchResultRows}
         />
 
         {page === 'results' && (
