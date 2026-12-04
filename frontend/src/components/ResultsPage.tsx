@@ -1,16 +1,27 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
-import { ArrowLeft, ArrowUpRight, BarChart3, Box, MapPin, ShieldCheck } from 'lucide-react'
-import type { ResultLayer, ShelterRecord, TurnEnvelope } from '../api/types'
-import { DEFAULT_DEMAND_RATIO, DEFAULT_WALK_MIN, useWorkspace } from '../state/workspace'
+import { ArrowLeft, ArrowUpRight, Box, Clock, ShieldCheck } from 'lucide-react'
+import type { RegionMetadata, ResultLayer, ShelterRecord, TurnEnvelope } from '../api/types'
+import { DEFAULT_DEMAND_RATIO, DEFAULT_WALK_MIN, useWorkspace, type RecoveryCandidate } from '../state/workspace'
 import {
-  formatConditions, intFmt, isAssessTurn, isRecoveryTurn, latestTurn, num, parsePromptConditions, pct, stripOptionPrefix,
+  formatConditions, intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num, parsePromptConditions, stripOptionPrefix,
 } from '../utils/plan'
+import {
+  DiagnosticVisualDashboard,
+  ExpansionLeapChart,
+  RegionalBaselineDashboard,
+  ShelterSystemStructureChart,
+  StrategyMechanismChart,
+  type ExpansionLeapItem,
+  type StrategyOptionCost,
+} from './ResultsCharts'
 
 export type ResultsPageProps = {
+  region?: RegionMetadata
   shelters: ShelterRecord[]
   layers?: ResultLayer[]
   onOpenEvidence: (resultId: string | null) => void
+  onQuickStartRecovery?: () => void
 }
 
 const NUM_FONT = "'Bahnschrift', 'DIN Alternate', 'SF Pro Display', 'Segoe UI', sans-serif"
@@ -22,17 +33,12 @@ const PINE = '#0E7A65'
 const PINE_DEEP = '#0A5E4D'
 const VERMILION = '#D9472B'
 const SLATE_BAR = '#64748B'
-const NEUTRAL_BAR = '#CBD5E1'
 const HAIRLINE = 'rgba(15, 23, 42, 0.16)'
 
 const ratioFmt = new Intl.NumberFormat('zh-CN', {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 })
-
-function isStressTurn(turn: TurnEnvelope): boolean {
-  return turn.status === 'SUCCEEDED' && (turn.task_type === 'stress_test' || turn.intent === 'stress_test')
-}
 
 function compactShelterLabel(name: string): string {
   const trimmed = name
@@ -105,6 +111,34 @@ function AnimatedGain({ gain }: { gain: number }) {
       +{intFmt.format(Math.round(animatedGain))}
     </span>
   )
+}
+
+function parsePromptRecoveryDetails(text?: string | null): {
+  damagedIds: string[]
+  candidates: RecoveryCandidate[]
+} {
+  if (!text) return { damagedIds: [], candidates: [] }
+  const damagedIds: string[] = []
+  const dmgMatch = text.match(/停用场所\s*([^。；;\n]+)/)
+  if (dmgMatch) {
+    const tokens = dmgMatch[1].match(/[a-zA-Z]+_[a-zA-Z0-9]+/g)
+    if (tokens) {
+      for (const token of tokens) {
+        if (!damagedIds.includes(token)) damagedIds.push(token)
+      }
+    }
+  }
+  const candidates: RecoveryCandidate[] = []
+  const candPattern = /([a-zA-Z]+_[a-zA-Z0-9]+)\s*扩容\s*(\d+(?:\.\d+)?)\s*人[，,]?\s*成本为\s*(\d+(?:\.\d+)?)/g
+  let m: RegExpExecArray | null
+  while ((m = candPattern.exec(text)) !== null) {
+    const cap = Number(m[2])
+    const cost = Number(m[3])
+    if (Number.isFinite(cap) && Number.isFinite(cost)) {
+      candidates.push({ shelterId: m[1], capacity: Math.round(cap), cost })
+    }
+  }
+  return { damagedIds, candidates }
 }
 
 type ShelterShiftItem = {
@@ -220,7 +254,7 @@ function build3DBarOption(
 
     return {
       tooltip: {
-        backgroundColor: 'rgba(255, 255, 255, 0.95)',
+        backgroundColor: 'rgba(255, 255, 255, 0.96)',
         borderColor: HAIRLINE,
         borderWidth: 1,
         extraCssText: 'box-shadow:0 8px 24px rgba(15,23,42,0.12);border-radius:10px;',
@@ -274,9 +308,9 @@ function build3DBarOption(
         splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
       },
       grid3D: {
-        boxWidth: shifts.length <= 2 ? 112 : 128,
+        boxWidth: shifts.length <= 2 ? 114 : 130,
         boxDepth: 58,
-        boxHeight: 68,
+        boxHeight: 70,
         top: -28,
         bottom: 14,
         left: 0,
@@ -285,11 +319,11 @@ function build3DBarOption(
         axisPointer: { show: false },
         splitArea: {
           show: true,
-          areaStyle: { color: ['rgba(241, 245, 249, 0.72)', 'rgba(255, 255, 255, 0.42)'] },
+          areaStyle: { color: ['rgba(241, 245, 249, 0.74)', 'rgba(255, 255, 255, 0.44)'] },
         },
         light: {
-          main: { color: '#FFFFFF', intensity: 1.05, shadow: true, shadowQuality: 'high', alpha: 38, beta: 40 },
-          ambient: { color: '#F8FAFC', intensity: 0.46 },
+          main: { color: '#FFFFFF', intensity: 1.08, shadow: true, shadowQuality: 'high', alpha: 38, beta: 40 },
+          ambient: { color: '#F8FAFC', intensity: 0.48 },
         },
         viewControl: {
           projection: 'perspective',
@@ -308,8 +342,8 @@ function build3DBarOption(
       series: [{
         type: 'bar3D',
         shading: 'lambert',
-        barSize: 22,
-        bevelSize: 0.16,
+        barSize: 23,
+        bevelSize: 0.18,
         bevelSmoothness: 2,
         data,
       }],
@@ -321,7 +355,7 @@ function build3DBarOption(
   const stageColors = ['#475569', VERMILION, PINE]
   return {
     tooltip: {
-      backgroundColor: 'rgba(255, 255, 255, 0.95)',
+      backgroundColor: 'rgba(255, 255, 255, 0.96)',
       borderColor: HAIRLINE,
       borderWidth: 1,
       extraCssText: 'box-shadow:0 8px 24px rgba(15,23,42,0.12);border-radius:10px;',
@@ -374,22 +408,22 @@ function build3DBarOption(
       boxDepth: 48,
       boxHeight: 74,
       top: -22,
-      bottom: 2,
+      bottom: 4,
       environment: 'none',
       axisPointer: { show: false },
       splitArea: {
         show: true,
-        areaStyle: { color: ['rgba(241, 245, 249, 0.72)', 'rgba(255, 255, 255, 0.42)'] },
+        areaStyle: { color: ['rgba(241, 245, 249, 0.74)', 'rgba(255, 255, 255, 0.44)'] },
       },
       light: {
-        main: { color: '#FFFFFF', intensity: 1.05, shadow: true, shadowQuality: 'high', alpha: 36, beta: 36 },
-        ambient: { color: '#F8FAFC', intensity: 0.46 },
+        main: { color: '#FFFFFF', intensity: 1.08, shadow: true, shadowQuality: 'high', alpha: 36, beta: 36 },
+        ambient: { color: '#F8FAFC', intensity: 0.48 },
       },
       viewControl: {
         projection: 'perspective',
         alpha: 20,
         beta: 26,
-        distance: 132,
+        distance: 134,
         zoomSensitivity: 0,
         panSensitivity: 0,
       },
@@ -398,7 +432,7 @@ function build3DBarOption(
       type: 'bar3D',
       shading: 'lambert',
       barSize: 22,
-      bevelSize: 0.16,
+      bevelSize: 0.18,
       bevelSmoothness: 2,
       data: stages.map((val, idx) => ({
         value: [idx, 0, Math.round(val)],
@@ -413,7 +447,7 @@ function build3DBarOption(
             fontSize: 11.5,
             fontWeight: 700,
             fontFamily: NUM_FONT,
-            backgroundColor: 'rgba(255,255,255,0.88)',
+            backgroundColor: 'rgba(255,255,255,0.90)',
             borderRadius: 4,
             padding: [2, 5],
           },
@@ -579,6 +613,11 @@ function ThreeDPrismCard({
     [glReady, shifts, stages],
   )
 
+  const netShiftGain = useMemo(
+    () => shifts.reduce((sum, s) => sum + (s.recoveredLoad - s.damagedLoad), 0),
+    [shifts],
+  )
+
   return (
     <section className="rp-card rp-3d-card" aria-label="三维安置负荷柱状图">
       <div className="rp-3d-head">
@@ -586,10 +625,15 @@ function ThreeDPrismCard({
           <h3>{shifts.length > 0 ? '扩容场所负荷立体对比' : '三阶段安置能力立体视图'}</h3>
           <p>{shifts.length > 0 ? '受灾后 vs 恢复后实际分配人数（从 0 起算）' : '灾前 · 受灾后 · 恢复后安置规模（从 0 起算）'}</p>
         </div>
-        <span className="rp-pill tone-blue">
-          <Box size={12} />
-          {glReady ? '3D · 可拖拽旋转' : '立体柱状视图'}
-        </span>
+        <div className="rp-3d-badges">
+          {shifts.length > 0 && netShiftGain > 0 && (
+            <span className="rp-pill tone-pine num">净增 +{intFmt.format(netShiftGain)} 人</span>
+          )}
+          <span className="rp-pill tone-blue">
+            <Box size={12} />
+            {glReady ? '3D · 可旋转' : '立体视图'}
+          </span>
+        </div>
       </div>
 
       <div ref={stageRef} className="rp-3d-stage" data-chart-mode={glReady ? 'webgl-3d' : '2.5d-fallback'}>
@@ -597,7 +641,7 @@ function ThreeDPrismCard({
           <ReactECharts
             key={glReady ? 'gl-3d' : 'fallback-25d'}
             option={option}
-            style={{ width: '100%', height: '100%', minHeight: 214 }}
+            style={{ width: '100%', height: '100%', minHeight: 204 }}
             notMerge
             onChartReady={(instance) => {
               chartInstRef.current = instance
@@ -635,221 +679,23 @@ function ThreeDPrismCard({
   )
 }
 
-function greedyOption(greedyGain: number, mipGain: number) {
-  const g = Math.round(greedyGain)
-  const m = Math.round(mipGain)
-  return {
-    animationDuration: 360,
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'none' },
-      backgroundColor: 'rgba(255, 255, 255, 0.96)',
-      borderColor: HAIRLINE,
-      borderWidth: 1,
-      extraCssText: 'box-shadow:0 8px 24px rgba(15,23,42,0.10);border-radius:10px;',
-      textStyle: { color: INK, fontSize: 12.5, fontFamily: UI_FONT },
-      formatter: (params: Array<{ name: string; value: number }>) => {
-        const p = params[0]
-        return p ? `${p.name}：新增安置 <b>+${intFmt.format(p.value)}</b> 人` : ''
-      },
-    },
-    grid: { left: 4, right: 84, top: 4, bottom: 2, containLabel: true },
-    xAxis: {
-      type: 'value',
-      min: 0,
-      splitNumber: 3,
-      axisLine: { show: true, lineStyle: { color: HAIRLINE, width: 1 } },
-      axisTick: { show: false },
-      splitLine: { show: true, lineStyle: { color: 'rgba(15, 23, 42, 0.055)', type: 'dashed' } },
-      axisLabel: {
-        color: INK_3,
-        fontSize: 11,
-        fontFamily: NUM_FONT,
-        formatter: (v: number) => intFmt.format(v),
-      },
-    },
-    yAxis: {
-      type: 'category',
-      data: ['逐个挑选（贪心）', '全局优化（本系统）'],
-      axisTick: { show: false },
-      axisLine: { show: true, lineStyle: { color: 'rgba(15, 23, 42, 0.24)', width: 1 } },
-      axisLabel: {
-        color: INK_2,
-        fontSize: 13,
-        fontWeight: 600,
-        fontFamily: UI_FONT,
-      },
-    },
-    series: [{
-      type: 'bar',
-      barWidth: 22,
-      data: [
-        {
-          value: g,
-          itemStyle: {
-            color: {
-              type: 'linear',
-              x: 0,
-              y: 0,
-              x2: 1,
-              y2: 0,
-              colorStops: [
-                { offset: 0, color: NEUTRAL_BAR },
-                { offset: 1, color: '#B6C2D1' },
-              ],
-            },
-            borderRadius: [0, 6, 6, 0],
-          },
-        },
-        {
-          value: m,
-          itemStyle: {
-            color: {
-              type: 'linear',
-              x: 0,
-              y: 0,
-              x2: 1,
-              y2: 0,
-              colorStops: [
-                { offset: 0, color: PINE },
-                { offset: 1, color: '#159A80' },
-              ],
-            },
-            borderRadius: [0, 6, 6, 0],
-          },
-        },
-      ],
-      label: {
-        show: true,
-        position: 'right',
-        distance: 8,
-        color: INK,
-        fontSize: 14,
-        fontWeight: 700,
-        fontFamily: NUM_FONT,
-        formatter: (p: { value: number }) => `+${intFmt.format(p.value)} 人`,
-      },
-    }],
-  }
-}
-
-function EmptyState({ hasDiagnostic }: { hasDiagnostic: boolean }) {
-  const setPage = useWorkspace((s) => s.setPage)
+function RadialProgressRing({ percent }: { percent: number }) {
+  const clamped = Math.min(100, Math.max(0, percent))
+  const r = 17
+  const c = 2 * Math.PI * r
+  const dashOffset = c * (1 - clamped / 100)
   return (
-    <section className="rp-card rp-empty-grid">
-      <div className="rp-empty-copy">
-        <span className="rp-pill tone-blue">{hasDiagnostic ? '待生成恢复规划' : '等待运行恢复规划'}</span>
-        <h2>{hasDiagnostic ? '尚未生成恢复方案' : '还没有恢复方案'}</h2>
-        <p>
-          {hasDiagnostic
-            ? '可在「① 规划」切换到「恢复规划」，选择预算并点击运行，此处将自动呈现三阶段安置对比、三维负荷跃升与扩容清单。'
-            : '前往「① 规划」运行「恢复规划」，即可一键生成灾前、受灾后与恢复后的安置对比、三维立体柱状图与扩容清单。'}
-        </p>
-        <button type="button" className="rp-cta-btn" onClick={() => setPage('plan')}>
-          <ArrowLeft size={15} /> {hasDiagnostic ? '去生成恢复方案' : '去规划'}
-        </button>
-      </div>
-
-      <div className="rp-preview-list" aria-label="恢复效果页内容预览">
-        <div className="rp-preview-item">
-          <span className="rp-preview-icon"><BarChart3 size={18} /></span>
-          <div>
-            <strong>灾前 → 受灾后 → 恢复后 零基线对比</strong>
-            <span>直观呈现受灾减员缺口与预算内新增安置人数</span>
-          </div>
-        </div>
-        <div className="rp-preview-item">
-          <span className="rp-preview-icon tone-blue"><Box size={18} /></span>
-          <div>
-            <strong>扩容场所三维负荷立体对比</strong>
-            <span>交互式 3D 柱状视图展示各扩容场所实际承接增量</span>
-          </div>
-        </div>
-        <div className="rp-preview-item">
-          <span className="rp-preview-icon"><ShieldCheck size={18} /></span>
-          <div>
-            <strong>全局优化增益与 22 项约束核验</strong>
-            <span>对比贪心挑选差距，逐项校验容量上限与预算红线</span>
-          </div>
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function DiagnosticOnly({
-  turn,
-  isStress,
-  conditionsLabel,
-  onOpenEvidence,
-}: {
-  turn: TurnEnvelope
-  isStress: boolean
-  conditionsLabel: string
-  onOpenEvidence: ResultsPageProps['onOpenEvidence']
-}) {
-  const setPage = useWorkspace((s) => s.setPage)
-  const served = num(turn.metrics?.served_demand)
-  const total = num(turn.metrics?.total_demand)
-  const coverage = num(turn.metrics?.coverage_ratio)
-  const walk = num(turn.metrics?.weighted_walk_time_min)
-
-  return (
-    <>
-      <section className="rp-card rp-diag-card">
-        <div className="rp-pill-bar">
-          <div className="rp-pills-left">
-            <span className={`rp-pill ${isStress ? 'tone-damage' : 'tone-blue'}`}>
-              {isStress && <i />}
-              {isStress ? '受灾模拟已完成' : '现状评估已完成'}
-            </span>
-            <span className="rp-pill">{conditionsLabel}</span>
-          </div>
-          <button type="button" className="rp-back-btn" onClick={() => setPage('plan')}>
-            <ArrowLeft size={13} /> 返回沙盘
-          </button>
-        </div>
-
-        <div className="rp-diag-head">
-          <div>
-            <h1>{isStress ? '受灾模拟结果' : '现状评估'}</h1>
-            <p>{conditionsLabel} 情景下的实际可达分配结果</p>
-          </div>
-          {turn.result_id && (
-            <button
-              type="button"
-              className="rp-audit-btn"
-              style={{ width: 'auto' }}
-              onClick={() => onOpenEvidence(turn.result_id ?? null)}
-            >
-              <span className="rp-audit-main">
-                <ShieldCheck size={16} />
-                <span>查看校验明细</span>
-              </span>
-              <span className="rp-audit-cta">审计 <ArrowUpRight size={13} /></span>
-            </button>
-          )}
-        </div>
-      </section>
-
-      <section className="rp-facts-grid">
-        <div className="rp-card rp-fact-card">
-          <span className="rp-fact-label">可安置人数</span>
-          <b className="rp-fact-figure num">{served !== null ? intFmt.format(Math.round(served)) : '—'} 人</b>
-          <span className="rp-fact-sub">{total !== null ? `总避难需求 ${intFmt.format(Math.round(total))} 人` : '容量上限内分配'}</span>
-        </div>
-        <div className="rp-card rp-fact-card">
-          <span className="rp-fact-label">需求覆盖率</span>
-          <b className="rp-fact-figure tone-pine num">{pct(coverage)}</b>
-          <span className="rp-fact-sub">{conditionsLabel}</span>
-        </div>
-        <div className="rp-card rp-fact-card">
-          <span className="rp-fact-label">平均步行时间</span>
-          <b className="rp-fact-figure num">{walk !== null ? `${walk.toFixed(1)} 分钟` : '—'}</b>
-          <span className="rp-fact-sub">按已安置人数加权</span>
-        </div>
-      </section>
-    </>
+    <svg className="rp-radial-svg" width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
+      <circle cx="21" cy="21" r={r} className="rp-radial-track" />
+      <circle
+        cx="21"
+        cy="21"
+        r={r}
+        className="rp-radial-arc"
+        strokeDasharray={c}
+        strokeDashoffset={dashOffset}
+      />
+    </svg>
   )
 }
 
@@ -890,23 +736,97 @@ function RecoveryResults({
   const showGreedy = greedy?.status !== 'unavailable' && greedyServed !== null && mipServed !== null
   const recoveryRatio = num(comp.recovery_ratio?.value)
 
+  const promptParsed = useMemo(() => parsePromptRecoveryDetails(turn.user_text), [turn.user_text])
+
+  const effectiveCandidates = useMemo<RecoveryCandidate[]>(
+    () => (recoveryPlan?.candidates?.length ? recoveryPlan.candidates : promptParsed.candidates),
+    [promptParsed.candidates, recoveryPlan?.candidates],
+  )
+  const candidateById = useMemo(
+    () => new Map(effectiveCandidates.map((c) => [c.shelterId, c])),
+    [effectiveCandidates],
+  )
+
   const selected = useMemo(
     () => (comp.selected_option_ids ?? comp.recovered?.selected_option_ids ?? []).map(stripOptionPrefix),
     [comp.recovered?.selected_option_ids, comp.selected_option_ids],
   )
-  const candidateById = useMemo(
-    () => new Map((recoveryPlan?.candidates ?? []).map((c) => [c.shelterId, c])),
-    [recoveryPlan?.candidates],
+
+  const damagedIds = useMemo(() => {
+    if (recoveryPlan?.damagedIds?.length) return recoveryPlan.damagedIds
+    if (promptParsed.damagedIds.length) return promptParsed.damagedIds
+    for (const chk of checks) {
+      if (chk.check_id === 'DAMAGE_STATE_LOST' && Array.isArray(chk.expected)) {
+        const list = chk.expected.filter((x): x is string => typeof x === 'string')
+        if (list.length) return list
+      }
+    }
+    const baseRows = layers?.find((l) => l.layer_id === 'shelter_utilization_baseline')?.rows ?? []
+    const dmgRows = layers?.find((l) => l.layer_id === 'shelter_utilization_damaged')?.rows ?? []
+    if (baseRows.length && dmgRows.length) {
+      const dmgIds = new Set(dmgRows.filter((r) => (num(r.capacity_persons) ?? 1) > 0).map((r) => r.shelter_id))
+      return baseRows.map((r) => r.shelter_id).filter((id) => !dmgIds.has(id))
+    }
+    return []
+  }, [checks, layers, promptParsed.damagedIds, recoveryPlan?.damagedIds])
+
+  const damagedNames = useMemo(
+    () => damagedIds.map((id) => shelterById.get(id)?.name ?? id),
+    [damagedIds, shelterById],
   )
-  const damagedNames = (recoveryPlan?.damagedIds ?? []).map((id) => shelterById.get(id)?.name ?? id)
+
   const totalCost = num(comp.recovered?.total_cost_units)
   const budget = num(comp.budget_units) ?? num(comp.recovered?.budget_units) ?? recoveryPlan?.budget ?? null
 
   const rawGreedyIds = (greedy?.selected_option_ids ?? greedy?.greedy_selected_option_ids) as unknown
-  const greedyIds = Array.isArray(rawGreedyIds)
-    ? rawGreedyIds.filter((x): x is string => typeof x === 'string').map(stripOptionPrefix)
-    : []
-  const showOptionDiff = greedyIds.length > 0 && selected.length > 0 && greedyIds.join(',') !== selected.join(',')
+  const greedyIds = useMemo(
+    () => (Array.isArray(rawGreedyIds)
+      ? rawGreedyIds.filter((x): x is string => typeof x === 'string').map(stripOptionPrefix)
+      : []),
+    [rawGreedyIds],
+  )
+
+  const mipSelectedNames = useMemo(
+    () => selected.map((id) => shelterById.get(id)?.name ?? id),
+    [selected, shelterById],
+  )
+  const greedySelectedNames = useMemo(
+    () => greedyIds.map((id) => shelterById.get(id)?.name ?? id),
+    [greedyIds, shelterById],
+  )
+
+  const mipOptionCosts = useMemo<StrategyOptionCost[] | undefined>(() => {
+    if (!selected.length) return undefined
+    const items: StrategyOptionCost[] = []
+    for (const id of selected) {
+      const c = candidateById.get(id)
+      if (!c) return undefined
+      items.push({ name: shelterById.get(id)?.name ?? id, cost: c.cost, gain: c.capacity })
+    }
+    return items
+  }, [candidateById, selected, shelterById])
+
+  const greedyOptionCosts = useMemo<StrategyOptionCost[] | undefined>(() => {
+    if (!greedyIds.length) return undefined
+    const items: StrategyOptionCost[] = []
+    for (const id of greedyIds) {
+      const c = candidateById.get(id)
+      if (!c) return undefined
+      items.push({ name: shelterById.get(id)?.name ?? id, cost: c.cost, gain: c.capacity })
+    }
+    return items
+  }, [candidateById, greedyIds, shelterById])
+
+  const greedyCost = useMemo(() => {
+    const direct = num(greedy?.cost_units)
+      ?? num(greedy?.greedy_total_cost_units)
+      ?? num(greedy?.total_cost_units)
+    if (direct !== null) return direct
+    if (greedyOptionCosts?.length) {
+      return greedyOptionCosts.reduce((sum, item) => sum + item.cost, 0)
+    }
+    return null
+  }, [greedy?.cost_units, greedy?.greedy_total_cost_units, greedy?.total_cost_units, greedyOptionCosts])
 
   const shiftItems = useMemo(
     () => extractShelterShifts(layers, shelterById, selected),
@@ -916,12 +836,39 @@ function RecoveryResults({
     () => [baseline, damaged, recovered],
     [baseline, damaged, recovered],
   )
-  const greedyChartOption = useMemo(
-    () => (showGreedy
-      ? greedyOption(Math.max(0, greedyServed! - damaged), Math.max(0, mipServed! - damaged))
-      : null),
-    [damaged, greedyServed, mipServed, showGreedy],
+
+  const selectedExpansionItems = useMemo<ExpansionLeapItem[]>(
+    () => selected.map((id) => {
+      const shelter = shelterById.get(id)
+      const c = candidateById.get(id)
+      return {
+        id,
+        name: shelter?.name ?? id,
+        baseCap: shelter?.capacity ?? 0,
+        addedCap: c?.capacity ?? 0,
+        cost: c?.cost ?? 0,
+        shelter,
+      }
+    }),
+    [candidateById, selected, shelterById],
   )
+
+  const unselectedExpansionItems = useMemo<ExpansionLeapItem[]>(() => {
+    const selectedSet = new Set(selected)
+    return effectiveCandidates
+      .filter((c) => !selectedSet.has(c.shelterId))
+      .map((c) => {
+        const shelter = shelterById.get(c.shelterId)
+        return {
+          id: c.shelterId,
+          name: shelter?.name ?? c.shelterId,
+          baseCap: shelter?.capacity ?? 0,
+          addedCap: c.capacity,
+          cost: c.cost,
+          shelter,
+        }
+      })
+  }, [effectiveCandidates, selected, shelterById])
 
   // Honest 0-origin axis scale for 灾前 -> 受灾后 -> 恢复后
   const rawMax = Math.max(baseline, damaged, recovered, 1)
@@ -932,35 +879,28 @@ function RecoveryResults({
   const lossPct = Math.max(0, baselinePct - damagedPct)
   const gainPct = Math.max(0, recoveredPct - damagedPct)
 
-  const meterRatioPct = recoveryRatio !== null
-    ? Math.min(100, Math.max(4, recoveryRatio * 100))
+  const ringPct = recoveryRatio !== null
+    ? Math.min(100, Math.max(0, recoveryRatio * 100))
     : total !== null && total > 0
-      ? Math.min(100, Math.max(4, (recovered / total) * 100))
+      ? Math.min(100, Math.max(0, (recovered / total) * 100))
       : 0
 
-  const totalAddedCapacity = useMemo(() => {
-    let sum = 0
-    let known = 0
-    for (const id of selected) {
-      const c = candidateById.get(id)
-      if (c) {
-        sum += c.capacity
-        known += 1
-      }
-    }
-    return known > 0 && known === selected.length ? sum : null
-  }, [candidateById, selected])
+  const ringDisplay = recoveryRatio !== null
+    ? ratioFmt.format(recoveryRatio * 100)
+    : total !== null && total > 0
+      ? ((recovered / total) * 100).toFixed(1)
+      : null
 
-  const jumpToShelter = (id: string) => {
+  const jumpToShelter = useCallback((id: string) => {
     const s = shelterById.get(id)
     if (!s) return
     setPage('plan')
     flyTo(s.lon, s.lat, s.shelter_id, 14.5)
-  }
+  }, [flyTo, setPage, shelterById])
 
   return (
     <>
-      {/* Row 1: Block (1) Hero + Zero-Based 3-Stage Bars AND 3D Statistical Chart */}
+      {/* Row 1: Hero Impact + Inline Proof Ring/Audit/Time + 3-Stage Flow | WebGL 3D Prism Chart */}
       <div className="rp-hero-grid">
         <section className="rp-card rp-hero-card">
           <div className="rp-pill-bar">
@@ -979,23 +919,92 @@ function RecoveryResults({
             </button>
           </div>
 
-          <div className="rp-hero-copy">
-            <h1 className="rp-headline">
-              <span className="rp-headline-lead">恢复后可多安置</span>
-              <AnimatedGain gain={gain} />
-              <span className="rp-headline-unit">人</span>
-            </h1>
-            <p className="rp-sublead">
-              {loss > 0.5
-                ? `受灾后服务人数减少 ${intFmt.format(Math.round(loss))} 人；扩容 ${selected.length} 处场所后，安置规模从 ${intFmt.format(Math.round(damaged))} 人提升至 ${intFmt.format(Math.round(recovered))} 人。`
-                : `受灾场所周边尚有余量承接需求；扩容 ${selected.length} 处场所后，安置规模从 ${intFmt.format(Math.round(damaged))} 人提升至 ${intFmt.format(Math.round(recovered))} 人。`}
-            </p>
+          <div className="rp-hero-main">
+            <div className="rp-hero-copy">
+              <h1 className="rp-headline">
+                <span className="rp-headline-lead">恢复后可多安置</span>
+                <AnimatedGain gain={gain} />
+                <span className="rp-headline-unit">人</span>
+              </h1>
+              <p className="rp-sublead">
+                {loss > 0.5
+                  ? `受灾减员 ${intFmt.format(Math.round(loss))} 人；扩容 ${selected.length} 处场所后，安置规模由 ${intFmt.format(Math.round(damaged))} 人回升至 ${intFmt.format(Math.round(recovered))} 人。`
+                  : `扩容 ${selected.length} 处场所后，安置规模由 ${intFmt.format(Math.round(damaged))} 人提升至 ${intFmt.format(Math.round(recovered))} 人。`}
+              </p>
+            </div>
+
+            <div className="rp-proof-strip" aria-label="核心核验指标">
+              <div className="rp-proof-pill is-ring-pill">
+                <RadialProgressRing percent={ringPct} />
+                <div className="rp-proof-text">
+                  <span className="rp-proof-label">{recoveryRatio !== null ? '挽回受灾损失' : '恢复后覆盖率'}</span>
+                  <strong className="rp-proof-val tone-pine num">
+                    {ringDisplay !== null ? (
+                      <>
+                        {ringDisplay}
+                        <em>%</em>
+                      </>
+                    ) : '—'}
+                  </strong>
+                </div>
+                {recoveryRatio !== null && loss > 0.5 && (
+                  <span className="rp-proof-hint num">
+                    {intFmt.format(Math.round(gain))} / {intFmt.format(Math.round(loss))}
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className={`rp-proof-pill is-audit-pill ${allChecksPassed ? '' : 'has-warn'}`}
+                onClick={() => onOpenEvidence(turn.result_id ?? null)}
+              >
+                <span className="rp-sr-only">
+                  {checks.length ? `${passed}/${checks.length} 项校验通过` : '查看校验详情'}
+                </span>
+                <span className="rp-audit-icon" aria-hidden="true">
+                  <ShieldCheck size={17} />
+                </span>
+                <div className="rp-proof-text" aria-hidden="true">
+                  <span className="rp-proof-label">约束核验</span>
+                  <strong className="rp-proof-val tone-pine num">
+                    {checks.length ? `${passed}/${checks.length}` : '核验'}
+                  </strong>
+                </div>
+                <span className="rp-proof-cta" aria-hidden="true">
+                  明细 <ArrowUpRight size={11} />
+                </span>
+              </button>
+
+              <div className="rp-proof-pill is-time-pill">
+                <span className="rp-time-icon" aria-hidden="true">
+                  <Clock size={15} />
+                </span>
+                <div className="rp-proof-text">
+                  <span className="rp-proof-label">计算用时</span>
+                  <strong className="rp-proof-val num">
+                    {runMs !== null ? (
+                      <>
+                        {(runMs / 1000).toFixed(1)}
+                        <em>s</em>
+                      </>
+                    ) : '—'}
+                  </strong>
+                </div>
+                <span className="rp-proof-hint">全流程</span>
+              </div>
+            </div>
           </div>
 
           <div className="rp-ledger-well" aria-label="灾前、受灾后、恢复后服务人数对比">
             <div className="rp-ledger-head">
-              <strong>灾前 → 受灾后 → 恢复后 安置人数（从 0 起算）</strong>
-              <span className="num">{total !== null ? `总需求 ${intFmt.format(Math.round(total))} 人` : '单位：人'}</span>
+              <strong>灾前 → 受灾后 → 恢复后 安置演变（零基线）</strong>
+              <div className="rp-ledger-legend">
+                <span><i className="seg-base" />存量</span>
+                <span><i className="seg-loss" />受灾减员</span>
+                <span><i className="seg-gain" />扩容新增</span>
+                {total !== null && <em className="num">总需求 {intFmt.format(Math.round(total))} 人</em>}
+              </div>
             </div>
 
             <div className="rp-ledger-rows">
@@ -1067,207 +1076,65 @@ function RecoveryResults({
         <ThreeDPrismCard shifts={shiftItems} stages={stages} />
       </div>
 
-      {/* Row 2: Block (2) Three Floating KPI Glass Cards */}
-      <section className="rp-facts-grid" aria-label="关键指标">
-        <div className="rp-card rp-fact-card is-recovery-tint">
-          <div className="rp-fact-top">
-            <span className="rp-fact-label">
-              {recoveryRatio !== null ? '挽回受灾损失' : '恢复后覆盖率'}
-            </span>
-          </div>
-          <b className="rp-fact-figure tone-pine num">
-            {recoveryRatio !== null ? (
-              <>
-                {ratioFmt.format(recoveryRatio * 100)}
-                <em className="rp-unit">%</em>
-              </>
-            ) : total !== null && total > 0 ? (
-              <>
-                {((recovered / total) * 100).toFixed(1)}
-                <em className="rp-unit">%</em>
-              </>
-            ) : (
-              '—'
-            )}
-          </b>
-          <div className="rp-fact-meter" aria-hidden="true">
-            <i style={{ width: `${meterRatioPct}%` }} />
-          </div>
-          <span className="rp-fact-sub">
-            {recoveryRatio !== null
-              ? `受灾减少 ${intFmt.format(Math.round(Math.max(0, loss)))} 人，恢复新增 ${intFmt.format(Math.round(gain))} 人`
-              : '恢复后安置人数占总避难需求比例'}
-          </span>
-        </div>
+      {/* Row 2: 3-Column Multi-Chart Executive Showcase */}
+      <div className="rp-charts-grid" aria-label="多维恢复统计图表">
+        <StrategyMechanismChart
+          mipGain={showGreedy ? Math.max(0, mipServed! - damaged) : Math.max(0, gain)}
+          greedyGain={showGreedy ? Math.max(0, greedyServed! - damaged) : 0}
+          greedyAvailable={showGreedy}
+          budget={budget}
+          mipCost={totalCost}
+          greedyCost={greedyCost}
+          mipSelectedNames={mipSelectedNames}
+          greedySelectedNames={greedySelectedNames}
+          mipOptionCosts={mipOptionCosts}
+          greedyOptionCosts={greedyOptionCosts}
+        />
 
-        <button
-          type="button"
-          className={`rp-card rp-fact-card is-audit-card ${allChecksPassed ? '' : 'has-warn'}`}
-          onClick={() => onOpenEvidence(turn.result_id ?? null)}
-        >
-          <span className="rp-sr-only">
-            {checks.length ? `${passed}/${checks.length} 项校验通过` : '查看校验详情'}
-          </span>
-          <div className="rp-fact-top" aria-hidden="true">
-            <span className="rp-fact-label">
-              <ShieldCheck size={14} className="rp-shield-inline" />
-              结果校验
-            </span>
-            <span className="rp-audit-pill">
-              查看明细 <ArrowUpRight size={12} />
-            </span>
-          </div>
-          <b className="rp-fact-figure tone-pine num" aria-hidden="true">
-            {checks.length ? (
-              <>
-                {passed}
-                <em className="rp-slash">/</em>
-                {checks.length}
-              </>
-            ) : (
-              '核验'
-            )}
-          </b>
-          <div className="rp-fact-meter" aria-hidden="true">
-            <i style={{ width: `${checks.length ? (passed / checks.length) * 100 : 100}%` }} />
-          </div>
-          <span className="rp-fact-sub" aria-hidden="true">
-            {checks.length ? '项约束全部通过 · 容量与预算自动核验' : '点击查看计算审计证据'}
-          </span>
-        </button>
+        <ShelterSystemStructureChart
+          baselineServed={baseline}
+          damagedServed={damaged}
+          recoveredServed={recovered}
+          layers={layers}
+          shelters={shelters}
+          damagedIds={damagedIds}
+          expandedIds={selected}
+        />
 
-        <div className="rp-card rp-fact-card">
-          <div className="rp-fact-top">
-            <span className="rp-fact-label">计算用时</span>
-          </div>
-          <b className="rp-fact-figure num">
-            {runMs !== null ? (
-              <>
-                {(runMs / 1000).toFixed(1)}
-                <em className="rp-unit">s</em>
-              </>
-            ) : (
-              '—'
-            )}
-          </b>
-          <div className="rp-fact-meter is-neutral" aria-hidden="true">
-            <i style={{ width: '100%' }} />
-          </div>
-          <span className="rp-fact-sub">自动完成现状评估、受灾模拟与全局求解</span>
-        </div>
-      </section>
-
-      {/* Row 3: Block (3) 全局优化 vs 逐个挑选 + Block (4) 扩容清单 */}
-      <div className="rp-bottom-grid">
-        <section className="rp-card rp-sub-card">
-          <div>
-            <div className="rp-sec-head">
-              <h3>全局优化 vs 逐个挑选</h3>
-              {budget !== null && <span className="rp-pill num">同样 {budget} 单位预算</span>}
-            </div>
-
-            {showGreedy && greedyChartOption ? (
-              <ReactECharts
-                option={greedyChartOption}
-                style={{ height: 96 }}
-                notMerge
-              />
-            ) : (
-              <p className="rp-muted-note">本次结果没有返回贪心对照数据。</p>
-            )}
-          </div>
-
-          {showGreedy && (
-            <p className={`rp-conclusion ${mipServed! - greedyServed! > 0.5 ? '' : 'is-tie'}`}>
-              {mipServed! - greedyServed! > 0.5 ? (
-                <>
-                  全局优化多服务 <b className="num">{intFmt.format(Math.round(mipServed! - greedyServed!))}</b> 人
-                  <span className="rp-conclusion-sub">
-                    {showOptionDiff
-                      ? `逐个挑选：${greedyIds.map((id) => shelterById.get(id)?.name ?? id).join('、')} · 全局优化：${selected.map((id) => shelterById.get(id)?.name ?? id).join('、')}`
-                      : '统筹预算余量与周边覆盖关系，选出更优组合'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  本次两种方法选出的结果相同
-                  <span className="rp-conclusion-sub">当前预算与候选条件下，贪心挑选与全局最优方案一致</span>
-                </>
-              )}
-            </p>
-          )}
-        </section>
-
-        <section className="rp-card rp-sub-card">
-          <div>
-            <div className="rp-sec-head">
-              <h3>扩容清单</h3>
-              {totalCost !== null && (
-                <span className="rp-pill num">
-                  成本 {totalCost}{budget !== null ? ` / ${budget}` : ''} 单位
-                </span>
-              )}
-            </div>
-
-            {selected.length ? (
-              <table className="rp-table">
-                <thead>
-                  <tr>
-                    <th>场所</th>
-                    <th className="is-num">原容量</th>
-                    <th className="is-num">新增扩容</th>
-                    <th className="is-num">成本</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {selected.map((id) => {
-                    const shelter = shelterById.get(id)
-                    const c = candidateById.get(id)
-                    return (
-                      <tr key={id}>
-                        <td>
-                          {shelter ? (
-                            <button type="button" className="rp-shelter-jump" onClick={() => jumpToShelter(id)} title="在地图中定位该场所">
-                              <span>{shelter.name}</span>
-                              <MapPin size={13} />
-                            </button>
-                          ) : (
-                            <span>{id}</span>
-                          )}
-                        </td>
-                        <td className="is-num num">{shelter ? `${intFmt.format(shelter.capacity)} 人` : '—'}</td>
-                        <td className="is-num rp-gain-cell num">{c ? `+${intFmt.format(c.capacity)} 人` : '—'}</td>
-                        <td className="is-num num">{c ? c.cost : '—'}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-                {(totalCost !== null || totalAddedCapacity !== null) && (
-                  <tfoot>
-                    <tr>
-                      <td>合计（{selected.length} 处）</td>
-                      <td className="is-num" />
-                      <td className="is-num rp-gain-cell num">{totalAddedCapacity !== null ? `+${intFmt.format(totalAddedCapacity)} 人` : ''}</td>
-                      <td className="is-num num">{totalCost !== null ? `${totalCost}${budget !== null ? ` / ${budget}` : ''}` : '—'}</td>
-                    </tr>
-                  </tfoot>
-                )}
-              </table>
-            ) : (
-              <p className="rp-muted-note">当前预算内没有可选的扩容项目。</p>
-            )}
-          </div>
-        </section>
+        <ExpansionLeapChart
+          selected={selectedExpansionItems}
+          unselectedCandidates={unselectedExpansionItems}
+          totalCost={totalCost}
+          budget={budget}
+          onLocateShelter={jumpToShelter}
+        />
       </div>
     </>
   )
 }
 
-export function ResultsPage({ shelters, layers, onOpenEvidence }: ResultsPageProps) {
+function MinimalRegionFallback({ onGoPlan }: { onGoPlan: () => void }) {
+  return (
+    <section className="rp-card rp-fallback-empty">
+      <div>
+        <span className="rp-pill tone-blue">等待运行恢复规划</span>
+        <h2>还没有恢复方案</h2>
+        <p>前往「① 规划」运行灾后恢复推演，此处将自动呈现多维统计图表、三维负荷对比与全区承载结构。</p>
+      </div>
+      <button type="button" className="rp-cta-btn" onClick={onGoPlan}>
+        <ArrowLeft size={15} /> 返回规划沙盘
+      </button>
+    </section>
+  )
+}
+
+export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickStartRecovery }: ResultsPageProps) {
   const messages = useWorkspace((s) => s.messages)
   const walkMin = useWorkspace((s) => s.walkMin ?? DEFAULT_WALK_MIN)
   const demandRatio = useWorkspace((s) => s.demandRatio ?? DEFAULT_DEMAND_RATIO)
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
+  const setPage = useWorkspace((s) => s.setPage)
+  const flyTo = useWorkspace((s) => s.flyTo)
 
   const recoveryTurn = latestTurn(messages, isRecoveryTurn)
   const diagTurn = latestTurn(messages, (t) => isAssessTurn(t) || isStressTurn(t))
@@ -1277,6 +1144,14 @@ export function ResultsPage({ shelters, layers, onOpenEvidence }: ResultsPagePro
   const effectiveWalk = parsedCond.walkMin ?? recoveryPlan?.walkMin ?? walkMin
   const effectiveRatio = parsedCond.demandRatio ?? recoveryPlan?.demandRatio ?? demandRatio
   const conditionsLabel = formatConditions(effectiveWalk, effectiveRatio)
+
+  const goPlan = useCallback(() => setPage('plan'), [setPage])
+  const locateShelter = useCallback((s: ShelterRecord) => {
+    setPage('plan')
+    flyTo(s.lon, s.lat, s.shelter_id, 14.5)
+  }, [flyTo, setPage])
+
+  const canQuickStart = region?.enabled !== false ? onQuickStartRecovery : undefined
 
   return (
     <main className="dx-results rp-briefing" aria-label="方案效果">
@@ -1290,22 +1165,34 @@ export function ResultsPage({ shelters, layers, onOpenEvidence }: ResultsPagePro
               conditionsLabel={conditionsLabel}
               onOpenEvidence={onOpenEvidence}
             />
+          ) : diagTurn ? (
+            <DiagnosticVisualDashboard
+              turn={diagTurn}
+              isStress={isStressTurn(diagTurn)}
+              shelters={shelters}
+              layers={layers}
+              conditionsLabel={conditionsLabel}
+              onOpenEvidence={onOpenEvidence}
+              onStartRecovery={canQuickStart}
+              onGoPlan={goPlan}
+              onLocateShelter={locateShelter}
+            />
+          ) : region ? (
+            <RegionalBaselineDashboard
+              region={region}
+              shelters={shelters}
+              walkMin={effectiveWalk}
+              demandRatio={effectiveRatio}
+              onStartRecovery={canQuickStart}
+              onGoPlan={goPlan}
+              onLocateShelter={locateShelter}
+            />
           ) : (
-            <>
-              {diagTurn && (
-                <DiagnosticOnly
-                  turn={diagTurn}
-                  isStress={isStressTurn(diagTurn)}
-                  conditionsLabel={conditionsLabel}
-                  onOpenEvidence={onOpenEvidence}
-                />
-              )}
-              <EmptyState hasDiagnostic={Boolean(diagTurn)} />
-            </>
+            <MinimalRegionFallback onGoPlan={goPlan} />
           )}
         </div>
 
-        {/* Row 4: Slim Plain-Chinese Offline Evaluation Glass Strip */}
+        {/* Row 3: Offline Evaluation Glass Strip with Zero-Origin Micro-Bar Visuals */}
         <footer className="rp-card rp-eval-strip" aria-label="AI 助手可靠性离线测试">
           <div className="rp-eval-left">
             <span className="rp-eval-badge">AI 助手可靠性（离线测试）</span>
@@ -1314,6 +1201,41 @@ export function ResultsPage({ shelters, layers, onOpenEvidence }: ResultsPagePro
               <strong className="num">13 道（86.7%）</strong>，同时少用约{' '}
               <strong className="num">70%</strong> 的 token、快 <strong className="num">2.5 倍</strong>。
             </p>
+          </div>
+
+          <div className="rp-eval-visuals" aria-hidden="true">
+            <div className="rp-eval-metric">
+              <div className="rp-eval-metric-top">
+                <span>通过率</span>
+                <b className="tone-pine num">0% → 86.7%</b>
+              </div>
+              <div className="rp-eval-microbars">
+                <div className="rp-eval-track"><i className="is-base" style={{ width: '2%' }} /></div>
+                <div className="rp-eval-track"><i className="is-pine" style={{ width: '86.7%' }} /></div>
+              </div>
+            </div>
+
+            <div className="rp-eval-metric">
+              <div className="rp-eval-metric-top">
+                <span>Token</span>
+                <b className="tone-blue num">−70%</b>
+              </div>
+              <div className="rp-eval-microbars">
+                <div className="rp-eval-track"><i className="is-base" style={{ width: '100%' }} /></div>
+                <div className="rp-eval-track"><i className="is-blue" style={{ width: '30.3%' }} /></div>
+              </div>
+            </div>
+
+            <div className="rp-eval-metric">
+              <div className="rp-eval-metric-top">
+                <span>速度</span>
+                <b className="tone-pine num">2.5×</b>
+              </div>
+              <div className="rp-eval-microbars">
+                <div className="rp-eval-track"><i className="is-base" style={{ width: '40.7%' }} /></div>
+                <div className="rp-eval-track"><i className="is-pine" style={{ width: '100%' }} /></div>
+              </div>
+            </div>
           </div>
         </footer>
       </div>
