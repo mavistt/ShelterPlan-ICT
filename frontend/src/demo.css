@@ -82,11 +82,29 @@
   bottom: 18px;
 }
 
-/* When AgentDock (400px right) is expanded: shift left & compact so we clear AgentDock by 30px+ */
+/* Completed replayable HUD: tight dynamic-island fit with zero hollow void */
+.dd-hud.is-completed {
+  width: fit-content;
+  min-width: 500px;
+  max-width: min(620px, calc(100vw - 48px));
+}
+
+.dd-hud.is-completed.is-results {
+  bottom: 14px;
+}
+
+/* When AgentDock (400px right) is expanded: shift left & compact so we clear AgentDock cleanly */
 @media (max-width: 1720px) {
   .dd-hud.is-agent-open {
-    left: calc(50% - 88px);
-    width: min(520px, calc(100vw - 468px));
+    left: calc(50% - 70px);
+    width: min(544px, calc(100vw - 468px));
+  }
+}
+
+@media (max-width: 1360px) {
+  .dd-hud.is-agent-open {
+    left: calc(50% - 96px);
+    width: min(512px, calc(100vw - 468px));
   }
 }
 
@@ -313,13 +331,13 @@
   }
 
   .dd-hud.is-agent-open .dd-chap {
-    padding: 0 5.5px;
+    padding: 0 6px;
     font-size: 10.5px;
-    gap: 2.5px;
+    gap: 3px;
   }
 
   .dd-hud.is-agent-open .dd-ctrl-btn {
-    padding: 0 6.5px;
+    padding: 0 7px;
     font-size: 10.5px;
     gap: 3px;
   }

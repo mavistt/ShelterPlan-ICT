@@ -816,14 +816,13 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     const recDmg = num(comp?.damaged?.served_demand)
     const recGain = recOpt !== null && recDmg !== null ? Math.max(0, recOpt - recDmg) : null
     const expIds = (comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []).map(stripOptionPrefix)
-    const greedyGap = num(comp?.greedy_comparison?.served_demand_gap)
-      ?? (
-        num(comp?.greedy_comparison?.mip_served_demand) !== null
-        && num(comp?.greedy_comparison?.greedy_served_demand) !== null
-          ? (num(comp?.greedy_comparison?.mip_served_demand) ?? 0)
-            - (num(comp?.greedy_comparison?.greedy_served_demand) ?? 0)
-          : null
-      )
+    const greedy = comp?.greedy_comparison ?? rTurn.greedy_comparison
+    const greedyServed = num(greedy?.greedy_served_demand) ?? num(greedy?.served_demand)
+    const mipServed = num(greedy?.mip_served_demand) ?? (greedy ? recOpt : null)
+    const greedyGap = num(greedy?.served_demand_gap)
+      ?? (greedy?.status !== 'unavailable' && mipServed !== null && greedyServed !== null
+        ? Math.max(0, Math.round(mipServed - greedyServed))
+        : null)
 
     patchState({
       solving: false,
@@ -1075,8 +1074,10 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       solving: false,
       actFraction: 0.08,
       subStage: { index: 1, total: 2, label: '效果简报', pills: BRIEFING_PILLS },
-      caption: '决策简报：三态效果对比、3D 负载柱图与全局优化 vs 贪心基准',
-      telemetry: recGain !== null ? `+${intFmt.format(recGain)} 人` : null,
+      caption: recGain !== null
+        ? `决策简报：净增安置 +${intFmt.format(recGain)} 人，全景呈现 3D 负载柱图与全局最优对比`
+        : '决策简报：三态效果对比、3D 负载柱图与全局优化 vs 贪心基准',
+      telemetry: null,
     })
     if ((await waitDwell(2400, runId, signal, [0.08, 0.52])) === 'aborted') return false
 
@@ -1084,8 +1085,8 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     useWorkspace.getState().setEvidenceOpen(true)
     patchState({
       subStage: { index: 2, total: 2, label: '审计证明', pills: BRIEFING_PILLS },
-      caption: `确定性审计：${checkSummary} 条约束零违约，支持原始 JSON 溯源`,
-      telemetry: `${checkSummary} 项通过`,
+      caption: `确定性审计：${checkSummary} 条物理与预算约束零违约，支持原始 JSON 溯源`,
+      telemetry: null,
     })
     const auditDwell = await waitDwell(2400, runId, signal, [0.52, 1])
     useWorkspace.getState().setEvidenceOpen(false)
