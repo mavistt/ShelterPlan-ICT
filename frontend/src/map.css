@@ -452,6 +452,17 @@
   background: rgba(15, 23, 42, 0.11);
 }
 
+.mp-sc-hint {
+  margin: 7px 0 0;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: var(--mp-ink-3);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ---------- Bottom-Left Floating Glass Legend Capsule ---------- */
 .map-stage.mp-stage .mp-bottom-left {
   position: absolute;
@@ -705,7 +716,7 @@
 }
 
 .mp-layer-panel.has-card-above .mp-lp-body {
-  max-height: min(450px, calc(100vh - 464px));
+  max-height: min(450px, calc(100vh - 482px));
 }
 
 .mp-lp-group {
@@ -979,8 +990,7 @@
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  cursor: pointer;
-  pointer-events: auto;
+  pointer-events: none;
   will-change: transform;
   outline: none;
   user-select: none;
@@ -1000,6 +1010,8 @@
   height: 22px;
   padding: 0 7px 0 5.5px;
   border-radius: 999px;
+  cursor: pointer;
+  pointer-events: auto;
   background: rgba(255, 255, 255, 0.78);
   backdrop-filter: blur(11px) saturate(1.4);
   -webkit-backdrop-filter: blur(11px) saturate(1.4);
@@ -1276,6 +1288,29 @@
 .mp-callout.is-dot .mp-co-stem {
   width: 1px;
   opacity: 0.65;
+}
+
+/* Preserve crimson / pine semantic rings if a hero beacon compacts inside an ultra-dense multi-beacon cluster */
+.mp-callout.tone-damaged.is-compact .mp-co-pill,
+.mp-callout.tone-damaged.is-dot .mp-co-pill {
+  background: rgba(255, 248, 247, 0.96);
+  border: 1.4px solid rgba(217, 45, 32, 0.55);
+  box-shadow: 0 4px 12px rgba(217, 45, 32, 0.2);
+}
+
+.mp-callout.tone-damaged.is-compact .mp-co-val {
+  color: #C4251A;
+}
+
+.mp-callout.tone-expanded.is-compact .mp-co-pill,
+.mp-callout.tone-expanded.is-dot .mp-co-pill {
+  background: rgba(243, 253, 250, 0.96);
+  border: 1.4px solid rgba(14, 122, 101, 0.55);
+  box-shadow: 0 4px 12px rgba(14, 122, 101, 0.2);
+}
+
+.mp-callout.tone-expanded.is-compact .mp-co-val {
+  color: #0B6B58;
 }
 
 /* Selected & Hovered tactile lift + glow */

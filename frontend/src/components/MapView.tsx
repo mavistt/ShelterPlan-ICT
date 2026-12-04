@@ -144,6 +144,10 @@ const SHELTER_RING_SUFFIXES = [
 
 const VALID_WALK_MINS = new Set([10, 15, 20, 30])
 
+function normalizeOptionToShelterId(id: string): string {
+  return String(id || '').replace(/^(?:RECOVERY_|OPT_)/i, '').replace(/_T\d+$/i, '')
+}
+
 function dataAssetFor(layerId: string): string {
   if (layerId === 'population_grid' || layerId === 'population_3d') return 'population_heatmap'
   if (layerId === 'shelter_3d') return 'shelter_capacity'
@@ -1083,6 +1087,7 @@ export function MapView({
   const lastDxBySidRef = useRef<Map<string, number>>(new Map())
   const currentHeightsRef = useRef<Map<string, number>>(new Map())
   const currentValuesRef = useRef<Map<string, number>>(new Map())
+  const prevTargetValuesRef = useRef<Map<string, number>>(new Map())
   const prevStatusRef = useRef<Map<string, { stressed: boolean; expanded: boolean; bucket: StatusBucket; hadResult: boolean }>>(new Map())
   const rippleMapRef = useRef<Map<string, RippleSpec>>(new Map())
   const deltaFlashRef = useRef<Map<string, { delta: number; expiresAt: number }>>(new Map())
@@ -1127,7 +1132,10 @@ export function MapView({
   const availableLayerIds = useMemo(() => new Set(layers.map((l) => l.layer_id)), [layers])
   const resultByShelterId = useMemo(() => new Map(resultRows.map((row) => [row.shelter_id, row])), [resultRows])
   const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
-  const expandedSet = useMemo(() => new Set(expandedShelterIds), [expandedShelterIds])
+  const expandedSet = useMemo(
+    () => new Set(expandedShelterIds.map(normalizeOptionToShelterId)),
+    [expandedShelterIds],
+  )
   const stressedSet = useMemo(() => new Set(stressedShelterIds), [stressedShelterIds])
 
   const coverageLayerId = `coverage_${walkMin}min`
@@ -1215,6 +1223,7 @@ export function MapView({
     window.clearTimeout(deltaTimerRef.current)
     currentHeightsRef.current.clear()
     currentValuesRef.current.clear()
+    prevTargetValuesRef.current.clear()
     prevStatusRef.current.clear()
     rippleMapRef.current.clear()
     deltaFlashRef.current.clear()
@@ -1243,6 +1252,7 @@ export function MapView({
       pitch: init3D ? DEFAULT_3D_PITCH : 0,
       bearing: init3D ? DEFAULT_3D_BEARING : 0,
       maxPitch: 68,
+      boxZoom: false,
       attributionControl: false,
     })
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 96, unit: 'metric' }), 'bottom-right')
@@ -1288,6 +1298,7 @@ export function MapView({
     map.on('resize', onMapFrame)
 
     map.on('click', (event) => {
+      const shiftPressed = Boolean(event.originalEvent?.shiftKey)
       const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
         [event.point.x - 6, event.point.y - 6],
         [event.point.x + 6, event.point.y + 6],
@@ -1295,10 +1306,15 @@ export function MapView({
       const features = map.queryRenderedFeatures(bbox)
       const feature = features.find((item) => item.layer.id.includes('shelter') && Boolean(item.properties?.shelter_id))
       if (!feature?.properties?.shelter_id) {
-        setSelectedShelterId(null)
+        if (!shiftPressed) setSelectedShelterId(null)
         return
       }
-      setSelectedShelterId(String(feature.properties.shelter_id))
+      const sid = String(feature.properties.shelter_id)
+      if (shiftPressed) {
+        useWorkspace.getState().toggleStressedShelter(sid)
+        return
+      }
+      setSelectedShelterId(sid)
     })
     return () => {
       window.cancelAnimationFrame(morphRafRef.current)
@@ -1732,8 +1748,8 @@ export function MapView({
     const blockedRects: Array<[number, number, number, number]> = [
       // Top navigation capsule band
       [0, 0, viewW, 70],
-      // Left PlanPanel (covers collapsed & expanded candidate states)
-      [0, 68, 384, Math.min(viewH - 72, 626)],
+      // Left PlanPanel (covers multi-select 3+ damaged list & expanded candidates)
+      [0, 68, 384, Math.min(viewH - 72, 668)],
       // Top-right KPI strip
       [viewW - 496, 68, viewW, 172],
       // Right camera & zoom rail
@@ -1742,8 +1758,8 @@ export function MapView({
       [0, viewH - 76, viewW, viewH],
     ]
     if (selId) {
-      // Open floating Shelter Info Card
-      blockedRects.push([380, 68, 672, 300])
+      // Open floating Shelter Info Card (includes multi-select hint line)
+      blockedRects.push([380, 68, 672, 318])
     }
     if (cur.layerPanelOpen) {
       // Open floating Layer Control Popover
@@ -1803,7 +1819,7 @@ export function MapView({
 
       if (tipX < 28 || tipX > viewW - 28 || tipY < 58 || tipY > viewH - 54) {
         root.style.visibility = 'hidden'
-        root.style.pointerEvents = 'none'
+        if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
         continue
       }
 
@@ -1839,14 +1855,16 @@ export function MapView({
         const cx = tipX + pillDx
         placedBox = [cx - fullW / 2 - 4, tipY - stemH - fullH - 3, cx + fullW / 2 + 4, tipY - stemH + 3]
       } else if (isFocal) {
-        // Hero/focal towers: bias upward stagger (+20/+46/+72px) and edge-nudge horizontally out of UI chrome (never half-sliced!)
-        const focalStems = pitchDeg > 1 ? [20, 46, 72] : [12, 38, 64]
-        const maxNudge = Math.max(24, Math.min(84, Math.floor(fullW / 2) - 10))
-        const dxCandidates = [0, -Math.min(34, maxNudge), Math.min(34, maxNudge), -maxNudge, maxNudge]
+        // Multi-beacon hero staging (handles 2-4 damaged + 2-5 expanded towers simultaneously with 0 overlap & 0 HUD slicing!)
+        const focalStems = pitchDeg > 1 ? [20, 48, 76, 104] : [12, 40, 68, 96]
+        const maxNudge = Math.max(28, Math.min(92, Math.floor(fullW / 2) - 8))
+        const rawDx = [0, -Math.min(34, maxNudge), Math.min(34, maxNudge), -Math.min(64, maxNudge), Math.min(64, maxNudge), -maxNudge, maxNudge]
+        const dxCandidates = [...new Set(rawDx)]
 
         // Hide hero pill ONLY if the tower crown itself is deep inside an open side panel
         const tipBuriedInChrome = hitsAny(blockedRects, tipX - 6, tipY - 6, tipX + 6, tipY + 6)
         if (!tipBuriedInChrome) {
+          // Pass 1: Full hero pill clear of BOTH UI chrome AND all higher-priority pills
           outerFocal: for (const s of focalStems) {
             for (const dx of dxCandidates) {
               const cx = tipX + dx
@@ -1855,6 +1873,7 @@ export function MapView({
               const b = tipY - s + 3
               const t = tipY - s - fullH - 3
               if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+                mode = 'full'
                 stemH = s
                 pillDx = dx
                 placedBox = [l, t, r, b]
@@ -1862,28 +1881,47 @@ export function MapView({
               }
             }
           }
-          // Second pass: if blocked only by another pill, still stay strictly outside UI chrome
+          // Pass 1b: In ultra-dense multi-beacon clusters, fall back to compact hero micro-tag (0 overlap; expands on hover!)
           if (!placedBox) {
-            outerFocal2: for (const s of focalStems) {
-              for (const dx of dxCandidates) {
+            const cMaxNudge = Math.max(12, Math.floor(compactW / 2) - 6)
+            const cDxCandidates = [...new Set([0, -cMaxNudge, cMaxNudge])]
+            outerFocalCompact: for (const s of focalStems) {
+              for (const dx of cDxCandidates) {
                 const cx = tipX + dx
-                const l = cx - fullW / 2 - 4
-                const r = cx + fullW / 2 + 4
-                const b = tipY - s + 3
-                const t = tipY - s - fullH - 3
-                if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b)) {
+                const l = cx - compactW / 2 - 3
+                const r = cx + compactW / 2 + 3
+                const b = tipY - s + 2
+                const t = tipY - s - compactH - 2
+                if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+                  mode = 'compact'
                   stemH = s
                   pillDx = dx
                   placedBox = [l, t, r, b]
-                  break outerFocal2
+                  break outerFocalCompact
                 }
+              }
+            }
+          }
+          // Pass 2: Semantic hero dot clear of chrome & placed pills
+          if (!placedBox) {
+            for (const s of [10, 28, 46, 64]) {
+              const l = tipX - 8
+              const r = tipX + 8
+              const b = tipY - s + 2
+              const t = tipY - s - 15
+              if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+                mode = 'dot'
+                stemH = s
+                pillDx = 0
+                placedBox = [l, t, r, b]
+                break
               }
             }
           }
         }
         if (!placedBox) {
           root.style.visibility = 'hidden'
-          root.style.pointerEvents = 'none'
+          if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
           continue
         }
       } else {
@@ -1936,7 +1974,7 @@ export function MapView({
         }
         if (!placedBox) {
           root.style.visibility = 'hidden'
-          root.style.pointerEvents = 'none'
+          if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
           continue
         }
       }
@@ -1948,7 +1986,7 @@ export function MapView({
       }
 
       root.style.visibility = 'visible'
-      root.style.pointerEvents = 'auto'
+      if (dom.pillEl) dom.pillEl.style.pointerEvents = 'auto'
       root.style.transform = `translate3d(${tipX.toFixed(1)}px, ${tipY.toFixed(1)}px, 0) translate(-50%, -100%)`
       root.style.zIndex = String(
         isHovered ? 65
@@ -2031,6 +2069,7 @@ export function MapView({
     if (isInitialForRegion || reducedMotion) {
       currentHeightsRef.current.clear()
       currentValuesRef.current.clear()
+      prevTargetValuesRef.current.clear()
       prevStatusRef.current.clear()
       rippleMapRef.current.clear()
       deltaFlashRef.current.clear()
@@ -2038,6 +2077,7 @@ export function MapView({
       for (const item of calloutItems) {
         currentHeightsRef.current.set(item.sid, item.targetH)
         currentValuesRef.current.set(item.sid, item.targetVal)
+        prevTargetValuesRef.current.set(item.sid, item.targetVal)
         prevStatusRef.current.set(item.sid, { stressed: item.isStressed, expanded: item.isExpanded, bucket: item.bucket, hadResult: item.hasResult })
       }
       lastMorphedRegionRef.current = region.region_id
@@ -2055,12 +2095,14 @@ export function MapView({
     for (const item of calloutItems) {
       const prevH = currentHeightsRef.current.get(item.sid) ?? item.targetH
       const prevV = currentValuesRef.current.get(item.sid) ?? item.targetVal
+      const prevTargetV = prevTargetValuesRef.current.get(item.sid) ?? prevV
       const prevSt = prevStatusRef.current.get(item.sid)
       startHeights.set(item.sid, prevH)
       startValues.set(item.sid, prevV)
 
       const heightChanged = Math.abs(item.targetH - prevH) >= 8
       const valChanged = Math.abs(item.targetVal - prevV) >= 1
+      const targetValChanged = Math.abs(item.targetVal - prevTargetV) >= 1
       const statusChanged = Boolean(
         prevSt && (prevSt.stressed !== item.isStressed || prevSt.expanded !== item.isExpanded || prevSt.bucket !== item.bucket),
       )
@@ -2072,16 +2114,17 @@ export function MapView({
             ? 'expanded'
             : 'restored'
         changedTone.set(item.sid, tone)
-        // Suppress alarming red negative delta badges on routine unsolved -> first baseline assessment
-        // (switching display from static capacity to real served load is a reveal, not disaster loss!)
+        // Compute delta against previous settled target (never mid-roll value!) so rapid multi-select keeps exact deltas,
+        // and suppress alarming red negative badges on routine unsolved -> first baseline assessment reveals.
         const isBaselineReveal = Boolean(prevSt && !prevSt.hadResult && item.hasResult && !item.isStressed && !item.isExpanded)
-        if (valChanged && !isBaselineReveal) {
+        if (targetValChanged && !isBaselineReveal) {
           deltaFlashRef.current.set(item.sid, {
-            delta: item.targetVal - prevV,
+            delta: item.targetVal - prevTargetV,
             expiresAt: now + MORPH_DURATION_MS + DELTA_FLASH_HOLD_MS,
           })
         }
       }
+      prevTargetValuesRef.current.set(item.sid, item.targetVal)
       prevStatusRef.current.set(item.sid, { stressed: item.isStressed, expanded: item.isExpanded, bucket: item.bucket, hadResult: item.hasResult })
     }
 
@@ -2327,7 +2370,7 @@ export function MapView({
                 type="button"
                 data-shelter-id={item.sid}
                 className={`mp-callout tone-${tone} ${isMajor ? 'is-major' : 'is-routine'} ${isSel ? 'is-selected' : ''} ${isHov ? 'is-hovered' : ''}`}
-                title={`${item.name} · 点击查看完整详情`}
+                title={`${item.name} · 点击查看详情 · Shift+点击${item.isStressed ? '移出受灾停用' : '加入受灾停用'}`}
                 aria-label={`${item.name} ${initialVal}`}
                 style={{ visibility: 'hidden' }}
                 ref={(el) => {
@@ -2347,6 +2390,10 @@ export function MapView({
                 onMouseLeave={() => setPillHoveredId((prev) => (prev === item.sid ? null : prev))}
                 onClick={(e) => {
                   e.stopPropagation()
+                  if (e.shiftKey) {
+                    toggleStressedShelter(item.sid)
+                    return
+                  }
                   setSelectedShelterId(item.sid)
                 }}
               >
@@ -2463,8 +2510,13 @@ export function MapView({
             onClick={() => toggleStressedShelter(selectedShelter.shelter_id)}
           >
             <AlertTriangle size={13} />
-            <span>{isStressed ? '取消受灾停用' : '设为受灾停用'}</span>
+            <span>
+              {isStressed
+                ? `移出受灾停用（已选 ${stressedShelterIds.length} 处）`
+                : `+ 加入受灾停用（当前 ${stressedShelterIds.length} 处）`}
+            </span>
           </button>
+          <p className="mp-sc-hint">按住 Shift + 点击地图柱体或标注可快速多选停用</p>
         </aside>
       )}
 
