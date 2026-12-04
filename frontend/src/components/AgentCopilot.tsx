@@ -640,12 +640,33 @@ export function buildExecutiveSummary(
   const optDelta = typeof m.coverage_delta_persons === 'number' ? Math.round(m.coverage_delta_persons) : null
   const optRatio = typeof m.optimized_coverage_ratio === 'number' ? m.optimized_coverage_ratio : null
   const baseRatio = typeof m.coverage_ratio === 'number' ? m.coverage_ratio : null
+  const totalDemand = typeof m.total_demand === 'number' && m.total_demand > 0 ? Math.round(m.total_demand) : null
   const served = typeof m.optimized_served_demand === 'number'
     ? Math.round(m.optimized_served_demand)
     : typeof m.served_demand === 'number'
       ? Math.round(m.served_demand)
       : null
-  const unserved = typeof m.unserved_demand === 'number' ? Math.round(m.unserved_demand) : null
+  const unserved = typeof m.unserved_demand === 'number'
+    ? Math.round(m.unserved_demand)
+    : totalDemand !== null && served !== null
+      ? Math.max(0, totalDemand - served)
+      : null
+
+  const rawLines = rawText.split('\n').map((l) => l.trim()).filter(Boolean)
+  const taggedBody = (tag: string): string | null => {
+    const line = rawLines.find((l) => l.startsWith(`【${tag}】`))
+    return line ? line.slice(tag.length + 2).trim() : null
+  }
+  const cleanParamsLine = (raw: string | null): string | null => {
+    if (!raw) return null
+    const parts = humanizeText(raw, shelterById)
+      .split(/[；;]/)
+      .map((p) => p.trim())
+      .filter((p) => p && !/^预算\s*未设置$/.test(p) && !/^停用场所\s*0\s*个$/.test(p))
+    return parts.length ? parts.join(' · ') : null
+  }
+  const verifyLine = taggedBody('求解与验证') ? humanizeText(taggedBody('求解与验证')!, shelterById) : null
+  const paramsSummary = cleanParamsLine(taggedBody('参数'))
 
   const budgetMatch = rawText.match(/总成本\s*([\d.]+)\s*\/\s*预算\s*([\d.]+)/)
   const namesText = matchedShelters.map((s) => `「${s.name}」`).join('、')
@@ -660,23 +681,71 @@ export function buildExecutiveSummary(
       const pct = (optRatio <= 1 ? optRatio * 100 : optRatio).toFixed(1)
       parts.push(`区域覆盖率提升至 ${pct}%`)
     }
-    return { headline: `${parts.join('，')}。`, bullets: [], bottleneck: null, selectedShelters: matchedShelters, hasLog: true }
+    const bullets: string[] = []
+    if (paramsSummary) bullets.push(`**分析条件**：${paramsSummary}。`)
+    if (verifyLine) bullets.push(`**核验结论**：${verifyLine}`)
+    return { headline: `${parts.join('，')}。`, bullets, bottleneck: null, selectedShelters: matchedShelters, hasLog: true }
   }
 
   if (turn.task_type === 'stress_test') {
     const target = namesText ? `停用 ${namesText} 后` : '设施停用推演完成'
-    const cov = baseRatio !== null ? `，当前覆盖率 ${(baseRatio <= 1 ? baseRatio * 100 : baseRatio).toFixed(1)}%` : ''
+    const cov = baseRatio !== null ? `，当前覆盖率降至 **${(baseRatio <= 1 ? baseRatio * 100 : baseRatio).toFixed(1)}%**` : ''
+    const servedPart = served !== null ? `（已服务 ${intFmt.format(served)} 人）` : ''
     const gap = unserved !== null ? `，未覆盖缺口 ${intFmt.format(unserved)} 人` : ''
-    return { headline: `${target}${cov}${gap}。`, bullets: [], bottleneck: null, selectedShelters: matchedShelters, hasLog: true }
+    const bullets: string[] = []
+
+    const fixedRaw = taggedBody('固定方案')
+    const adaptiveRaw = taggedBody('自适应重规划')
+    const fixedMatch = fixedRaw?.match(/已服务\s*([\d,.]+)\s*人/)
+    const adaptiveMatch = adaptiveRaw?.match(/已服务\s*([\d,.]+)\s*人/)
+    if (fixedMatch && adaptiveMatch) {
+      const fVal = Math.round(Number(fixedMatch[1].replace(/,/g, '')))
+      const aVal = Math.round(Number(adaptiveMatch[1].replace(/,/g, '')))
+      if (Number.isFinite(fVal) && Number.isFinite(aVal)) {
+        const diff = aVal - fVal
+        bullets.push(
+          diff > 0
+            ? `**应急重分配**：沿用原方案可服务 ${intFmt.format(fVal)} 人；经周边分流重规划后回升至 ${intFmt.format(aVal)} 人（挽回 +${intFmt.format(diff)} 人）。`
+            : `**应急重分配**：原方案与自适应重规划均服务 ${intFmt.format(aVal)} 人，周边场所已接近满载。`,
+        )
+      }
+    } else if (totalDemand !== null && served !== null) {
+      bullets.push(`**承载与缺口**：区域总应急需求 ${intFmt.format(totalDemand)} 人，停用后尚可安置 ${intFmt.format(served)} 人，缺口 ${intFmt.format(Math.max(0, totalDemand - served))} 人。`)
+    }
+
+    const disabledCap = matchedShelters.reduce((sum, s) => sum + (Number.isFinite(s.capacity) ? s.capacity : 0), 0)
+    if (namesText && disabledCap > 0) {
+      bullets.push(`**受灾容量**：停用 ${namesText} 直接影响设计容量 **${intFmt.format(disabledCap)} 人**。`)
+    }
+    if (paramsSummary) bullets.push(`**模拟条件**：${paramsSummary}。`)
+    if (verifyLine && bullets.length < 4) bullets.push(`**核验结论**：${verifyLine}`)
+    return { headline: `${target}${cov}${servedPart}${gap}。`, bullets, bottleneck, selectedShelters: matchedShelters, hasLog: true }
   }
 
   if (baseRatio !== null && served !== null) {
     const pct = (baseRatio <= 1 ? baseRatio * 100 : baseRatio).toFixed(1)
     const gapText = unserved !== null ? `，仍有 ${intFmt.format(unserved)} 人存在避难承载缺口` : ''
+    const bullets: string[] = []
+    const unservedNodesRaw = taggedBody('未服务节点')
+    const unservedNodesMatch = unservedNodesRaw?.match(/([\d,]+)\s*个/)
+    const unservedNodesSuffix = unservedNodesMatch ? `（涉及 ${unservedNodesMatch[1]} 个未覆盖需求网格）` : ''
+    if (totalDemand !== null && unserved !== null) {
+      bullets.push(`**需求与缺口**：总应急需求 ${intFmt.format(totalDemand)} 人，已安置 ${intFmt.format(served)} 人，未覆盖缺口 ${intFmt.format(unserved)} 人${unservedNodesSuffix}。`)
+    }
+    let totalShelterCap = 0
+    for (const s of shelterById.values()) {
+      if (Number.isFinite(s.capacity)) totalShelterCap += s.capacity
+    }
+    if (shelterById.size > 0 && totalShelterCap > 0 && served <= totalShelterCap * 1.01) {
+      const utilPct = Math.min(100, (served / totalShelterCap) * 100).toFixed(1)
+      bullets.push(`**供给负荷**：区域 ${shelterById.size} 处场所总容量 ${intFmt.format(totalShelterCap)} 人，当前整体负荷率 **${utilPct}%**。`)
+    }
+    if (paramsSummary) bullets.push(`**评估条件**：${paramsSummary}。`)
+    if (verifyLine && bullets.length < 4) bullets.push(`**核验结论**：${verifyLine}`)
     return {
-      headline: `当前条件下已服务 ${intFmt.format(served)} 人（覆盖率 ${pct}%）${gapText}。`,
-      bullets: [],
-      bottleneck: null,
+      headline: `现状覆盖评估完成：当前可服务 **${intFmt.format(served)} 人**（覆盖率 **${pct}%**）${gapText}。`,
+      bullets,
+      bottleneck,
       selectedShelters: matchedShelters,
       hasLog: true,
     }

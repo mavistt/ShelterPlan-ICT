@@ -251,12 +251,12 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
           damage_service_loss: 4800,
           recovery_service_gain: 900,
           budget_units: 6,
-          selected_option_ids: ['RECOVERY_zs_9886d2ef6a'],
+          selected_option_ids: ['RECOVERY_zs_9886d2ef6a', 'RECOVERY_zs_16e73eb7d2'],
         },
       },
       message: [
         '【复合任务】灾后恢复流程已执行。',
-        '【恢复方案】选中项目 RECOVERY_zs_9886d2ef6a；实际成本 6.00 / 预算 6.00。',
+        '【恢复方案】选中项目 RECOVERY_zs_9886d2ef6a、RECOVERY_zs_16e73eb7d2；实际成本 6.00 / 预算 6.00。',
       ].join('\n'),
     }
     const explainTurn: TurnEnvelope = {
@@ -270,7 +270,7 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
       message: [
         '【结论】对上一条结果的解释如下（全部来自该结果的投影，不含推断）。',
         '【灾后恢复解释】灾前基线已服务 11,957.97 人；受灾停用后降至 7,157.97 人（服务损失 4,800.00 人）；恢复优化后提升至 8,057.97 人（恢复新增服务 900.00 人，恢复比例 18.7%）。',
-        '【恢复方案明细】选中项目：RECOVERY_zs_9886d2ef6a。实际成本 6.00 / 预算 6.00。',
+        '【恢复方案明细】选中项目：RECOVERY_zs_9886d2ef6a、RECOVERY_zs_16e73eb7d2。实际成本 6.00 / 预算 6.00。',
         '【求解与验证】求解状态 OPTIMAL，且最优性已证明。 verification_status=PASS_DEMO。',
       ].join('\n'),
     }
@@ -313,10 +313,18 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(toolChip).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('约束核验通过')).toBeInTheDocument()
 
-    // 「显示在地图」 flies to mentioned shelter
+    // Both compact expanded shelter pills appear with zero ellipsis truncation
+    expect(screen.getAllByRole('button', { name: '定位到 中山市华侨中学初中部' })[0]).toHaveTextContent('华侨初中')
+    expect(screen.getAllByRole('button', { name: '定位到 石岐街道烟墩社区应急避难场所' })[0]).toHaveTextContent('烟墩社区')
+
+    // 「显示在地图」 flies to midpoint of the two expanded shelters
     const mapBtns = screen.getAllByRole('button', { name: '显示在地图' })
     fireEvent.click(mapBtns[mapBtns.length - 1])
     expect(useWorkspace.getState().selectedShelterId).toBe('zs_9886d2ef6a')
+    expect(useWorkspace.getState().flyToTarget?.lon).toBeCloseTo(113.38645, 4)
+
+    // Clicking the compact 「华侨初中」 pill flies directly to its exact coordinates
+    fireEvent.click(screen.getAllByRole('button', { name: '定位到 中山市华侨中学初中部' })[0])
     expect(useWorkspace.getState().flyToTarget?.lon).toBeCloseTo(113.3879, 4)
 
     // 「查看效果简报」 navigates straight to ResultsPage
@@ -328,5 +336,49 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     fireEvent.click(screen.getByRole('button', { name: '最小化助手' }))
     expect(screen.queryByRole('dialog', { name: 'ShelterPlan 智能体' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '打开 ShelterPlan 智能体' })).toBeInTheDocument()
+  })
+
+  it('enriches assess and stress_test summaries with real demand, gap, capacity, and verification details', () => {
+    const assessTurn: TurnEnvelope = {
+      turn_id: 't-assess-1',
+      session_id: 's-1',
+      status: 'SUCCEEDED',
+      task_type: 'assess',
+      result_id: 'r-assess-1',
+      metrics: { served_demand: 11958, total_demand: 120343, coverage_ratio: 0.0994, weighted_walk_time_min: 8.55 },
+      message: [
+        '【结论】现状评估完成。',
+        '【关键指标】已服务 11,958.00 人 / 总需求 120,343.00 人，覆盖率 9.9%；加权步行时间 8.55 分钟。',
+        '【参数】需求比例 20%；步行阈值 15.0 分钟；预算 未设置；停用场所 0 个',
+        '【求解与验证】求解状态 OPTIMAL，且最优性已证明。 verification_status=PASS_DEMO。',
+      ].join('\n'),
+    }
+    const assessSummary = buildExecutiveSummary(assessTurn, assessTurn.message ?? '', shelterById)
+    expect(assessSummary.headline).toContain('11,958 人')
+    expect(assessSummary.bullets.join('\n')).toContain('120,343 人')
+    expect(assessSummary.bullets.join('\n')).toContain('108,385 人')
+    expect(assessSummary.bullets.join('\n')).toContain('需求比例 20% · 步行阈值 15 分钟')
+    expect(assessSummary.bullets.join('\n')).toContain('整体负荷率')
+
+    const stressTurn: TurnEnvelope = {
+      turn_id: 't-stress-1',
+      session_id: 's-1',
+      status: 'SUCCEEDED',
+      task_type: 'stress_test',
+      result_id: 'r-stress-1',
+      metrics: { served_demand: 7158, total_demand: 120343, coverage_ratio: 0.0595, weighted_walk_time_min: 7.57 },
+      message: [
+        '【结论】停用 1 个场所的压力测试完成。',
+        '【停用场所】zs_7c10257791',
+        '【固定方案】已服务 6,800.00 人。',
+        '【自适应重规划】已服务 7,158.00 人。',
+        '【参数】需求比例 20%；步行阈值 15.0 分钟；预算 未设置；停用场所 1 个',
+        '【求解与验证】求解状态 OPTIMAL，且最优性已证明。 verification_status=PASS_DEMO。',
+      ].join('\n'),
+    }
+    const stressSummary = buildExecutiveSummary(stressTurn, stressTurn.message ?? '', shelterById)
+    expect(stressSummary.headline).toContain('中山市实验小学')
+    expect(stressSummary.bullets.join('\n')).toContain('挽回 +358 人')
+    expect(stressSummary.bullets.join('\n')).toContain('8,000 人')
   })
 })

@@ -396,7 +396,21 @@ function MiniRecoveryStrip({
   )
 }
 
-function MiniMetricStrip({ turn }: { turn: TurnEnvelope }) {
+function compactShelterLabel(name: string): string {
+  let short = name
+    .replace(/^中山市/, '')
+    .replace(/^(?:石岐|东区)街道/, '')
+    .replace(/应急避难场所$|应急避难所$|避难场所$/, '')
+    .replace(/^孙中山纪念堂前广场$/, '纪念堂广场')
+    .replace(/华侨中学初中部$/, '华侨初中')
+    .replace(/华侨中学高中部$/, '华侨高中')
+    .replace(/市第一中学/, '中山一中')
+    .trim()
+  if (!short) short = name
+  return short.length > 7 ? `${short.slice(0, 7)}…` : short
+}
+
+function MiniMetricStrip({ turn, hasBottleneck = false }: { turn: TurnEnvelope; hasBottleneck?: boolean }) {
   const m = turn.metrics
   if (!m) return null
   const items: Array<{ label: string; value: string; tone?: 'blue' | 'pine' | 'vermilion' }> = []
@@ -410,13 +424,15 @@ function MiniMetricStrip({ turn }: { turn: TurnEnvelope }) {
     : typeof m.served_demand === 'number'
       ? m.served_demand
       : null
+  const totalDemand = typeof m.total_demand === 'number' && m.total_demand > 0 ? m.total_demand : null
   const walk = typeof m.weighted_walk_time_min === 'number' ? m.weighted_walk_time_min : null
+  const isStress = turn.task_type === 'stress_test'
 
   if (cov !== null) {
     items.push({
       label: '覆盖率',
       value: `${(cov <= 1.0001 ? cov * 100 : cov).toFixed(1)}%`,
-      tone: turn.task_type === 'stress_test' ? 'vermilion' : 'blue',
+      tone: isStress ? 'vermilion' : 'blue',
     })
   }
   if (served !== null) {
@@ -427,14 +443,36 @@ function MiniMetricStrip({ turn }: { turn: TurnEnvelope }) {
   }
   if (!items.length) return null
 
+  const covPct = cov !== null
+    ? Math.max(0, Math.min(100, cov <= 1.0001 ? cov * 100 : cov))
+    : served !== null && totalDemand
+      ? Math.max(0, Math.min(100, (served / totalDemand) * 100))
+      : null
+
   return (
-    <div className="ad-metric-strip">
-      {items.map((item) => (
-        <div key={item.label} className={`ad-metric-pill ${item.tone ? `tone-${item.tone}` : ''}`}>
-          <span>{item.label}</span>
-          <b className="num">{item.value}</b>
+    <div className="ad-metric-wrap">
+      <div className="ad-metric-strip">
+        {items.map((item) => (
+          <div key={item.label} className={`ad-metric-pill ${item.tone ? `tone-${item.tone}` : ''}`}>
+            <span>{item.label}</span>
+            <b className="num">{item.value}</b>
+          </div>
+        ))}
+      </div>
+      {!hasBottleneck && totalDemand !== null && served !== null && covPct !== null && (
+        <div className="ad-cov-bar">
+          <div className="ad-cov-head">
+            <span>应急需求覆盖占比</span>
+            <b className="num">{intFmt.format(Math.round(served))} / {intFmt.format(Math.round(totalDemand))} 人</b>
+          </div>
+          <div className="ad-cov-track" aria-hidden="true">
+            <div
+              className={`ad-cov-fill ${isStress ? 'is-stress' : 'is-assess'}`}
+              style={{ width: `${Math.max(covPct, 1.5)}%` }}
+            />
+          </div>
         </div>
-      ))}
+      )}
     </div>
   )
 }
@@ -547,7 +585,7 @@ function AssistantBubble({
                 gain={typeof recoveryComp.recovery_service_gain === 'number' ? recoveryComp.recovery_service_gain : null}
               />
             ) : (
-              status === 'SUCCEEDED' && <MiniMetricStrip turn={turn} />
+              status === 'SUCCEEDED' && <MiniMetricStrip turn={turn} hasBottleneck={Boolean(summary.bottleneck)} />
             )}
 
             {status === 'SUCCEEDED' && summary.bottleneck && (
@@ -563,14 +601,6 @@ function AssistantBubble({
 
             {showMapAction && (
               <div className="ad-map-actions">
-                <button
-                  type="button"
-                  className="ad-map-btn primary"
-                  onClick={() => onShowOnMap(relatedShelters)}
-                >
-                  <MapPin size={12} />
-                  <span>显示在地图</span>
-                </button>
                 {recoveryComp && (
                   <button
                     type="button"
@@ -581,15 +611,24 @@ function AssistantBubble({
                     <ArrowRight size={12} />
                   </button>
                 )}
-                {relatedShelters.slice(0, recoveryComp ? 1 : 2).map((s) => (
+                <button
+                  type="button"
+                  className="ad-map-btn primary"
+                  onClick={() => onShowOnMap(relatedShelters)}
+                >
+                  <MapPin size={12} />
+                  <span>显示在地图</span>
+                </button>
+                {relatedShelters.slice(0, 2).map((s) => (
                   <button
                     key={s.shelter_id}
                     type="button"
-                    className="ad-map-btn"
+                    className="ad-map-btn shelter"
                     title={`定位到「${s.name}」`}
+                    aria-label={`定位到 ${s.name}`}
                     onClick={() => onFocusShelter(s)}
                   >
-                    <span>{s.name.length > 9 ? `${s.name.slice(0, 9)}…` : s.name}</span>
+                    <span>{compactShelterLabel(s.name)}</span>
                   </button>
                 ))}
               </div>
@@ -961,11 +1000,14 @@ export function AgentDock({
           <kbd className="ad-kbd" aria-hidden="true">⌘K</kbd>
         </button>
       ) : (
-        <section className="ad-window" role="dialog" aria-label="ShelterPlan 智能体">
+        <section className={`ad-window ${!ready ? 'is-offline' : ''}`} role="dialog" aria-label="ShelterPlan 智能体">
           <header className="ad-head">
             <div className="ad-head-brand">
               <span className="ad-head-mark" aria-hidden="true">
-                <Sparkles size={13} />
+                <span className="ad-orb-aura" />
+                <span className="ad-orb-icon">
+                  {isBusy ? <LoaderCircle size={13} className="spin" /> : <Sparkles size={13} />}
+                </span>
               </span>
               <div className="ad-head-copy">
                 <strong>ShelterPlan 智能体</strong>
