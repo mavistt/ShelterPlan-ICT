@@ -363,6 +363,18 @@
   color: var(--mp-ink-3);
 }
 
+.mp-sc-exp-chip {
+  font-style: normal;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--mp-pine-soft);
+  color: var(--mp-pine);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
 .mp-sc-compact-stats b.tone-danger {
   font-size: 12.5px;
   color: var(--mp-vermilion);
@@ -981,30 +993,56 @@
 }
 
 .mp-co-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 24px;
-  padding: 0 8px 0 6px;
+  height: 22px;
+  padding: 0 7px 0 5.5px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.91);
-  backdrop-filter: blur(12px) saturate(1.45);
-  -webkit-backdrop-filter: blur(12px) saturate(1.45);
-  border: 1px solid rgba(255, 255, 255, 0.94);
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(11px) saturate(1.4);
+  -webkit-backdrop-filter: blur(11px) saturate(1.4);
+  border: 1px solid rgba(255, 255, 255, 0.88);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    0 0 0 1px rgba(15, 23, 42, 0.085),
-    0 4px 12px rgba(15, 23, 42, 0.12);
-  color: var(--mp-ink);
-  font-size: 11px;
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 0 0 1px rgba(15, 23, 42, 0.065),
+    0 2px 8px rgba(15, 23, 42, 0.09);
+  color: rgba(17, 24, 39, 0.86);
+  font-size: 10.5px;
   line-height: 1;
   white-space: nowrap;
+  transform: translateX(var(--pill-dx, 0px));
   transition:
     transform 180ms var(--mp-ease),
     box-shadow 180ms var(--mp-ease),
     background 180ms var(--mp-ease),
+    border-color 180ms var(--mp-ease),
     padding 160ms var(--mp-ease),
     height 160ms var(--mp-ease);
+}
+
+/* Elevated full-glass prominence for hero towers (damaged / expanded / selected / hovered) and major hubs (>=1,000 cap) */
+.mp-callout.is-major .mp-co-pill {
+  height: 26px;
+  padding: 0 9px 0 7px;
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  box-shadow:
+    inset 0 1px 0 #FFFFFF,
+    0 0 0 1px rgba(15, 23, 42, 0.1),
+    0 6px 16px rgba(15, 23, 42, 0.14);
+  color: var(--mp-ink);
+  font-size: 11.5px;
+}
+
+.mp-callout.is-routine .mp-co-name {
+  color: rgba(17, 24, 39, 0.84);
+}
+
+.mp-callout.is-routine .mp-co-val {
+  font-size: 10.5px;
+  color: rgba(51, 65, 85, 0.84);
 }
 
 .mp-co-dot {
@@ -1114,10 +1152,11 @@
 }
 
 .mp-co-stem {
+  position: relative;
   width: 1.5px;
   height: 12px;
   border-radius: 1px;
-  background: linear-gradient(180deg, rgba(17, 24, 39, 0.36) 0%, rgba(17, 24, 39, 0.06) 100%);
+  background: linear-gradient(180deg, rgba(17, 24, 39, 0.34) 0%, rgba(17, 24, 39, 0.06) 100%);
   pointer-events: none;
   transition: height 160ms var(--mp-ease);
 }
@@ -1126,12 +1165,11 @@
 .mp-callout.tone-damaged .mp-co-pill {
   height: 26px;
   padding: 0 9px 0 7px;
-  background: rgba(255, 247, 246, 0.96);
-  border-color: rgba(255, 255, 255, 0.96);
+  background: rgba(255, 248, 247, 0.97);
+  border: 1.5px solid rgba(217, 45, 32, 0.48);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 0 0 1.2px rgba(217, 45, 32, 0.36),
-    0 6px 18px rgba(217, 45, 32, 0.18);
+    0 6px 18px rgba(217, 45, 32, 0.2);
 }
 
 .mp-callout.tone-damaged .mp-co-val {
@@ -1139,19 +1177,18 @@
 }
 
 .mp-callout.tone-damaged .mp-co-stem {
-  width: 2px;
-  background: linear-gradient(180deg, rgba(217, 45, 32, 0.72) 0%, rgba(217, 45, 32, 0.14) 100%);
+  width: 1.8px;
+  background: linear-gradient(180deg, rgba(217, 45, 32, 0.78) 0%, rgba(217, 45, 32, 0.16) 100%);
 }
 
 .mp-callout.tone-expanded .mp-co-pill {
   height: 26px;
   padding: 0 9px 0 8px;
-  background: rgba(242, 253, 249, 0.96);
-  border-color: rgba(255, 255, 255, 0.96);
+  background: rgba(243, 253, 250, 0.97);
+  border: 1.5px solid rgba(14, 122, 101, 0.48);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 0 0 1.2px rgba(14, 122, 101, 0.38),
-    0 6px 18px rgba(14, 122, 101, 0.18);
+    0 6px 18px rgba(14, 122, 101, 0.2);
 }
 
 .mp-callout.tone-expanded .mp-co-val {
@@ -1159,19 +1196,42 @@
 }
 
 .mp-callout.tone-expanded .mp-co-stem {
-  width: 2px;
-  background: linear-gradient(180deg, rgba(14, 122, 101, 0.74) 0%, rgba(14, 122, 101, 0.14) 100%);
+  width: 1.8px;
+  background: linear-gradient(180deg, rgba(14, 122, 101, 0.8) 0%, rgba(14, 122, 101, 0.18) 100%);
 }
 
-/* Compact micro-tag for crowded routine shelters (auto-expands on hover or zoom-in) */
+.mp-callout.tone-damaged .mp-co-stem::after,
+.mp-callout.tone-expanded .mp-co-stem::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -2px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  transform: translateX(-50%);
+  background: currentColor;
+}
+
+.mp-callout.tone-damaged .mp-co-stem::after {
+  background: #D92D20;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.92);
+}
+
+.mp-callout.tone-expanded .mp-co-stem::after {
+  background: #0E7A65;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.92);
+}
+
+/* Compact micro-tag for crowded routine shelters (shows unit '人' & auto-expands on hover or zoom-in) */
 .mp-callout.is-compact .mp-co-pill {
   height: 19px;
   padding: 0 6px 0 5px;
-  gap: 4px;
-  background: rgba(255, 255, 255, 0.86);
+  gap: 3.5px;
+  background: rgba(255, 255, 255, 0.78);
   box-shadow:
-    0 0 0 1px rgba(15, 23, 42, 0.08),
-    0 2px 6px rgba(15, 23, 42, 0.09);
+    0 0 0 1px rgba(15, 23, 42, 0.075),
+    0 2px 6px rgba(15, 23, 42, 0.08);
 }
 
 .mp-callout.is-compact .mp-co-name,
@@ -1180,13 +1240,13 @@
 }
 
 .mp-callout.is-compact .mp-co-dot {
-  width: 6px;
-  height: 6px;
+  width: 5.5px;
+  height: 5.5px;
 }
 
 .mp-callout.is-compact .mp-co-val {
   font-size: 10px;
-  color: var(--mp-ink);
+  color: rgba(17, 24, 39, 0.88);
 }
 
 /* Ultra-crowded luminous anchor dot (expands to full pill instantly on hover or zoom-in) */
@@ -1227,12 +1287,19 @@
 }
 
 .mp-callout.is-hovered .mp-co-pill {
-  transform: scale(1.06);
-  background: rgba(255, 255, 255, 0.98);
+  transform: translateX(var(--pill-dx, 0px)) scale(1.06);
+  background: rgba(255, 255, 255, 0.99);
+  border-color: rgba(47, 107, 255, 0.65);
   box-shadow:
     inset 0 1px 0 #FFFFFF,
-    0 0 0 1.8px rgba(47, 107, 255, 0.72),
+    0 0 0 1.5px rgba(47, 107, 255, 0.52),
     0 10px 24px rgba(47, 107, 255, 0.24);
+  color: var(--mp-ink);
+}
+
+.mp-callout.is-hovered .mp-co-name,
+.mp-callout.is-hovered .mp-co-val {
+  color: var(--mp-ink);
 }
 
 .mp-callout.is-rolling .mp-co-val {
