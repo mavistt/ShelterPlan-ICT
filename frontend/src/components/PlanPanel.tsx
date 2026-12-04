@@ -120,7 +120,25 @@ export function PlanPanel({
     [shelterById, stressedShelterIds],
   )
 
-  const rankedShelters = useMemo(() => rankSheltersByLoad(shelters, resultRows), [resultRows, shelters])
+  const rankedShelters = useMemo(
+    () => rankSheltersByLoad(shelters, baselineRows?.length ? baselineRows : resultRows),
+    [baselineRows, resultRows, shelters],
+  )
+  const activeHazardPreset = useMemo<'single' | 'dual' | 'cluster' | null>(() => {
+    if (!stressedShelterIds.length || !rankedShelters.length) return null
+    const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id))
+    const rows = baselineRows?.length ? baselineRows : resultRows
+    const singleIds = pickTopLoadedShelters(shelters, rows, 1).map((s) => s.shelter_id)
+    if (sameSet(stressedShelterIds, singleIds)) return 'single'
+    const dualIds = pickTopLoadedShelters(shelters, rows, 2).map((s) => s.shelter_id)
+    if (sameSet(stressedShelterIds, dualIds)) return 'dual'
+    const clusterIds = (rows.length > 0
+      ? pickTopLoadedShelters(shelters, rows, 3)
+      : pickClusteredHighLoadShelters(shelters, rows, 3)
+    ).map((s) => s.shelter_id)
+    if (sameSet(stressedShelterIds, clusterIds)) return 'cluster'
+    return null
+  }, [baselineRows, rankedShelters.length, resultRows, shelters, stressedShelterIds])
   const filteredShelters = useMemo(() => {
     const q = pickerQuery.trim().toLowerCase()
     if (!q) return rankedShelters
@@ -350,7 +368,8 @@ export function PlanPanel({
       <div className="dx-hazard-chips" role="group" aria-label="快捷灾情组合">
         <button
           type="button"
-          className="dx-hazard-chip"
+          className={`dx-hazard-chip ${activeHazardPreset === 'single' ? 'is-active' : ''}`}
+          aria-pressed={activeHazardPreset === 'single'}
           disabled={!shelters.length || demoRunning || running}
           onClick={() => void pickPreset('single')}
         >
@@ -361,7 +380,8 @@ export function PlanPanel({
         </button>
         <button
           type="button"
-          className="dx-hazard-chip"
+          className={`dx-hazard-chip ${activeHazardPreset === 'dual' ? 'is-active' : ''}`}
+          aria-pressed={activeHazardPreset === 'dual'}
           disabled={shelters.length < 2 || demoRunning || running}
           onClick={() => void pickPreset('dual')}
         >
@@ -370,7 +390,8 @@ export function PlanPanel({
         </button>
         <button
           type="button"
-          className="dx-hazard-chip"
+          className={`dx-hazard-chip ${activeHazardPreset === 'cluster' ? 'is-active' : ''}`}
+          aria-pressed={activeHazardPreset === 'cluster'}
           disabled={shelters.length < 3 || demoRunning || running}
           onClick={() => void pickPreset('cluster')}
         >
@@ -697,37 +718,42 @@ export function PlanPanel({
               {candsOpen && (
                 <div className="dx-collapse-body">
                   {candidateGroups.length > 0 ? (
-                    candidateGroups.map((group) => {
-                      const shelter = shelterById.get(group.shelterId)
-                      return (
-                        <div key={group.shelterId} className="dx-cand-group">
-                          <div className="dx-cand-group-head">
-                            <button
-                              type="button"
-                              className="dx-cand-site"
-                              onClick={() => { if (shelter) focusShelter(shelter) }}
-                              title="在地图定位该候选场所"
-                            >
-                              {group.name}
-                            </button>
-                            {group.items.length > 1 && (
-                              <span className="dx-cand-excl">二选一互斥</span>
-                            )}
-                          </div>
-                          <div className="dx-cand-tiers">
-                            {group.items.map((c, idx) => (
-                              <div key={c.optionId ?? `${c.shelterId}-${idx}`} className="dx-cand-tier-chip num">
-                                {c.tierLabel && (
-                                  <i className={`dx-tier-badge tier-${c.tier ?? 1}`}>{c.tierLabel}</i>
-                                )}
-                                <span>+{intFmt.format(c.capacity)} 人</span>
-                                <em>成本 {c.cost}</em>
-                              </div>
-                            ))}
-                          </div>
+                    <>
+                      {candidateGroups.some((g) => g.items.length > 1) && (
+                        <div className="dx-cand-subhead">
+                          <span>同址 Ⅰ档 / Ⅱ档 二选一互斥</span>
+                          <span>点击场所定位</span>
                         </div>
-                      )
-                    })
+                      )}
+                      {candidateGroups.map((group) => {
+                        const shelter = shelterById.get(group.shelterId)
+                        return (
+                          <div key={group.shelterId} className="dx-cand-group">
+                            <div className="dx-cand-group-head">
+                              <button
+                                type="button"
+                                className="dx-cand-site"
+                                onClick={() => { if (shelter) focusShelter(shelter) }}
+                                title="在地图定位该候选场所"
+                              >
+                                {group.name}
+                              </button>
+                            </div>
+                            <div className="dx-cand-tiers">
+                              {group.items.map((c, idx) => (
+                                <div key={c.optionId ?? `${c.shelterId}-${idx}`} className="dx-cand-tier-chip num">
+                                  {c.tierLabel && (
+                                    <i className={`dx-tier-badge tier-${c.tier ?? 1}`}>{c.tierLabel}</i>
+                                  )}
+                                  <span>+{intFmt.format(c.capacity)} 人</span>
+                                  <em>成本 {c.cost}</em>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </>
                   ) : (
                     <p className="dx-hint">选定受灾场所后，自动按周边片区匹配多档位可扩容方案。</p>
                   )}

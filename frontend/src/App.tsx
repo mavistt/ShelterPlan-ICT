@@ -451,11 +451,12 @@ export default function App() {
   }, [hasThreeState, layerMap, snapshotView])
 
   const assessTurn = latestTurn(messages, isAssessTurn)
-  const stressTurn = latestTurn(messages, isStressTurn)
   const recoveryTurn = latestTurn(messages, isRecoveryTurn)
+  const lastSpatialTurn = latestTurn(messages, (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t))
+  const isLatestRecovery = Boolean(lastSpatialTurn && isRecoveryTurn(lastSpatialTurn))
 
   const expandedShelterIds = useMemo(() => {
-    if (!recoveryTurn || snapshotView !== 'recovered') return []
+    if (!isLatestRecovery || !recoveryTurn || snapshotView !== 'recovered') return []
     const comp = recoveryTurn.composite?.comparison
     const raw = comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []
     const byShelter = new Map<string, string>()
@@ -464,7 +465,7 @@ export default function App() {
       if (!byShelter.has(sid)) byShelter.set(sid, optId)
     }
     return Array.from(byShelter.values())
-  }, [recoveryTurn, snapshotView])
+  }, [isLatestRecovery, recoveryTurn, snapshotView])
 
   // Real-data top-right KPI cards synchronized with active scenario / 3-state view
   const kpi = useMemo<FloatingKpisProps>(() => {
@@ -474,7 +475,7 @@ export default function App() {
     const recOpt = num(comp?.recovered?.optimized_served_demand)
     const recTotal = num(comp?.recovered?.total_demand) ?? num(comp?.baseline?.total_demand)
 
-    if (recoveryTurn && recOpt !== null && recDmg !== null) {
+    if (isLatestRecovery && recoveryTurn && recOpt !== null && recDmg !== null) {
       if (hasThreeState && snapshotView === 'baseline' && recBase !== null) {
         return {
           coverage: recTotal ? recBase / recTotal : null,
@@ -515,12 +516,11 @@ export default function App() {
       }
     }
 
-    const lastSpatial = latestTurn(messages, (t) => isAssessTurn(t) || isStressTurn(t))
-    if (lastSpatial && isStressTurn(lastSpatial)) {
-      const dmgServed = num(lastSpatial.metrics?.served_demand)
-      const dmgTotal = num(lastSpatial.metrics?.total_demand)
-      const dmgCov = num(lastSpatial.metrics?.coverage_ratio)
-      const baseServed = num(assessTurn?.metrics?.served_demand)
+    if (lastSpatialTurn && isStressTurn(lastSpatialTurn)) {
+      const dmgServed = num(lastSpatialTurn.metrics?.served_demand)
+      const dmgTotal = num(lastSpatialTurn.metrics?.total_demand)
+      const dmgCov = num(lastSpatialTurn.metrics?.coverage_ratio)
+      const baseServed = num(assessTurn?.metrics?.served_demand) ?? recBase
       const loss = baseServed !== null && dmgServed !== null ? -(baseServed - dmgServed) : null
       return {
         coverage: dmgCov,
@@ -535,11 +535,11 @@ export default function App() {
       }
     }
 
-    if (assessTurn) {
+    if (lastSpatialTurn && isAssessTurn(lastSpatialTurn)) {
       return {
-        coverage: num(assessTurn.metrics?.coverage_ratio),
-        served: num(assessTurn.metrics?.served_demand),
-        total: num(assessTurn.metrics?.total_demand),
+        coverage: num(lastSpatialTurn.metrics?.coverage_ratio),
+        served: num(lastSpatialTurn.metrics?.served_demand),
+        total: num(lastSpatialTurn.metrics?.total_demand),
         delta: null,
         deltaTone: 'neutral',
         deltaLabel: '受灾 / 恢复变化',
@@ -560,7 +560,7 @@ export default function App() {
       stageLabel: '现状',
       walkMin,
     }
-  }, [assessTurn, hasThreeState, messages, recoveryTurn, snapshotView, stressTurn, walkMin])
+  }, [assessTurn, hasThreeState, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView, walkMin])
 
   const regionOptions = useMemo(() => {
     const all = localRegions.data?.regions ?? []
