@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -458,7 +458,7 @@ function normalizeCheckItem(
       detail = rid
         ? `阶段求解任务与产物编号 #${rid} 严格对应，无跨任务串用。`
         : '阶段求解任务与产物结果编号一一绑定。'
-      metricBadge = rid ? `#${rid}` : '已绑定'
+      metricBadge = passed === false ? '绑定失配' : '绑定一致'
     }
   } else if (upperCode === 'DAMAGE_STATE_LOST' || upperCode === 'DISABLED_SHELTER') {
     const list = Array.isArray(observed)
@@ -617,6 +617,16 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
   const [onlyFailed, setOnlyFailed] = useState(false)
   const [rawJson, setRawJson] = useState(false)
   const [copiedJson, setCopiedJson] = useState(false)
+  const [scrollEdge, setScrollEdge] = useState({ top: false, bottom: false })
+  const bodyRef = useRef<HTMLDivElement>(null)
+
+  const syncScrollEdges = useCallback(() => {
+    const el = bodyRef.current
+    if (!el) return
+    const top = el.scrollTop > 4
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 4
+    setScrollEdge((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }))
+  }, [])
 
   const messages = useWorkspace((s) => s.messages)
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
@@ -1008,29 +1018,18 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
       status: matchedTurn?.status ?? null,
       data_version: matchedTurn?.data_version ?? region.data_version,
     }
-    if (activeTab === 'checks') {
-      return {
-        meta,
-        composite_constraint_checks: compositeRawChecks.length ? compositeRawChecks : undefined,
-        verifier_checks_page: checksQuery.data ?? undefined,
-        optimization_checks_page: optChecksQuery.data?.items?.length ? optChecksQuery.data : undefined,
-      }
-    }
-    if (activeTab === 'loads') {
-      return {
-        meta,
-        result_rows: resultRows.length ? resultRows : undefined,
-        shelter_loads_page: shelterLoadsQuery.data ?? undefined,
-      }
-    }
     return {
       meta,
+      composite_constraint_checks: compositeRawChecks.length ? compositeRawChecks : undefined,
+      verifier_checks_page: checksQuery.data ?? undefined,
+      optimization_checks_page: optChecksQuery.data?.items?.length ? optChecksQuery.data : undefined,
+      result_rows: resultRows.length ? resultRows : undefined,
+      shelter_loads_page: shelterLoadsQuery.data?.items?.length ? shelterLoadsQuery.data : undefined,
       composite_stages: compositeStages.length ? compositeStages : undefined,
-      skill_trace_page: traceQuery.data ?? undefined,
+      skill_trace_page: traceQuery.data?.items?.length ? traceQuery.data : undefined,
       deficits_sample_page: deficitsQuery.data?.items?.length ? deficitsQuery.data : undefined,
     }
   }, [
-    activeTab,
     checksQuery.data,
     compositeRawChecks,
     compositeStages,
@@ -1052,6 +1051,14 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
     () => (rawJson ? JSON.stringify(rawJsonPayload, null, 2) : ''),
     [rawJson, rawJsonPayload],
   )
+
+  useEffect(() => {
+    const el = bodyRef.current
+    if (!el) return
+    el.scrollTop = 0
+    const raf = window.requestAnimationFrame(syncScrollEdges)
+    return () => window.cancelAnimationFrame(raf)
+  }, [activeTab, rawJson, effectiveResultId, mergedChecks.length, loadItems.length, skillTraceItems.length, syncScrollEdges])
 
   const handleCopyJson = async () => {
     try {
@@ -1240,62 +1247,70 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
                       <Clock size={10} /> {runDurLabel}
                     </span>
                   )}
-                  <span className="ev-meta-chip is-mono" title={`求解结果编号：${effectiveResultId}`}>
-                    #{effectiveResultId.slice(0, 8)}
-                  </span>
                 </div>
               </section>
 
-              {/* 3-Tab Segmented Navigation */}
-              <div className="ev-seg" role="tablist" aria-label="审计明细分类">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'checks'}
-                  className={`ev-seg-btn ${activeTab === 'checks' ? 'active' : ''} ${checkStats.failed > 0 ? 'has-fail' : ''}`}
-                  onClick={() => setActiveTab('checks')}
-                >
-                  <span>约束核验</span>
-                  {checkStats.total > 0 && (
-                    <span className="ev-seg-count num">{intFmt.format(checkStats.total)}</span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'loads'}
-                  className={`ev-seg-btn ${activeTab === 'loads' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('loads')}
-                >
-                  <span>场所负荷</span>
-                  {loadItems.length > 0 && (
-                    <span className="ev-seg-count num">{loadItems.length}</span>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'trace'}
-                  className={`ev-seg-btn ${activeTab === 'trace' ? 'active' : ''}`}
-                  onClick={() => setActiveTab('trace')}
-                >
-                  <span>执行轨迹</span>
-                  {traceCount > 0 && (
-                    <span className="ev-seg-count num">{traceCount}</span>
-                  )}
-                </button>
-              </div>
+              {/* 3-Tab Segmented Navigation (hidden when viewing raw JSON proof) */}
+              {!rawJson && (
+                <div className="ev-seg" role="tablist" aria-label="审计明细分类">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'checks'}
+                    className={`ev-seg-btn ${activeTab === 'checks' ? 'active' : ''} ${checkStats.failed > 0 ? 'has-fail' : ''}`}
+                    onClick={() => setActiveTab('checks')}
+                  >
+                    <span>约束核验</span>
+                    {checkStats.total > 0 && (
+                      <span className="ev-seg-count num">{intFmt.format(checkStats.total)}</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'loads'}
+                    className={`ev-seg-btn ${activeTab === 'loads' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('loads')}
+                  >
+                    <span>场所负荷</span>
+                    {loadItems.length > 0 && (
+                      <span className="ev-seg-count num">{loadItems.length}</span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === 'trace'}
+                    className={`ev-seg-btn ${activeTab === 'trace' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('trace')}
+                  >
+                    <span>执行轨迹</span>
+                    {traceCount > 0 && (
+                      <span className="ev-seg-count num">{traceCount}</span>
+                    )}
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* Scrollable Body */}
-            <div className="ev-body">
+            <div
+              ref={bodyRef}
+              className={`ev-body ${rawJson ? 'is-raw-json' : ''} ${!rawJson && scrollEdge.top ? 'has-scroll-top' : ''} ${!rawJson && scrollEdge.bottom ? 'has-scroll-bottom' : ''}`}
+              onScroll={syncScrollEdges}
+            >
               {rawJson ? (
                 <div className="ev-json-wrap">
                   <div className="ev-json-bar">
                     <span>原始求解器与 Verifier 证明（未经格式转换）</span>
-                    <button type="button" className="ev-copy-btn" onClick={() => void handleCopyJson()}>
-                      {copiedJson ? <><Check size={12} /> 已复制</> : <><Copy size={12} /> 复制 JSON</>}
-                    </button>
+                    <div className="ev-json-bar-right">
+                      <span className="ev-json-id" title={`求解结果编号：${effectiveResultId}`}>
+                        #{effectiveResultId.slice(0, 8)}
+                      </span>
+                      <button type="button" className="ev-copy-btn" onClick={() => void handleCopyJson()}>
+                        {copiedJson ? <><Check size={12} /> 已复制</> : <><Copy size={12} /> 复制 JSON</>}
+                      </button>
+                    </div>
                   </div>
                   <pre className="ev-json-pre">{rawJsonText}</pre>
                 </div>
@@ -1477,10 +1492,41 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
 
                               <div className="ev-load-meter">
                                 <div className="ev-load-track" aria-hidden="true">
-                                  <div
-                                    className={`ev-load-fill ${barTone}`}
-                                    style={{ width: `${item.damaged ? 0 : Math.min(100, Math.max(item.load > 0 ? 2 : 0, item.utilizationPct))}%` }}
-                                  />
+                                  {(() => {
+                                    if (item.damaged) {
+                                      return <div className="ev-load-fill tone-damaged" style={{ width: '0%' }} />
+                                    }
+                                    if (item.expanded && item.addedCapacity > 0 && item.capacity > 0) {
+                                      const origCap = Math.max(0, item.capacity - item.addedCapacity)
+                                      const totalFilled = Math.min(item.load, item.capacity)
+                                      const baseFilled = Math.min(totalFilled, origCap)
+                                      const expFilled = Math.max(0, totalFilled - origCap)
+                                      const basePct = (baseFilled / item.capacity) * 100
+                                      const expPct = (expFilled / item.capacity) * 100
+                                      return (
+                                        <>
+                                          {basePct > 0 && (
+                                            <div
+                                              className={`ev-load-fill ${barTone} is-seg-base`}
+                                              style={{ width: `${Math.min(100, basePct)}%` }}
+                                            />
+                                          )}
+                                          {expPct > 0 && (
+                                            <div
+                                              className="ev-load-fill tone-expanded-seg"
+                                              style={{ width: `${Math.min(100 - basePct, expPct)}%` }}
+                                            />
+                                          )}
+                                        </>
+                                      )
+                                    }
+                                    return (
+                                      <div
+                                        className={`ev-load-fill ${barTone}`}
+                                        style={{ width: `${Math.min(100, Math.max(item.load > 0 ? 2 : 0, item.utilizationPct))}%` }}
+                                      />
+                                    )
+                                  })()}
                                 </div>
                                 <span className="ev-load-cap num">
                                   {item.damaged

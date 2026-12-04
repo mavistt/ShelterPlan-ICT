@@ -240,6 +240,7 @@ describe('EvidenceDrawer (visionOS Deterministic Audit Sheet)', () => {
     await waitFor(() => {
       expect(screen.getAllByText('受灾停用状态保持').length).toBeGreaterThanOrEqual(2)
     })
+    expect(screen.getAllByText('绑定一致').length).toBeGreaterThanOrEqual(3)
     expect(screen.getAllByText(/中山市实验小学/).length).toBeGreaterThanOrEqual(2)
     expect(dialog.textContent).not.toContain('zs_a0d74bfdf1')
     expect(dialog.textContent).not.toContain('RECOVERY_zs_')
@@ -265,6 +266,7 @@ describe('EvidenceDrawer (visionOS Deterministic Audit Sheet)', () => {
     expect(screen.getByText('受灾停用')).toBeInTheDocument()
     expect(screen.getByText('扩容 +450')).toBeInTheDocument()
     expect(container.querySelector('.ev-load-fill.tone-full')).toBeInTheDocument()
+    expect(container.querySelector('.ev-load-fill.tone-expanded-seg')).toBeInTheDocument()
     expect(container.querySelector('.ev-load-fill.tone-high')).toBeInTheDocument()
     expect(container.querySelector('.ev-load-fill.tone-ok')).toBeInTheDocument()
     expect(screen.getByText('90 / 200 人')).toBeInTheDocument()
@@ -350,12 +352,15 @@ describe('EvidenceDrawer (visionOS Deterministic Audit Sheet)', () => {
     expect(container.querySelector('.ev-hero.is-alert')).toBeInTheDocument()
     expect(screen.getByText('未通过项告警')).toBeInTheDocument()
 
-    // Raw JSON toggle exposes unmodified raw fields
+    // Raw JSON toggle exposes unmodified raw fields and hides the 3-tab segmented bar
     const jsonBtn = screen.getByRole('button', { name: '原始 JSON' })
     fireEvent.click(jsonBtn)
+    expect(screen.queryByRole('tablist', { name: '审计明细分类' })).not.toBeInTheDocument()
+    expect(screen.getByText('#749a248e')).toBeInTheDocument()
     expect(screen.getByText(/90\.0000015/)).toBeInTheDocument()
     expect(screen.getByText(/SHELTER_CAPACITY/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: '结构化视图' }))
+    expect(screen.getByRole('tablist', { name: '审计明细分类' })).toBeInTheDocument()
     expect(screen.getByText('避难场所容量上限')).toBeInTheDocument()
 
     // Clicking inside sheet does not close; clicking backdrop closes; Escape closes
