@@ -928,6 +928,8 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
         : null)
 
     const comboText = tierSummary || `${expIds.length} 处`
+    // Fold the candidate disclosure once the optimal solution lands so the +3,560 summary card sits 100% unclipped at 900p
+    setCandidatesExpandedSafe(false)
     patchState({
       solving: false,
       actFraction: 0.72,
