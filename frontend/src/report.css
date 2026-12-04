@@ -10,9 +10,10 @@
 }
 
 .rp-sheet {
-  max-width: 1180px;
+  width: 100%;
+  max-width: 1460px;
   margin: 0 auto;
-  padding: 14px 36px 26px;
+  padding: 14px 40px 26px;
   display: flex;
   flex-direction: column;
 }
@@ -881,6 +882,71 @@
   font-size: 11.5px;
   color: var(--dx-ink-3, #636771);
   margin-top: 1px;
+}
+
+/* ---------- Widescreen 1920x1080 Recording Frame Fill ---------- */
+@media (min-width: 1680px) {
+  .rp-sheet {
+    padding: 20px 40px 24px;
+  }
+  .rp-masthead {
+    padding: 9px 0;
+  }
+  .rp-lead {
+    gap: 44px;
+    padding: 20px 0 18px;
+  }
+  .rp-headline {
+    font-size: 34px;
+    margin: 8px 0 10px;
+  }
+  .rp-headline-gain {
+    font-size: 52px;
+  }
+  .rp-sublead {
+    font-size: 13.5px;
+    max-width: 54ch;
+  }
+  .rp-ledger {
+    padding-left: 38px;
+  }
+  .rp-ledger-rows {
+    gap: 10px;
+  }
+  .rp-track {
+    height: 22px;
+  }
+  .rp-fact {
+    padding: 14px 28px;
+    gap: 4px;
+  }
+  .rp-fact-figure {
+    font-size: 30px;
+  }
+  .rp-col-left {
+    padding: 17px 34px 17px 0;
+  }
+  .rp-col-right {
+    padding: 17px 0 17px 34px;
+  }
+  .rp-table td {
+    padding: 8.5px 6px;
+  }
+  .rp-shifts {
+    padding: 16px 0;
+  }
+  .rp-offline {
+    padding: 16px 0 6px;
+  }
+  .rp-offline-body {
+    gap: 40px;
+  }
+  .rp-offline-stats {
+    padding-left: 34px;
+  }
+  .rp-offline-stats li {
+    padding: 10px 0;
+  }
 }
 
 /* ---------- Responsive ---------- */
