@@ -11,7 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
-import { useWorkspace, type WorkspaceState } from '../state/workspace'
+import { useWorkspace } from '../state/workspace'
 import {
   BUDGET_PRESETS,
   buildAssessPrompt,
@@ -22,9 +22,12 @@ import {
   isRecoveryTurn,
   latestTurn,
   num,
+  parseOptionTier,
+  parseOptionTierNum,
   pct,
   pickCandidates,
   pickMostLoadedShelter,
+  pickTopLoadedShelters,
   stripOptionPrefix,
 } from '../utils/plan'
 
@@ -140,24 +143,90 @@ const BRIEFING_PILLS: readonly { label: string; tone: DemoTone }[] = [
   { label: '审计证明', tone: 'pine' },
 ] as const
 
-type WorkspaceWithCandidates = WorkspaceState & {
-  candidatesExpanded?: boolean
-  setCandidatesExpanded?: (open: boolean) => void
-}
+const DEMO_DAMAGED_HUB_COUNT = 2
 
 function setCandidatesExpandedSafe(open: boolean) {
-  const ws = useWorkspace.getState() as WorkspaceWithCandidates
-  ws.setCandidatesExpanded?.(open)
+  useWorkspace.getState().setCandidatesExpanded(open)
 }
 
-function shortShelterName(name: string): string {
+function getDemoBudgetPreset() {
+  return BUDGET_PRESETS.find((b) => b.id === 'max')
+    ?? BUDGET_PRESETS.find((b) => b.id === 'high')
+    ?? BUDGET_PRESETS[BUDGET_PRESETS.length - 1]
+}
+
+function pickDemoDamagedShelters(
+  shelters: ShelterRecord[],
+  assessRows: AssignmentRow[],
+  existingIds?: string[],
+): ShelterRecord[] {
+  if (existingIds && existingIds.length >= DEMO_DAMAGED_HUB_COUNT) {
+    const matched = existingIds
+      .map((id) => shelters.find((s) => s.shelter_id === id))
+      .filter((s): s is ShelterRecord => Boolean(s))
+    if (matched.length >= DEMO_DAMAGED_HUB_COUNT) return matched
+  }
+  const top = pickTopLoadedShelters(shelters, assessRows, DEMO_DAMAGED_HUB_COUNT)
+  if (top.length) return top
+  const fallback = pickMostLoadedShelter(shelters, assessRows)
+  return fallback ? [fallback] : []
+}
+
+function buildPaddedBounds(
+  points: ShelterRecord[],
+  minPadLon = 0.0026,
+  minPadLat = 0.002,
+  padFactor = 0.24,
+): [[number, number], [number, number]] {
+  let minLon = Infinity
+  let maxLon = -Infinity
+  let minLat = Infinity
+  let maxLat = -Infinity
+  for (const p of points) {
+    if (p.lon < minLon) minLon = p.lon
+    if (p.lon > maxLon) maxLon = p.lon
+    if (p.lat < minLat) minLat = p.lat
+    if (p.lat > maxLat) maxLat = p.lat
+  }
+  const padLon = Math.max(minPadLon, (maxLon - minLon) * padFactor)
+  const padLat = Math.max(minPadLat, (maxLat - minLat) * (padFactor + 0.06))
+  return [
+    [minLon - padLon, minLat - padLat],
+    [maxLon + padLon, maxLat + padLat],
+  ]
+}
+
+function summarizeSelectedOptions(rawOptionIds: string[]) {
+  const uniqueShelterIds = [...new Set(rawOptionIds.map(stripOptionPrefix))]
+  let tier1 = 0
+  let tier2 = 0
+  const tierByShelterId = new Map<string, 'Ⅰ档' | 'Ⅱ档'>()
+  for (const rawId of rawOptionIds) {
+    const sid = stripOptionPrefix(rawId)
+    const tNum = parseOptionTierNum(rawId)
+    const tLabel = parseOptionTier(rawId)
+    if (tNum === 1) tier1 += 1
+    else if (tNum === 2) tier2 += 1
+    if (tLabel && (!tierByShelterId.has(sid) || tNum === 2)) {
+      tierByShelterId.set(sid, tLabel)
+    }
+  }
+  let tierSummary = ''
+  if (tier2 > 0 && tier1 > 0) tierSummary = `${tier2}×Ⅱ档+${tier1}×Ⅰ档`
+  else if (tier2 > 0) tierSummary = `${tier2}×Ⅱ档`
+  else if (tier1 > 0) tierSummary = `${tier1}×Ⅰ档`
+  return { uniqueShelterIds, tier1, tier2, tierSummary, tierByShelterId }
+}
+
+function shortShelterName(name: string, maxLen = 10): string {
   const cleaned = name
     .replace(/^广东省/, '')
     .replace(/^中山市/, '')
+    .replace(/^(?:石岐街道|东区街道|小榄镇)/, '')
     .replace(/室内应急避护场所$|应急避难场所$|应急避护场所$/, '')
     .trim()
   const base = cleaned || name
-  return base.length > 10 ? `${base.slice(0, 10)}…` : base
+  return base.length > maxLen ? `${base.slice(0, maxLen)}…` : base
 }
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -215,13 +284,13 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
   const cacheRef = useRef<{
     assessTurn: TurnEnvelope | null
     assessRows: AssignmentRow[]
-    targetShelter: ShelterRecord | null
+    damagedShelters: ShelterRecord[]
     stressTurn: TurnEnvelope | null
     recoveryTurn: TurnEnvelope | null
   }>({
     assessTurn: null,
     assessRows: [],
-    targetShelter: null,
+    damagedShelters: [],
     stressTurn: null,
     recoveryTurn: null,
   })
@@ -289,7 +358,7 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       cacheRef.current = {
         assessTurn: null,
         assessRows: [],
-        targetShelter: null,
+        damagedShelters: [],
         stressTurn: null,
         recoveryTurn: null,
       }
@@ -482,27 +551,31 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       return existing
     }
 
-    // Need to run recovery cleanly before showcasing Acts 04/05/06
-    let target = cacheRef.current.targetShelter
-      ?? (ws.stressedShelterIds[0] ? list.find((s) => s.shelter_id === ws.stressedShelterIds[0]) ?? null : null)
-    if (!target) {
+    // Need to run multi-hub multi-tier recovery cleanly before showcasing Acts 04/05/06
+    let assessRows = cacheRef.current.assessRows
+    if (!assessRows.length) {
       const { rows } = await ensureAssessReady(runId, signal, actForBanner, toneForBanner)
       if (!isAlive(runId, signal)) return null
-      target = pickMostLoadedShelter(list, rows)
-      cacheRef.current.targetShelter = target
+      assessRows = rows
     }
-    if (!target) return null
 
-    const midPreset = BUDGET_PRESETS.find((b) => b.id === 'mid') ?? BUDGET_PRESETS[1]
-    const damagedIds = [target.shelter_id]
-    const candidates = pickCandidates(list, damagedIds)
+    let damagedShelters = cacheRef.current.damagedShelters
+    if (!damagedShelters.length) {
+      damagedShelters = pickDemoDamagedShelters(list, assessRows, ws.stressedShelterIds)
+      cacheRef.current.damagedShelters = damagedShelters
+    }
+    if (!damagedShelters.length) return null
+
+    const demoPreset = getDemoBudgetPreset()
+    const damagedIds = damagedShelters.map((s) => s.shelter_id)
+    const candidates = pickCandidates(list, damagedIds, assessRows)
     if (!candidates.length) return null
 
     const { walkMin: wm, demandRatio: dr } = useWorkspace.getState()
     ws.setStressedShelterIds(damagedIds)
-    ws.setBudgetId('mid')
+    ws.setBudgetId(demoPreset.id)
     ws.setRecoveryPlan({
-      budget: midPreset.value,
+      budget: demoPreset.value,
       damagedIds,
       candidates,
       walkMin: wm,
@@ -513,12 +586,12 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       act: actForBanner,
       tone: toneForBanner,
       solving: true,
-      caption: `正在准备全局最优恢复方案（预算 ${midPreset.value} 单位），随后进入本章…`,
-      telemetry: `自动求解 · ${midPreset.value} 单位`,
+      caption: `正在准备 ${damagedIds.length} 处双核受灾分档恢复方案（预算 ${demoPreset.value} 单位），随后进入本章…`,
+      telemetry: `自动求解 · ${demoPreset.value} 单位`,
     })
 
     const rTurn = await runLiveTurn(
-      buildRecoveryPrompt(reg.town, damagedIds, midPreset.value, candidates, wm, dr),
+      buildRecoveryPrompt(reg.town, damagedIds, demoPreset.value, candidates, wm, dr),
       { fresh: true, runId, signal },
     )
     if (!isAlive(runId, signal) || !rTurn || rTurn.status !== 'SUCCEEDED') return null
@@ -563,7 +636,7 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       cacheRef.current = {
         assessTurn: null,
         assessRows: [],
-        targetShelter: null,
+        damagedShelters: [],
         stressTurn: null,
         recoveryTurn: null,
       }
@@ -634,7 +707,7 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     return true
   }, [isAlive, patchState, runLiveTurn, waitDwell])
 
-  // ==================== ACT 02 · 受灾冲击 ====================
+  // ==================== ACT 02 · 受灾冲击（双核并发） ====================
   const executeAct2 = useCallback(async (
     runId: number,
     signal: AbortSignal,
@@ -663,43 +736,61 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       solving: false,
       subStage: null,
       actFraction: 0.08,
-      caption: '受灾冲击：定位全区承载压力最高的避难核心…',
+      caption: '受灾冲击：定位全区承载压力最高的核心避难枢纽…',
       telemetry: null,
     })
 
     const { turn: baseTurn, rows: assessRows } = await ensureAssessReady(runId, signal, 2, 'vermilion')
     if (!isAlive(runId, signal)) return false
 
-    const target = pickMostLoadedShelter(list, assessRows)
-    if (!target) return false
-    cacheRef.current.targetShelter = target
+    const damagedShelters = pickDemoDamagedShelters(list, assessRows)
+    if (!damagedShelters.length) return false
+    cacheRef.current.damagedShelters = damagedShelters
+    const damagedIds = damagedShelters.map((s) => s.shelter_id)
+    const primaryHub = damagedShelters[0]
+    const secondaryHub = damagedShelters[1] ?? null
 
-    // Beat 2a: Swoop close in 3D with headroom for floating tower callout + Shelter Card
+    // Beat 2a: Frame BOTH high-load hubs cleanly in 3D + open Shelter Card on primary hub
     const { walkMin: wm, demandRatio: dr } = useWorkspace.getState()
-    useWorkspace.getState().flyTo(target.lon, target.lat, target.shelter_id, 14.85, {
-      pitch: 55,
-      bearing: -26,
-      duration: 1050,
-    })
+    if (damagedShelters.length >= 2) {
+      useWorkspace.getState().setSelectedShelterId(primaryHub.shelter_id)
+      useWorkspace.getState().setMapCamera({
+        bounds: buildPaddedBounds(damagedShelters, 0.0028, 0.0022, 0.28),
+        zoom: 14.35,
+        pitch: 54,
+        bearing: -24,
+        duration: 1050,
+      })
+    } else {
+      useWorkspace.getState().flyTo(primaryHub.lon, primaryHub.lat, primaryHub.shelter_id, 14.85, {
+        pitch: 55,
+        bearing: -26,
+        duration: 1050,
+      })
+    }
     patchState({
       solving: false,
       actFraction: 0.24,
-      caption: `受灾冲击：近景查看满载核心「${shortShelterName(target.name)}」100% 负荷状态…`,
-      telemetry: shortShelterName(target.name),
+      caption: secondaryHub
+        ? `双核受灾：锁定高负载双核「${shortShelterName(primaryHub.name, 8)}」「${shortShelterName(secondaryHub.name, 8)}」…`
+        : `受灾冲击：近景查看满载核心「${shortShelterName(primaryHub.name)}」100% 负荷状态…`,
+      telemetry: secondaryHub ? `双核并发 · ${damagedIds.length} 处` : shortShelterName(primaryHub.name),
     })
 
-    if ((await waitDwell(1250, runId, signal, [0.24, 0.44])) === 'aborted') return false
+    if ((await waitDwell(1300, runId, signal, [0.24, 0.44])) === 'aborted') return false
 
-    // Beat 2b: Knock out the shelter -> 1,050ms crimson tower morph + rolling callout -> run real stress_test
-    useWorkspace.getState().setStressedShelterIds([target.shelter_id])
+    // Beat 2b: Knock out BOTH high-load hubs simultaneously -> dual crimson 3D beacons + compound stress_test
+    useWorkspace.getState().setStressedShelterIds(damagedIds)
     patchState({
       solving: true,
       actFraction: 0.5,
-      caption: `受灾模拟：停用「${shortShelterName(target.name)}」，推演突发失效对全区的影响…`,
-      telemetry: `停用 · ${shortShelterName(target.name)}`,
+      caption: secondaryHub
+        ? `双核并发：同时停用 ${damagedIds.length} 处高负载核心，推演全区复合冲击…`
+        : `受灾模拟：停用「${shortShelterName(primaryHub.name)}」，推演突发失效对全区的影响…`,
+      telemetry: `停用 ${damagedIds.length} 处核心`,
     })
 
-    const sTurn = await runLiveTurn(buildStressPrompt(reg.town, [target.shelter_id], wm, dr), {
+    const sTurn = await runLiveTurn(buildStressPrompt(reg.town, damagedIds, wm, dr), {
       fresh: true,
       runId,
       signal,
@@ -720,13 +811,17 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       solving: false,
       actFraction: 0.66,
       caption: loss !== null
-        ? `受灾冲击：停用「${shortShelterName(target.name)}」导致服务减少 ${intFmt.format(loss)} 人`
-        : `受灾冲击：已标注「${shortShelterName(target.name)}」停用后的周边承压分布`,
-      telemetry: loss !== null ? `−${intFmt.format(loss)} 人` : '冲击已推演',
+        ? secondaryHub
+          ? `双核受灾：${damagedIds.length} 处核心并发停用，全区服务骤降 ${intFmt.format(loss)} 人`
+          : `受灾冲击：停用「${shortShelterName(primaryHub.name)}」导致服务减少 ${intFmt.format(loss)} 人`
+        : `双核受灾：已标注 ${damagedIds.length} 处停用核心与周边承压分布`,
+      telemetry: loss !== null
+        ? `${damagedIds.length} 处停用 · −${intFmt.format(loss)} 人`
+        : `${damagedIds.length} 处冲击已推演`,
     })
 
-    // Hold generously so 1,050ms crimson beacon growth + rolling delta callout play out fully
-    const dwell = await waitDwell(2650, runId, signal, [0.66, 1])
+    // Hold generously so 1,050ms dual crimson beacons + hollow base ripples + rolling callouts register
+    const dwell = await waitDwell(2750, runId, signal, [0.66, 1])
     if (dwell === 'aborted') return false
 
     patchState((prev) => ({
@@ -736,7 +831,7 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     return true
   }, [ensureAssessReady, isAlive, patchState, runLiveTurn, waitDwell])
 
-  // ==================== ACT 03 · 全局寻优 ====================
+  // ==================== ACT 03 · 全局寻优（多点分档） ====================
   const executeAct3 = useCallback(async (
     runId: number,
     signal: AbortSignal,
@@ -758,33 +853,38 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     ws.setEvidenceOpen(false)
     ws.setPlanTab('recover')
 
-    // Identify damaged target (reuse Act 02 target or derive from real baseline)
-    let target = cacheRef.current.targetShelter
-      ?? (ws.stressedShelterIds[0] ? list.find((s) => s.shelter_id === ws.stressedShelterIds[0]) ?? null : null)
-    if (!target) {
+    // Ensure baseline rows so pickCandidates ranks saturated local-catchment sites accurately
+    let assessRows = cacheRef.current.assessRows
+    if (!assessRows.length) {
       const { rows } = await ensureAssessReady(runId, signal, 3, 'pine')
       if (!isAlive(runId, signal)) return false
-      target = pickMostLoadedShelter(list, rows)
-      cacheRef.current.targetShelter = target
+      assessRows = rows
     }
-    if (!target) return false
 
-    const midPreset = BUDGET_PRESETS.find((b) => b.id === 'mid') ?? BUDGET_PRESETS[1]
-    const damagedIds = [target.shelter_id]
-    const candidates = pickCandidates(list, damagedIds)
+    let damagedShelters = cacheRef.current.damagedShelters
+    if (!damagedShelters.length) {
+      damagedShelters = pickDemoDamagedShelters(list, assessRows, ws.stressedShelterIds)
+      cacheRef.current.damagedShelters = damagedShelters
+    }
+    if (!damagedShelters.length) return false
+
+    const demoPreset = getDemoBudgetPreset()
+    const damagedIds = damagedShelters.map((s) => s.shelter_id)
+    const candidates = pickCandidates(list, damagedIds, assessRows)
     if (!candidates.length) return false
+    const siteCount = new Set(candidates.map((c) => c.shelterId)).size
 
     const { walkMin: wm, demandRatio: dr } = useWorkspace.getState()
     useWorkspace.getState().setStressedShelterIds(damagedIds)
-    useWorkspace.getState().setBudgetId('mid')
+    useWorkspace.getState().setBudgetId(demoPreset.id)
     useWorkspace.getState().setRecoveryPlan({
-      budget: midPreset.value,
+      budget: demoPreset.value,
       damagedIds,
       candidates,
       walkMin: wm,
       demandRatio: dr,
     })
-    // Auto-expand 「查看候选场所」 in left panel to reveal the 3-candidate knapsack tradeoff
+    // Auto-expand 「查看候选扩容方案」 in left panel to reveal the 5-site × Ⅰ档/Ⅱ档 combinatorial pool
     setCandidatesExpandedSafe(true)
     useWorkspace.getState().flyToOverview({ pitch: 50, bearing: -14, duration: 900 })
 
@@ -795,14 +895,14 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       solving: true,
       subStage: null,
       actFraction: 0.16,
-      caption: `全局寻优：展开 ${candidates.length} 处候选扩容权衡，${midPreset.value} 单位预算求解最优方案…`,
-      telemetry: `预算 ${midPreset.value} 单位 · ${candidates.length} 处候选`,
+      caption: `全局寻优：展开 ${siteCount} 处 ${candidates.length} 项分档候选，预算 ${demoPreset.value} 单位求解…`,
+      telemetry: `预算 ${demoPreset.value} · ${candidates.length} 项候选`,
     })
 
-    if ((await waitDwell(520, runId, signal, [0.16, 0.3])) === 'aborted') return false
+    if ((await waitDwell(620, runId, signal, [0.16, 0.3])) === 'aborted') return false
 
     const rTurn = await runLiveTurn(
-      buildRecoveryPrompt(reg.town, damagedIds, midPreset.value, candidates, wm, dr),
+      buildRecoveryPrompt(reg.town, damagedIds, demoPreset.value, candidates, wm, dr),
       { fresh: true, runId, signal },
     )
     if (!isAlive(runId, signal) || !rTurn || rTurn.status !== 'SUCCEEDED') return false
@@ -817,7 +917,8 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     const recOpt = num(comp?.recovered?.optimized_served_demand)
     const recDmg = num(comp?.damaged?.served_demand)
     const recGain = recOpt !== null && recDmg !== null ? Math.max(0, recOpt - recDmg) : null
-    const expIds = (comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []).map(stripOptionPrefix)
+    const rawSelectedIds = comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []
+    const { uniqueShelterIds: expIds, tierSummary } = summarizeSelectedOptions(rawSelectedIds)
     const greedy = comp?.greedy_comparison ?? rTurn.greedy_comparison
     const greedyServed = num(greedy?.greedy_served_demand) ?? num(greedy?.served_demand)
     const mipServed = num(greedy?.mip_served_demand) ?? (greedy ? recOpt : null)
@@ -826,20 +927,21 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
         ? Math.max(0, Math.round(mipServed - greedyServed))
         : null)
 
+    const comboText = tierSummary || `${expIds.length} 处`
     patchState({
       solving: false,
       actFraction: 0.72,
       caption: recGain !== null
-        ? `全局寻优：精选 ${expIds.length} 处最优组合，净增 +${intFmt.format(recGain)} 人${
-          greedyGap !== null && greedyGap > 0 ? `（超贪心 +${intFmt.format(greedyGap)} 人）` : ''
+        ? `全局寻优：优选 ${comboText} 组合，净增 +${intFmt.format(recGain)} 人${
+          greedyGap !== null && greedyGap > 0 ? `（超贪心 +${intFmt.format(greedyGap)}）` : ''
         }`
-        : `全局寻优：已选出 ${expIds.length} 处松绿扩容场所`,
+        : `全局寻优：已选出 ${expIds.length} 处分档松绿扩容组合`,
       telemetry: recGain !== null
         ? `+${intFmt.format(recGain)} 人 · ${expIds.length} 处扩容`
         : `${expIds.length} 处最优扩容`,
     })
 
-    const dwell = await waitDwell(1650, runId, signal, [0.72, 1])
+    const dwell = await waitDwell(2050, runId, signal, [0.72, 1])
     if (dwell === 'aborted') return false
 
     patchState((prev) => ({
@@ -849,7 +951,7 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     return true
   }, [ensureAssessReady, isAlive, patchState, runLiveTurn, waitDwell])
 
-  // ==================== ACT 04 · 三态演进 ====================
+  // ==================== ACT 04 · 三态演进（多点分档天际线） ====================
   const executeAct4 = useCallback(async (
     runId: number,
     signal: AbortSignal,
@@ -869,6 +971,8 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     ws.setAgentOpen(false)
     ws.setEvidenceOpen(false)
     ws.setSelectedShelterId(null)
+    // Collapse Act 03's candidate pool so the full +3,560 recovery summary card stays unclipped in left panel
+    setCandidatesExpandedSafe(false)
 
     const rTurn = await ensureRecoveryReady(runId, signal, 4, 'pine')
     if (!isAlive(runId, signal) || !rTurn) return false
@@ -879,19 +983,26 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     const recSrv = num(comp?.recovered?.optimized_served_demand)
     const loss = baseSrv !== null && dmgSrv !== null ? Math.max(0, baseSrv - dmgSrv) : null
     const gain = recSrv !== null && dmgSrv !== null ? Math.max(0, recSrv - dmgSrv) : null
-    const expIds = (comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []).map(stripOptionPrefix)
+    const rawSelectedIds = comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []
+    const { uniqueShelterIds: expIds, tierByShelterId } = summarizeSelectedOptions(rawSelectedIds)
     const damagedIds = useWorkspace.getState().stressedShelterIds.length
       ? useWorkspace.getState().stressedShelterIds
       : useWorkspace.getState().recoveryPlan?.damagedIds ?? []
 
-    // Frame damaged hub + expanded pine-crown shelters so floating callouts separate cleanly in 3D
+    // Frame ALL damaged hubs + ALL expanded pine-crown towers cleanly using padded bounds
     const focusPts = list.filter((s) => damagedIds.includes(s.shelter_id) || expIds.includes(s.shelter_id))
-    if (focusPts.length) {
-      const avgLon = focusPts.reduce((sum, s) => sum + s.lon, 0) / focusPts.length
-      const avgLat = focusPts.reduce((sum, s) => sum + s.lat, 0) / focusPts.length
-      useWorkspace.getState().flyTo(avgLon, avgLat, undefined, 14.25, {
+    if (focusPts.length >= 2) {
+      useWorkspace.getState().setMapCamera({
+        bounds: buildPaddedBounds(focusPts, 0.0028, 0.0022, 0.26),
+        zoom: 14.1,
         pitch: 53,
-        bearing: 26,
+        bearing: 24,
+        duration: 1100,
+      })
+    } else if (focusPts.length === 1) {
+      useWorkspace.getState().flyTo(focusPts[0].lon, focusPts[0].lat, undefined, 14.25, {
+        pitch: 53,
+        bearing: 24,
         duration: 1100,
       })
     }
@@ -912,46 +1023,51 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     })
     if ((await waitDwell(2150, runId, signal, [0.05, 0.34])) === 'aborted') return false
 
-    // Step 2/3: 受灾后 (damaged) — let crimson lighthouse rise + base ripple + rolling delta play out
+    // Step 2/3: 受灾后 (damaged) — let dual crimson lighthouses rise + hollow base ripples play out
     updateSnapshot('damaged')
     patchState({
       tone: 'vermilion',
       subStage: { index: 2, total: 3, label: '受灾后', pills: TRI_STAGE_PILLS },
       caption: baseSrv !== null && dmgSrv !== null && loss !== null
-        ? `灾前 ${intFmt.format(baseSrv)} 人 → 受灾后 ${intFmt.format(dmgSrv)} 人（−${intFmt.format(loss)}）`
-        : '三态演进 · 受灾后：核心场所停用，周边负载骤增',
+        ? `灾前 ${intFmt.format(baseSrv)} → ${damagedIds.length > 1 ? '双核受灾' : '受灾后'} ${intFmt.format(dmgSrv)} 人（−${intFmt.format(loss)}）`
+        : '三态演进 · 受灾后：核心枢纽并发停用，周边负载骤增',
       telemetry: null,
     })
-    if ((await waitDwell(2200, runId, signal, [0.34, 0.62])) === 'aborted') return false
+    if ((await waitDwell(2250, runId, signal, [0.34, 0.62])) === 'aborted') return false
 
-    // Step 3/3: 恢复后 (recovered) — let pine-crown towers rise + +450 rolling callouts shine in full view
+    // Step 3/3: 恢复后 (recovered) — let multi-tier pine-crown towers rise + rolling tier callouts shine
     updateSnapshot('recovered')
     patchState({
       tone: 'pine',
       subStage: { index: 3, total: 3, label: '恢复后', pills: TRI_STAGE_PILLS },
-      caption: baseSrv !== null && dmgSrv !== null && recSrv !== null && loss !== null && gain !== null
-        ? `灾前 ${intFmt.format(baseSrv)} → 受灾后 ${intFmt.format(dmgSrv)}（−${intFmt.format(loss)}）→ 恢复后 ${intFmt.format(recSrv)} 人（+${intFmt.format(gain)}）`
-        : '三态演进 · 恢复后：松绿双环扩容冠顶即时承接疏散缺口',
+      caption: baseSrv !== null && dmgSrv !== null && recSrv !== null && gain !== null
+        ? `灾前 ${intFmt.format(baseSrv)} → 受灾 ${intFmt.format(dmgSrv)} → 恢复 ${intFmt.format(recSrv)} 人（+${intFmt.format(gain)}）`
+        : '三态演进 · 恢复后：多点分档松绿双环扩容冠顶即时承接疏散缺口',
       telemetry: null,
     })
-    if ((await waitDwell(2400, runId, signal, [0.62, 0.84])) === 'aborted') return false
+    if ((await waitDwell(2500, runId, signal, [0.62, 0.84])) === 'aborted') return false
 
-    // Spotlight one expanded pine-crown shelter + Shelter Info Card while keeping all 3 hero callouts clear of the card
-    const expShelter = list.find((s) => expIds.includes(s.shelter_id))
+    // Spotlight the flagship expanded shelter (preferring top-ranked Ⅱ档 deep-expansion tower in solver order)
+    const shelterById = new Map(list.map((s) => [s.shelter_id, s]))
+    const expShelters = expIds
+      .map((id) => shelterById.get(id))
+      .filter((s): s is ShelterRecord => Boolean(s))
+    const expShelter = expShelters.find((s) => tierByShelterId.get(s.shelter_id) === 'Ⅱ档') ?? expShelters[0]
     if (expShelter) {
+      const spotTier = tierByShelterId.get(expShelter.shelter_id) ?? null
       useWorkspace.getState().setSelectedShelterId(expShelter.shelter_id)
+      // Gentle orbital ease without zooming in so all 6 hero beacons & pills stay unobstructed below top-right KPIs
       useWorkspace.getState().setMapCamera({
-        zoom: 14.38,
         pitch: 53,
-        bearing: 26,
-        duration: 800,
+        bearing: 28,
+        duration: 820,
       })
       patchState({
         subStage: null,
-        caption: `扩容特写：「${shortShelterName(expShelter.name)}」松绿双环扩容，实时承接周边疏散人群`,
-        telemetry: `扩容点 · ${shortShelterName(expShelter.name)}`,
+        caption: `扩容特写：「${shortShelterName(expShelter.name, 9)}」${spotTier ? `${spotTier}松绿双环扩容` : '松绿双环扩容'}，承接周边疏散人群`,
+        telemetry: `${spotTier ? `${spotTier} · ` : '扩容 · '}${shortShelterName(expShelter.name, 8)}`,
       })
-      const spot = await waitDwell(1700, runId, signal, [0.84, 1])
+      const spot = await waitDwell(1750, runId, signal, [0.84, 1])
       useWorkspace.getState().setSelectedShelterId(null)
       if (spot === 'aborted') return false
     } else {
@@ -1024,7 +1140,7 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       solving: false,
       actFraction: 0.55,
       caption: eTurn?.status === 'SUCCEEDED'
-        ? '智能解读：已基于真实求解生成中文归因与地图联动'
+        ? '智能解读：已基于真实求解生成多点分档归因与地图联动'
         : '智能解读已返回：可随时在右下角助手继续追问',
       telemetry: durSec ? `助手 · ${durSec}` : '解读完成',
     })
@@ -1070,11 +1186,13 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     const recOpt = num(comp?.recovered?.optimized_served_demand)
     const recDmg = num(comp?.damaged?.served_demand)
     const recGain = recOpt !== null && recDmg !== null ? Math.max(0, recOpt - recDmg) : null
+    const rawSelectedIds = comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []
+    const { tierSummary } = summarizeSelectedOptions(rawSelectedIds)
     const checks = rTurn.composite?.constraint_checks ?? []
     const passedCount = checks.filter((c) => c.passed).length
     const checkSummary = checks.length > 0 ? `${passedCount}/${checks.length}` : '全项'
 
-    // Beat 6a: ② 效果 upgraded 5-chart visual bento + WebGL 3D bar chart
+    // Beat 6a: ② 效果 upgraded dual-visual bento + 5-bar WebGL 3D prism chart + multi-tier mechanism
     patchState({
       phase: pausedRef.current ? 'paused' : 'running',
       act: 6,
@@ -1083,17 +1201,17 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       actFraction: 0.08,
       subStage: { index: 1, total: 2, label: '效果简报', pills: BRIEFING_PILLS },
       caption: recGain !== null
-        ? `决策简报：净增安置 +${intFmt.format(recGain)} 人，多维立体呈现 3D 负载与全局优化机理`
-        : '决策简报：多维立体呈现三态恢复效果、3D 负载与全局优化机理',
+        ? `决策简报：${tierSummary ? `${tierSummary} ` : ''}净增 +${intFmt.format(recGain)} 人，呈现多维 3D 负载与全局寻优`
+        : '决策简报：多维立体呈现多点分档恢复、3D 负载与全局寻优机理',
       telemetry: null,
     })
-    if ((await waitDwell(2800, runId, signal, [0.08, 0.52])) === 'aborted') return false
+    if ((await waitDwell(2900, runId, signal, [0.08, 0.52])) === 'aborted') return false
 
-    // Beat 6b: Open visionOS EvidenceDrawer highlighting 22/22 deterministic audit proof
+    // Beat 6b: Open visionOS EvidenceDrawer highlighting 22/22 deterministic multi-tier audit proof
     useWorkspace.getState().setEvidenceOpen(true)
     patchState({
       subStage: { index: 2, total: 2, label: '审计证明', pills: BRIEFING_PILLS },
-      caption: `确定性审计：${checkSummary} 条物理与预算约束零违约，支持原始 JSON 溯源`,
+      caption: `确定性审计：${checkSummary} 条多点分档与预算约束零违约，支持原始 JSON 溯源`,
       telemetry: null,
     })
     const auditDwell = await waitDwell(2400, runId, signal, [0.52, 1])

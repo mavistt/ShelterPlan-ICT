@@ -35,12 +35,24 @@ const MOCK_REGION: RegionMetadata = {
 
 const MOCK_SHELTERS: ShelterRecord[] = [
   {
-    shelter_id: 'zs_hub',
+    shelter_id: 'zs_hub_1',
+    name: '孙中山纪念堂前广场',
+    address: '石岐街道',
+    community: '石岐',
+    capacity: 4800,
+    area_sqm: 18000,
+    phone: null,
+    capacity_level: 'high',
+    lon: 113.3841,
+    lat: 22.5451,
+  },
+  {
+    shelter_id: 'zs_hub_2',
     name: '中山市实验小学',
     address: '石岐街道',
     community: '市教体局',
-    capacity: 4800,
-    area_sqm: 18000,
+    capacity: 3000,
+    area_sqm: 12000,
     phone: null,
     capacity_level: 'high',
     lon: 113.3858,
@@ -48,18 +60,6 @@ const MOCK_SHELTERS: ShelterRecord[] = [
   },
   {
     shelter_id: 'zs_exp_1',
-    name: '中山市华侨中学高中部',
-    address: '石岐街道',
-    community: '市教体局',
-    capacity: 2200,
-    area_sqm: 11000,
-    phone: null,
-    capacity_level: 'medium',
-    lon: 113.3879,
-    lat: 22.5496,
-  },
-  {
-    shelter_id: 'zs_exp_2',
     name: '中山市石岐中心小学',
     address: '石岐街道',
     community: '市教体局',
@@ -71,17 +71,63 @@ const MOCK_SHELTERS: ShelterRecord[] = [
     lat: 22.5442,
   },
   {
-    shelter_id: 'zs_exp_3',
-    name: '孙中山纪念堂前广场',
+    shelter_id: 'zs_exp_2',
+    name: '中山市石岐第一小学',
     address: '石岐街道',
-    community: '石岐',
-    capacity: 1600,
-    area_sqm: 7000,
+    community: '市教体局',
+    capacity: 1200,
+    area_sqm: 4800,
     phone: null,
     capacity_level: 'medium',
-    lon: 113.3841,
-    lat: 22.5451,
+    lon: 113.3822,
+    lat: 22.5484,
   },
+  {
+    shelter_id: 'zs_exp_3',
+    name: '中山市石岐启发中学',
+    address: '石岐街道',
+    community: '市教体局',
+    capacity: 1100,
+    area_sqm: 4400,
+    phone: null,
+    capacity_level: 'medium',
+    lon: 113.3879,
+    lat: 22.5496,
+  },
+  {
+    shelter_id: 'zs_exp_4',
+    name: '中山市石岐太平小学',
+    address: '石岐街道',
+    community: '市教体局',
+    capacity: 1000,
+    area_sqm: 4000,
+    phone: null,
+    capacity_level: 'medium',
+    lon: 113.3805,
+    lat: 22.5435,
+  },
+  {
+    shelter_id: 'zs_exp_5',
+    name: '中山市石岐杨仙逸小学',
+    address: '石岐街道',
+    community: '市教体局',
+    capacity: 950,
+    area_sqm: 3800,
+    phone: null,
+    capacity_level: 'medium',
+    lon: 113.3911,
+    lat: 22.5468,
+  },
+]
+
+const MOCK_ASSESS_ROWS: AssignmentRow[] = [
+  { shelter_id: 'zs_hub_1', load_persons: 4800, utilization: 1 },
+  { shelter_id: 'zs_hub_2', load_persons: 2732, utilization: 0.91 },
+  { shelter_id: 'zs_exp_1', load_persons: 1400, utilization: 1 },
+  { shelter_id: 'zs_exp_2', load_persons: 1200, utilization: 1 },
+  { shelter_id: 'zs_exp_3', load_persons: 1100, utilization: 1 },
+  { shelter_id: 'zs_exp_4', load_persons: 1000, utilization: 1 },
+  { shelter_id: 'zs_exp_5', load_persons: 950, utilization: 1 },
 ]
 
 const ASSESS_TURN: TurnEnvelope = {
@@ -99,7 +145,7 @@ const STRESS_TURN: TurnEnvelope = {
   status: 'SUCCEEDED',
   task_type: 'stress_test',
   result_id: 'res-stress',
-  metrics: { served_demand: 7158, total_demand: 120343, coverage_ratio: 0.0595 },
+  metrics: { served_demand: 4539, total_demand: 120343, coverage_ratio: 0.0377 },
 }
 
 const RECOVERY_TURN: TurnEnvelope = {
@@ -113,21 +159,32 @@ const RECOVERY_TURN: TurnEnvelope = {
     constraint_checks: Array.from({ length: 22 }, (_, i) => ({ check_id: `chk_${i + 1}`, passed: true })),
     comparison: {
       baseline: { served_demand: 11958, total_demand: 120343 },
-      damaged: { served_demand: 7158, total_demand: 120343 },
+      damaged: { served_demand: 4539, total_demand: 120343 },
       recovered: {
-        optimized_served_demand: 8058,
+        optimized_served_demand: 8099,
         total_demand: 120343,
-        total_cost_units: 6,
-        budget_units: 6,
-        selected_option_ids: ['RECOVERY_zs_exp_2', 'RECOVERY_zs_exp_3'],
+        total_cost_units: 16,
+        budget_units: 16,
+        selected_option_ids: [
+          'RECOVERY_zs_exp_1_T2',
+          'RECOVERY_zs_exp_2_T2',
+          'RECOVERY_zs_exp_3_T1',
+          'RECOVERY_zs_exp_4_T1',
+        ],
       },
-      budget_units: 6,
-      selected_option_ids: ['RECOVERY_zs_exp_2', 'RECOVERY_zs_exp_3'],
+      budget_units: 16,
+      selected_option_ids: [
+        'RECOVERY_zs_exp_1_T2',
+        'RECOVERY_zs_exp_2_T2',
+        'RECOVERY_zs_exp_3_T1',
+        'RECOVERY_zs_exp_4_T1',
+      ],
       greedy_comparison: {
         status: 'available',
-        greedy_served_demand: 7798,
-        mip_served_demand: 8058,
-        served_demand_gap: 260,
+        served_demand: 7989,
+        greedy_served_demand: 7989,
+        mip_served_demand: 8099,
+        served_demand_gap: 110,
       },
     },
   },
@@ -138,7 +195,7 @@ const EXPLAIN_TURN: TurnEnvelope = {
   session_id: 'sess-1',
   status: 'SUCCEEDED',
   task_type: 'explain_result',
-  message: '恢复方案通过扩容两处邻近场所净增安置 900 人。',
+  message: '恢复方案通过 2×Ⅱ档 + 2×Ⅰ档 跨片区组合净增安置 3,560 人，较贪心多服务 110 人。',
   timings: { run_ms: 920 },
 }
 
@@ -155,7 +212,7 @@ type HarnessProps = {
 
 function Harness({
   onRun,
-  onFetchResultRows = async () => [{ shelter_id: 'zs_hub', load_persons: 4800, utilization: 1 }],
+  onFetchResultRows = async () => MOCK_ASSESS_ROWS,
   setActiveLayers = () => {},
   setSnapshotView = () => {},
   setEvidenceResultId = () => {},
@@ -275,15 +332,22 @@ describe('DemoDirector 6-Act Roadshow Director', () => {
 
     unsub()
 
-    // 4 real backend turns in order: assess (fresh), stress (fresh), recovery (fresh), explain (fresh: false!)
+    // 4 real backend turns in order: assess (fresh), dual-hub stress (fresh), multi-tier recovery (fresh), explain (fresh: false!)
     expect(runCalls).toHaveLength(4)
     expect(runCalls[0]).toEqual(expect.objectContaining({ fresh: true }))
     expect(runCalls[0].prompt).toContain('覆盖情况')
     expect(runCalls[1]).toEqual(expect.objectContaining({ fresh: true }))
-    expect(runCalls[1].prompt).toContain('停用场所 zs_hub')
+    expect(runCalls[1].prompt).toContain('停用场所 zs_hub_1、zs_hub_2')
     expect(runCalls[2]).toEqual(expect.objectContaining({ fresh: true }))
     expect(runCalls[2].prompt).toContain('灾后恢复规划')
+    expect(runCalls[2].prompt).toContain('停用场所 zs_hub_1、zs_hub_2')
+    expect(runCalls[2].prompt).toContain('恢复预算为16个单位')
+    expect(runCalls[2].prompt).toContain('Ⅰ档')
+    expect(runCalls[2].prompt).toContain('Ⅱ档')
     expect(runCalls[3]).toEqual({ prompt: '解释一下刚才的结果', fresh: false })
+    expect(useWorkspace.getState().stressedShelterIds).toEqual(['zs_hub_1', 'zs_hub_2'])
+    expect(useWorkspace.getState().budgetId).toBe('max')
+    expect(useWorkspace.getState().recoveryPlan?.candidates).toHaveLength(10)
 
     // Act 01 revealed coverage_15min + access_gaps_15min and restored BASE_LAYERS on exit
     expect(layerHistory.some((l) => l.includes('coverage_15min') && l.includes('access_gaps_15min'))).toBe(true)
@@ -428,9 +492,9 @@ describe('DemoDirector 6-Act Roadshow Director', () => {
       { timeout: 6000 },
     )
 
-    // Automatically computed baseline + recovery before stepping tri-state, then ran Act 05 & 06
+    // Automatically computed baseline + dual-hub multi-tier recovery before stepping tri-state, then ran Act 05 & 06
     expect(prompts.some((p) => p.includes('覆盖情况'))).toBe(true)
-    expect(prompts.some((p) => p.includes('灾后恢复规划'))).toBe(true)
+    expect(prompts.some((p) => p.includes('灾后恢复规划') && p.includes('zs_hub_1、zs_hub_2') && p.includes('恢复预算为16个单位'))).toBe(true)
     expect(prompts.some((p) => p === '解释一下刚才的结果')).toBe(true)
     expect(snapshots).toContain('baseline')
     expect(snapshots).toContain('damaged')
