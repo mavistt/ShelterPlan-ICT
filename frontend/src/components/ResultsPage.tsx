@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import { ArrowLeft, ArrowUpRight, BarChart3, Box, MapPin, ShieldCheck } from 'lucide-react'
 import type { ResultLayer, ShelterRecord, TurnEnvelope } from '../api/types'
@@ -96,6 +96,15 @@ function useCountUp(target: number, duration = 620): number {
     return () => window.cancelAnimationFrame(frame)
   }, [target, duration])
   return value
+}
+
+function AnimatedGain({ gain }: { gain: number }) {
+  const animatedGain = useCountUp(gain)
+  return (
+    <span className={`rp-headline-gain num ${gain <= 0 ? 'is-zero' : ''}`}>
+      +{intFmt.format(Math.round(animatedGain))}
+    </span>
+  )
 }
 
 type ShelterShiftItem = {
@@ -528,6 +537,8 @@ function ThreeDPrismCard({
   stages: [number, number, number]
 }) {
   const [glReady, setGlReady] = useState<boolean | null>(null)
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  const chartInstRef = useRef<{ resize: () => void; getZr?: () => { refresh?: () => void } } | null>(null)
 
   useEffect(() => {
     let active = true
@@ -536,6 +547,32 @@ function ThreeDPrismCard({
     })
     return () => { active = false }
   }, [])
+
+  useEffect(() => {
+    if (glReady === null) return
+    const flush = () => {
+      try {
+        chartInstRef.current?.resize()
+        chartInstRef.current?.getZr?.()?.refresh?.()
+      } catch {
+        // ignore disposed chart during unmount
+      }
+    }
+    const raf = window.requestAnimationFrame(flush)
+    const t1 = window.setTimeout(flush, 120)
+    const t2 = window.setTimeout(flush, 360)
+    const el = stageRef.current
+    const ro = typeof ResizeObserver !== 'undefined' && el
+      ? new ResizeObserver(() => flush())
+      : null
+    if (ro && el) ro.observe(el)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.clearTimeout(t1)
+      window.clearTimeout(t2)
+      ro?.disconnect()
+    }
+  }, [glReady, shifts, stages])
 
   const option = useMemo(
     () => (glReady ? build3DBarOption(shifts, stages) : build25DFallbackOption(shifts, stages)),
@@ -555,7 +592,7 @@ function ThreeDPrismCard({
         </span>
       </div>
 
-      <div className="rp-3d-stage" data-chart-mode={glReady ? 'webgl-3d' : '2.5d-fallback'}>
+      <div ref={stageRef} className="rp-3d-stage" data-chart-mode={glReady ? 'webgl-3d' : '2.5d-fallback'}>
         {glReady !== null && (
           <ReactECharts
             key={glReady ? 'gl-3d' : 'fallback-25d'}
@@ -563,8 +600,15 @@ function ThreeDPrismCard({
             style={{ width: '100%', height: '100%', minHeight: 214 }}
             notMerge
             onChartReady={(instance) => {
-              requestAnimationFrame(() => { try { instance.resize() } catch { /* noop */ } })
-              window.setTimeout(() => { try { instance.resize() } catch { /* noop */ } }, 320)
+              chartInstRef.current = instance
+              window.requestAnimationFrame(() => {
+                try {
+                  instance.resize()
+                  instance.getZr?.()?.refresh?.()
+                } catch {
+                  // noop
+                }
+              })
             }}
           />
         )}
@@ -868,8 +912,16 @@ function RecoveryResults({
     () => extractShelterShifts(layers, shelterById, selected),
     [layers, shelterById, selected],
   )
-
-  const animatedGain = useCountUp(gain)
+  const stages = useMemo<[number, number, number]>(
+    () => [baseline, damaged, recovered],
+    [baseline, damaged, recovered],
+  )
+  const greedyChartOption = useMemo(
+    () => (showGreedy
+      ? greedyOption(Math.max(0, greedyServed! - damaged), Math.max(0, mipServed! - damaged))
+      : null),
+    [damaged, greedyServed, mipServed, showGreedy],
+  )
 
   // Honest 0-origin axis scale for 灾前 -> 受灾后 -> 恢复后
   const rawMax = Math.max(baseline, damaged, recovered, 1)
@@ -930,9 +982,7 @@ function RecoveryResults({
           <div className="rp-hero-copy">
             <h1 className="rp-headline">
               <span className="rp-headline-lead">恢复后可多安置</span>
-              <span className={`rp-headline-gain num ${gain <= 0 ? 'is-zero' : ''}`}>
-                +{intFmt.format(Math.round(animatedGain))}
-              </span>
+              <AnimatedGain gain={gain} />
               <span className="rp-headline-unit">人</span>
             </h1>
             <p className="rp-sublead">
@@ -1014,7 +1064,7 @@ function RecoveryResults({
           </div>
         </section>
 
-        <ThreeDPrismCard shifts={shiftItems} stages={[baseline, damaged, recovered]} />
+        <ThreeDPrismCard shifts={shiftItems} stages={stages} />
       </div>
 
       {/* Row 2: Block (2) Three Floating KPI Glass Cards */}
@@ -1116,9 +1166,9 @@ function RecoveryResults({
               {budget !== null && <span className="rp-pill num">同样 {budget} 单位预算</span>}
             </div>
 
-            {showGreedy ? (
+            {showGreedy && greedyChartOption ? (
               <ReactECharts
-                option={greedyOption(Math.max(0, greedyServed! - damaged), Math.max(0, mipServed! - damaged))}
+                option={greedyChartOption}
                 style={{ height: 96 }}
                 notMerge
               />
