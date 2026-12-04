@@ -252,8 +252,8 @@
 }
 
 .rp-proof-pill.is-ring-pill {
-  background: linear-gradient(135deg, rgba(14, 122, 101, 0.075), rgba(255, 255, 255, 0.56));
-  border-color: rgba(14, 122, 101, 0.16);
+  background: rgba(15, 23, 42, 0.026);
+  border-color: rgba(14, 122, 101, 0.14);
 }
 
 .rp-radial-svg {
@@ -263,31 +263,37 @@
 
 .rp-radial-track {
   fill: none;
-  stroke: rgba(15, 23, 42, 0.09);
-  stroke-width: 4.5;
+  stroke: rgba(14, 122, 101, 0.14);
+  stroke-width: 5;
 }
 
 .rp-radial-arc {
   fill: none;
   stroke: var(--dx-pine, #0E7A65);
-  stroke-width: 4.5;
+  stroke-width: 5;
   stroke-linecap: round;
+  filter: drop-shadow(0 1px 2px rgba(14, 122, 101, 0.24));
   transition: stroke-dashoffset 0.55s var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
 .rp-proof-pill.is-audit-pill {
   text-align: left;
   cursor: pointer;
-  background: rgba(255, 255, 255, 0.72);
-  border-color: rgba(14, 122, 101, 0.22);
+  background: linear-gradient(135deg, rgba(14, 122, 101, 0.085), rgba(255, 255, 255, 0.90) 74%);
+  border-color: rgba(14, 122, 101, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 2px 8px rgba(14, 122, 101, 0.09);
   transition: background 0.16s var(--dx-ease), border-color 0.16s var(--dx-ease), box-shadow 0.16s var(--dx-ease), transform 0.14s var(--dx-ease);
 }
 
 .rp-proof-pill.is-audit-pill:hover {
-  background: rgba(47, 107, 255, 0.075);
-  border-color: rgba(47, 107, 255, 0.34);
-  box-shadow: 0 4px 14px rgba(47, 107, 255, 0.11);
-  transform: translateY(-1px);
+  background: linear-gradient(135deg, rgba(47, 107, 255, 0.09), rgba(255, 255, 255, 0.96) 76%);
+  border-color: rgba(47, 107, 255, 0.36);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 6px 16px rgba(47, 107, 255, 0.14);
+  transform: translateY(-1.5px);
 }
 
 .rp-proof-pill.is-audit-pill.has-warn {
@@ -740,18 +746,26 @@
   transform: translateY(-1px);
 }
 
-/* ---------- Row 3: Offline Evaluation Strip + Zero-Origin Micro-Bar Visuals ---------- */
+/* ---------- Row 3: Offline Evaluation Strip + Dual-Track Micro-Bar Visuals ---------- */
 .rp-eval-strip {
   margin-bottom: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 14px;
   min-height: 52px;
-  padding: 8px 16px 8px 14px;
-  /* Guarantees exact 16px clearance from floating 256px ShelterPlan 智能体 capsule at right: 16px */
+  padding: 7px 16px 7px 14px;
+  border-radius: 16px;
+}
+
+/* On full-height RecoveryResults at <1680px, clear floating 256px AI Command Capsule by exact 16px */
+.rp-eval-strip.is-recovery-mode {
   margin-right: max(0px, calc(288px - max(0px, (100vw - 1420px) / 2) - 22px));
-  border-radius: var(--dx-radius-lg, 18px);
+}
+
+/* On Baseline & Diagnostic views, Row 3 sits cleanly above the capsule — align razor-flush with bento */
+.rp-eval-strip.is-flush-mode {
+  margin-right: 0;
 }
 
 .rp-eval-left {
@@ -778,9 +792,13 @@
 
 .rp-eval-sentence {
   margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 11.5px;
+  line-height: 1.38;
   color: var(--dx-ink-2, #334155);
+}
+
+.rp-eval-strip.is-flush-mode .rp-eval-sentence {
+  font-size: 11.5px;
 }
 
 .rp-eval-sentence strong {
@@ -800,12 +818,16 @@
 .rp-eval-metric {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  width: 92px;
+  gap: 3px;
+  width: 96px;
 }
 
 .rp-eval-metric:first-child {
-  width: 116px;
+  width: 114px;
+}
+
+.rp-eval-metric:last-child {
+  width: 100px;
 }
 
 .rp-eval-metric-top {
@@ -829,15 +851,30 @@
 .rp-eval-microbars {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2.5px;
 }
 
 .rp-eval-track {
   width: 100%;
   height: 4px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.075);
+  background: rgba(15, 23, 42, 0.065);
   overflow: hidden;
+}
+
+.rp-eval-track.is-base-track {
+  height: 4px;
+  background: rgba(15, 23, 42, 0.055);
+}
+
+.rp-eval-track.is-pine-track {
+  height: 4.5px;
+  background: rgba(14, 122, 101, 0.10);
+}
+
+.rp-eval-track.is-blue-track {
+  height: 4.5px;
+  background: rgba(47, 107, 255, 0.10);
 }
 
 .rp-eval-track i {
@@ -846,9 +883,24 @@
   border-radius: 999px;
 }
 
-.rp-eval-track i.is-base { background: #94A3B8; }
-.rp-eval-track i.is-pine { background: var(--dx-pine, #0E7A65); }
-.rp-eval-track i.is-blue { background: var(--dx-blue, #2F6BFF); }
+.rp-eval-track i.is-base {
+  background: #94A3B8;
+}
+
+.rp-eval-track i.is-base.is-zero-mark {
+  width: 5px;
+  background: #CBD5E1;
+}
+
+.rp-eval-track i.is-pine {
+  background: var(--dx-pine, #0E7A65);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.rp-eval-track i.is-blue {
+  background: var(--dx-blue, #2F6BFF);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
 
 /* ---------- Widescreen 1920x1080 Keynote Scale ---------- */
 @media (min-width: 1680px) {
@@ -907,19 +959,26 @@
   .rp-3d-stage {
     min-height: 236px;
   }
-  .rp-eval-strip {
-    padding: 10px 20px 10px 16px;
+  .rp-eval-strip,
+  .rp-eval-strip.is-recovery-mode,
+  .rp-eval-strip.is-flush-mode {
+    padding: 9px 20px 9px 16px;
+    min-height: 52px;
     /* On >=1680px, Row 3 sits >32px above the floating bottom-right capsule — span full grid width */
     margin-right: 0;
   }
-  .rp-eval-sentence {
+  .rp-eval-sentence,
+  .rp-eval-strip.is-flush-mode .rp-eval-sentence {
     font-size: 13px;
   }
   .rp-eval-metric {
     width: 104px;
   }
   .rp-eval-metric:first-child {
-    width: 128px;
+    width: 126px;
+  }
+  .rp-eval-metric:last-child {
+    width: 110px;
   }
 }
 
@@ -928,7 +987,8 @@
   .rp-charts-grid {
     grid-template-columns: 1fr;
   }
-  .rp-eval-strip {
+  .rp-eval-strip,
+  .rp-eval-strip.is-recovery-mode {
     flex-direction: column;
     align-items: flex-start;
     margin-right: 0;

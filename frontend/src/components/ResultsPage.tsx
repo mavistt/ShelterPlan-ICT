@@ -685,11 +685,11 @@ function RadialProgressRing({ percent }: { percent: number }) {
   const c = 2 * Math.PI * r
   const dashOffset = c * (1 - clamped / 100)
   return (
-    <svg className="rp-radial-svg" width="42" height="42" viewBox="0 0 42 42" aria-hidden="true">
-      <circle cx="21" cy="21" r={r} className="rp-radial-track" />
+    <svg className="rp-radial-svg" width="44" height="44" viewBox="0 0 44 44" aria-hidden="true">
+      <circle cx="22" cy="22" r={r} className="rp-radial-track" />
       <circle
-        cx="21"
-        cy="21"
+        cx="22"
+        cy="22"
         r={r}
         className="rp-radial-arc"
         strokeDasharray={c}
@@ -1193,8 +1193,11 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
           )}
         </div>
 
-        {/* Row 3: Offline Evaluation Glass Strip with Zero-Origin Micro-Bar Visuals */}
-        <footer className="rp-card rp-eval-strip" aria-label="AI 助手可靠性离线测试">
+        {/* Row 3: Offline Evaluation Glass Strip with Crisp Dual-Track Micro-Bar Visuals */}
+        <footer
+          className={`rp-card rp-eval-strip ${recoveryTurn ? 'is-recovery-mode' : 'is-flush-mode'}`}
+          aria-label="AI 助手可靠性离线测试"
+        >
           <div className="rp-eval-left">
             <span className="rp-eval-badge">AI 助手可靠性（离线测试）</span>
             <p className="rp-eval-sentence">
@@ -1211,8 +1214,8 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
                 <b className="tone-pine num">0% → 86.7%</b>
               </div>
               <div className="rp-eval-microbars">
-                <div className="rp-eval-track"><i className="is-base" style={{ width: '2%' }} /></div>
-                <div className="rp-eval-track"><i className="is-pine" style={{ width: '86.7%' }} /></div>
+                <div className="rp-eval-track is-base-track"><i className="is-base is-zero-mark" /></div>
+                <div className="rp-eval-track is-pine-track"><i className="is-pine" style={{ width: '86.7%' }} /></div>
               </div>
             </div>
 
@@ -1222,19 +1225,19 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
                 <b className="tone-blue num">−70%</b>
               </div>
               <div className="rp-eval-microbars">
-                <div className="rp-eval-track"><i className="is-base" style={{ width: '100%' }} /></div>
-                <div className="rp-eval-track"><i className="is-blue" style={{ width: '30.3%' }} /></div>
+                <div className="rp-eval-track is-base-track"><i className="is-base" style={{ width: '100%' }} /></div>
+                <div className="rp-eval-track is-blue-track"><i className="is-blue" style={{ width: '30.3%' }} /></div>
               </div>
             </div>
 
             <div className="rp-eval-metric">
               <div className="rp-eval-metric-top">
                 <span>速度</span>
-                <b className="tone-pine num">2.5×</b>
+                <b className="tone-pine num">1× → 2.5×</b>
               </div>
               <div className="rp-eval-microbars">
-                <div className="rp-eval-track"><i className="is-base" style={{ width: '40.7%' }} /></div>
-                <div className="rp-eval-track"><i className="is-pine" style={{ width: '100%' }} /></div>
+                <div className="rp-eval-track is-base-track"><i className="is-base" style={{ width: '40%' }} /></div>
+                <div className="rp-eval-track is-pine-track"><i className="is-pine" style={{ width: '100%' }} /></div>
               </div>
             </div>
           </div>
