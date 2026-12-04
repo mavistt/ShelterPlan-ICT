@@ -79,10 +79,10 @@
 
 /* On Results page during active briefing hold:
    - At <=979px height (1440x900): dock sleekly in top-right header sky so all 5 charts + AI eval strip stay 100% unobstructed
-   - At >=980px height (1920x1080): full 2-tier island sits cleanly in bottom margin below AI eval strip */
+   - At >=980px height (1920x1080): full 2-tier island sits cleanly in bottom margin harmonized with AI launcher baseline */
 @media (max-height: 979px) {
   .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) {
-    top: 15px;
+    top: 16px;
     right: 20px;
     bottom: auto;
     left: auto;
@@ -90,18 +90,18 @@
     z-index: 41;
     height: 48px;
     width: auto;
-    min-width: 0;
-    max-width: 348px;
+    min-width: 312px;
+    max-width: 344px;
     border-radius: 999px;
     display: flex;
-    flex-direction: column;
-    justify-content: center;
+    align-items: center;
     animation: dd-top-capsule-in 240ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1));
   }
 
   .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-top-row {
-    padding: 5px 9px 4px 10px;
-    gap: 6px;
+    width: 100%;
+    padding: 0 11px 2px 12px;
+    gap: 8px;
   }
 
   .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-chapters {
@@ -116,31 +116,51 @@
     display: none;
   }
 
+  .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-controls {
+    gap: 5px;
+  }
+
+  .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-exit-btn {
+    width: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+
   .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-esc-key {
     display: none;
   }
 
   .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-progress-track {
-    margin: 0 18px 3px;
+    position: absolute;
+    left: 26px;
+    right: 26px;
+    bottom: 3px;
+    margin: 0;
     height: 2px;
+    border-radius: 999px;
   }
 }
 
 @media (min-height: 980px) {
   .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) {
-    bottom: 8px;
+    bottom: 16px;
   }
 
   .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-top-row {
-    padding: 6px 10px 4px;
+    padding: 5px 12px 3px;
   }
 
   .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-narration-row {
-    padding: 4px 12px 5px;
+    padding: 3px 12px 4px;
+  }
+
+  .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-caption {
+    line-height: 1.32;
   }
 
   .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-progress-track {
-    margin-bottom: 5px;
+    margin: 0 12px 5px;
+    height: 2px;
   }
 }
 
@@ -153,7 +173,7 @@
 
 /* Completed replayable HUD on Results page: sleek top-right dark glass capsule in unobstructed header sky */
 .dd-hud.is-completed.is-results {
-  top: 15px;
+  top: 16px;
   right: 20px;
   bottom: auto;
   left: auto;
@@ -610,8 +630,8 @@
 .dd-compact-row {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 9px 0 13px;
+  gap: 7px;
+  padding: 6px 11px 6px 15px;
   height: 100%;
   white-space: nowrap;
 }
