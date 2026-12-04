@@ -100,10 +100,11 @@ function buildPopulationExtrusionGeoJson(source: FeatureCollection): FeatureColl
   const n = srcFeatures.length
   if (!n) return { type: 'FeatureCollection', features: [] }
 
-  const stride = n > 42000 ? 3 : 2
+  const stride = n > 20000 ? 3 : 2
   const cellStep = 0.0008333333 * stride
-  const rx = cellStep * 0.26
-  const ry = cellStep * 0.26
+  const footprint = stride >= 3 ? 0.31 : 0.26
+  const rx = cellStep * footprint
+  const ry = cellStep * footprint
 
   const out: Feature<Polygon>[] = []
   const buckets = new Map<string, { sumLon: number; sumLat: number; count: number; sumPop: number }>()
@@ -473,6 +474,54 @@ function featureBounds(collection: FeatureCollection): [[number, number], [numbe
     if (feature.geometry && 'coordinates' in feature.geometry) visit(feature.geometry.coordinates)
   })
   return Number.isFinite(minX) ? [[minX, minY], [maxX, maxY]] : null
+}
+
+function urbanOverviewBounds(
+  shelterData: FeatureCollection | undefined,
+  boundaryData: FeatureCollection | undefined,
+): [[number, number], [number, number]] | null {
+  if (shelterData) {
+    const raw = featureBounds(shelterData)
+    if (raw) {
+      const dx = raw[1][0] - raw[0][0]
+      const dy = raw[1][1] - raw[0][1]
+      if (Math.max(dx, dy) > 0.12) {
+        const pts: [number, number][] = []
+        for (const f of shelterData.features) {
+          if (f.geometry?.type === 'Point') {
+            const [lon, lat] = f.geometry.coordinates as [number, number]
+            if (Number.isFinite(lon) && Number.isFinite(lat)) pts.push([lon, lat])
+          }
+        }
+        if (pts.length >= 8) {
+          const xs = pts.map((p) => p[0]).sort((a, b) => a - b)
+          const ys = pts.map((p) => p[1]).sort((a, b) => a - b)
+          const q1x = quantileSorted(xs, 0.25), q3x = quantileSorted(xs, 0.75)
+          const q1y = quantileSorted(ys, 0.25), q3y = quantileSorted(ys, 0.75)
+          const iqrX = Math.max(0.015, q3x - q1x)
+          const iqrY = Math.max(0.015, q3y - q1y)
+          const core = pts.filter(
+            ([x, y]) =>
+              x >= q1x - iqrX * 1.8 && x <= q3x + iqrX * 1.8 &&
+              y >= q1y - iqrY * 1.8 && y <= q3y + iqrY * 1.8,
+          )
+          if (core.length >= Math.ceil(pts.length * 0.6)) {
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity
+            for (const [x, y] of core) {
+              if (x < minX) minX = x
+              if (x > maxX) maxX = x
+              if (y < minY) minY = y
+              if (y > maxY) maxY = y
+            }
+            const pad = 0.0035
+            return [[minX - pad, minY - pad], [maxX + pad, maxY + pad]]
+          }
+        }
+      }
+      return raw
+    }
+  }
+  return boundaryData ? featureBounds(boundaryData) : null
 }
 
 function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string, is3DMode: boolean) {
@@ -1051,8 +1100,7 @@ export function MapView({
   const fitRegionOverview = useCallback((opts?: { pitch?: number; bearing?: number; duration?: number }) => {
     const map = mapRef.current
     if (!map) return
-    const data = projectedLayerData.shelter_capacity ?? projectedLayerData.boundary
-    const bounds = data ? featureBounds(data) : null
+    const bounds = urbanOverviewBounds(projectedLayerData.shelter_capacity, projectedLayerData.boundary)
     if (!bounds) return
     const cur3D = useWorkspace.getState().is3D ?? true
     map.fitBounds(bounds, {
@@ -1195,7 +1243,6 @@ export function MapView({
       return rank(a) - rank(b)
     })
 
-    let bounds: [[number, number], [number, number]] | null = null
     for (const id of order) {
       const assetId = dataAssetFor(id)
       const rawData = id === 'population_3d'
@@ -1239,11 +1286,6 @@ export function MapView({
           map.addLayer(spec)
         })
       }
-
-      if (id === 'shelter_capacity' || (id === 'boundary' && !bounds)) {
-        const nextBounds = featureBounds(rawData)
-        if (nextBounds) bounds = nextBounds
-      }
     }
 
     // Keep layer z-order crisp: ground shelter rings -> 3D population columns -> 3D shelter cylinders
@@ -1260,9 +1302,16 @@ export function MapView({
       map.moveLayer('sp-layer-sp-source-shelter_3d-extrusion')
     }
 
-    if (bounds && fittedRegionRef.current !== region.region_id) {
+    const readyForRegionFit = loadedRegionId === region.region_id && (
+      Boolean(projectedLayerData.shelter_capacity) || !availableLayerIds.has('shelter_capacity')
+    )
+    const overviewBounds = readyForRegionFit
+      ? urbanOverviewBounds(projectedLayerData.shelter_capacity, projectedLayerData.boundary)
+      : null
+
+    if (overviewBounds && fittedRegionRef.current !== region.region_id) {
       const cur3D = interactiveRef.current.is3D
-      map.fitBounds(bounds, {
+      map.fitBounds(overviewBounds, {
         padding: FIT_PADDING,
         maxZoom: 13.45,
         pitch: cur3D ? DEFAULT_3D_PITCH : 0,
@@ -1272,7 +1321,7 @@ export function MapView({
       fittedRegionRef.current = region.region_id
       map.getContainer().dataset.didFit = 'yes'
     }
-  }, [effectiveLayers, layers, loadedRegionId, mapReady, population3DData, projectedLayerData, region.region_id, styleRevision])
+  }, [availableLayerIds, effectiveLayers, layers, loadedRegionId, mapReady, population3DData, projectedLayerData, region.region_id, styleRevision])
 
   // Sync 2D shelter circle visibility when toggling 3D <-> 2D
   useEffect(() => {
