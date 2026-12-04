@@ -119,9 +119,18 @@
 .rp-pill.tone-damage {
   background: var(--dx-vermilion-soft, rgba(217, 71, 43, 0.10));
   color: var(--dx-vermilion, #D9472B);
+  max-width: 280px;
+}
+
+.rp-pill-ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .rp-pill.tone-damage i {
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
@@ -694,10 +703,10 @@
 .rp-3d-swatches i.pine { background: var(--dx-pine, #0E7A65); }
 .rp-3d-swatches i.vermilion { background: var(--dx-vermilion, #D9472B); }
 
-/* ---------- Row 2: 3-Column Multi-Chart Executive Showcase ---------- */
+/* ---------- Row 2: 3-Column Multi-Chart Executive Showcase (Center Dual-Visual Card Expanded) ---------- */
 .rp-charts-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: 1.02fr 1.28fr 1.02fr;
   gap: 14px;
   align-items: stretch;
 }

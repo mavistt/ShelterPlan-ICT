@@ -2,9 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactECharts from 'echarts-for-react'
 import { ArrowLeft, ArrowUpRight, Box, Clock, ShieldCheck } from 'lucide-react'
 import type { RegionMetadata, ResultLayer, ShelterRecord, TurnEnvelope } from '../api/types'
-import { DEFAULT_DEMAND_RATIO, DEFAULT_WALK_MIN, useWorkspace, type RecoveryCandidate } from '../state/workspace'
 import {
-  formatConditions, intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num, parsePromptConditions, stripOptionPrefix,
+  DEFAULT_DEMAND_RATIO,
+  DEFAULT_WALK_MIN,
+  useWorkspace,
+  type CandidatePolicy,
+  type RecoveryCandidate,
+} from '../state/workspace'
+import {
+  formatConditions,
+  intFmt,
+  isAssessTurn,
+  isRecoveryTurn,
+  isStressTurn,
+  latestTurn,
+  num,
+  parseOptionTier,
+  parseOptionTierNum,
+  parsePromptConditions,
+  stripOptionPrefix,
 } from '../utils/plan'
 import {
   DiagnosticVisualDashboard,
@@ -40,7 +56,7 @@ const ratioFmt = new Intl.NumberFormat('zh-CN', {
   maximumFractionDigits: 1,
 })
 
-function compactShelterLabel(name: string): string {
+function compactShelterLabel(name: string, maxLen = 6): string {
   const trimmed = name
     .replace(/^广东省/, '')
     .replace(/^中山市/, '')
@@ -49,9 +65,21 @@ function compactShelterLabel(name: string): string {
     .replace(/华侨中学初中部/, '华侨初中')
     .replace(/华侨中学高中部/, '华侨高中')
     .replace(/孙中山纪念堂前广场/, '纪念堂广场')
+    .replace(/^石岐实验小学$/, '石岐实验')
+    .replace(/^石岐(第一城小学|张溪郑二小学|厚兴郑伟权学校|中心小学)/, '$1')
     .trim()
   const base = trimmed || name
-  return base.length > 6 ? `${base.slice(0, 6)}…` : base
+  return base.length > maxLen ? `${base.slice(0, maxLen - 1)}…` : base
+}
+
+function compactDamageHeroName(name: string): string {
+  const cleaned = name
+    .replace(/^广东省/, '')
+    .replace(/^中山市/, '')
+    .replace(/室内应急避护场所$|应急避难场所$|应急避护场所$|避护中心$/, '')
+    .trim()
+  const base = cleaned || name
+  return base.length > 10 ? compactShelterLabel(name, 8) : base
 }
 
 let cachedGlPromise: Promise<boolean> | null = null
@@ -113,6 +141,45 @@ function AnimatedGain({ gain }: { gain: number }) {
   )
 }
 
+type BackendSelectedOption = {
+  option_id: string
+  shelter_id: string
+  delta_capacity_persons: number
+  cost_units: number
+  combination_policy?: CandidatePolicy
+  exclusive_group?: string | null
+}
+
+function normalizePolicy(raw: unknown): CandidatePolicy | undefined {
+  if (raw === 'standalone' || raw === 'stackable' || raw === 'exclusive_group') return raw
+  return undefined
+}
+
+function parseBackendSelectedOptions(raw: unknown): BackendSelectedOption[] {
+  if (!Array.isArray(raw)) return []
+  const out: BackendSelectedOption[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const optionId = typeof rec.option_id === 'string' ? rec.option_id : ''
+    const shelterId = typeof rec.shelter_id === 'string'
+      ? rec.shelter_id
+      : optionId ? stripOptionPrefix(optionId) : ''
+    const deltaCap = num(rec.delta_capacity_persons) ?? num(rec.capacity_persons) ?? num(rec.capacity)
+    const costUnits = num(rec.cost_units) ?? num(rec.cost)
+    if (!optionId || !shelterId || deltaCap === null || costUnits === null) continue
+    out.push({
+      option_id: optionId,
+      shelter_id: shelterId,
+      delta_capacity_persons: deltaCap,
+      cost_units: costUnits,
+      combination_policy: normalizePolicy(rec.combination_policy),
+      exclusive_group: typeof rec.exclusive_group === 'string' ? rec.exclusive_group : null,
+    })
+  }
+  return out
+}
+
 function parsePromptRecoveryDetails(text?: string | null): {
   damagedIds: string[]
   candidates: RecoveryCandidate[]
@@ -129,14 +196,41 @@ function parsePromptRecoveryDetails(text?: string | null): {
     }
   }
   const candidates: RecoveryCandidate[] = []
-  const candPattern = /([a-zA-Z]+_[a-zA-Z0-9]+)\s*扩容\s*(\d+(?:\.\d+)?)\s*人[，,]?\s*成本为\s*(\d+(?:\.\d+)?)/g
+  // Supports both Round 5 multi-tier syntax (`方案 RECOVERY_zs_xxx_T1：zs_xxx（Ⅰ档）扩容680人，成本为3，不可叠加`)
+  // and legacy single-tier syntax (`zs_xxx 扩容450人，成本为3`)
+  const candPattern = /(?:(?:方案|项目)\s+([a-zA-Z0-9_-]+)\s*[：:]\s*)?([a-zA-Z]+_[a-zA-Z0-9]+)(?:\s*[（(]\s*(Ⅰ档|Ⅱ档|I档|II档|T[12])[^）)]*[）)])?\s*扩容\s*(\d+(?:\.\d+)?)\s*人[，,]?\s*成本为\s*(\d+(?:\.\d+)?)(?:[，,]\s*(不可叠加|可叠加|互斥组\s*[a-zA-Z0-9_-]+))?/g
   let m: RegExpExecArray | null
   while ((m = candPattern.exec(text)) !== null) {
-    const cap = Number(m[2])
-    const cost = Number(m[3])
-    if (Number.isFinite(cap) && Number.isFinite(cost)) {
-      candidates.push({ shelterId: m[1], capacity: Math.round(cap), cost })
+    const optionId = m[1] || undefined
+    const shelterId = m[2]
+    const tierToken = m[3] || ''
+    const cap = Number(m[4])
+    const cost = Number(m[5])
+    const policyToken = m[6] || ''
+    if (!Number.isFinite(cap) || !Number.isFinite(cost)) continue
+    let tier: 1 | 2 | undefined = optionId ? parseOptionTierNum(optionId) ?? undefined : undefined
+    if (!tier && /Ⅰ|I(?!I)|T1/i.test(tierToken)) tier = 1
+    else if (!tier && /Ⅱ|II|T2/i.test(tierToken)) tier = 2
+    const tierLabel = tier === 1 ? 'Ⅰ档' : tier === 2 ? 'Ⅱ档' : optionId ? parseOptionTier(optionId) ?? undefined : undefined
+    let policy: CandidatePolicy | undefined
+    let exclusiveGroup: string | undefined
+    if (policyToken.includes('可叠加')) policy = 'stackable'
+    else if (policyToken.includes('不可叠加')) policy = 'standalone'
+    else if (policyToken.includes('互斥组')) {
+      policy = 'exclusive_group'
+      const gm = policyToken.match(/互斥组\s*([a-zA-Z0-9_-]+)/)
+      if (gm) exclusiveGroup = gm[1]
     }
+    candidates.push({
+      optionId,
+      shelterId,
+      capacity: Math.round(cap),
+      cost,
+      tier,
+      tierLabel,
+      policy,
+      exclusiveGroup,
+    })
   }
   return { damagedIds, candidates }
 }
@@ -152,7 +246,7 @@ type ShelterShiftItem = {
 function extractShelterShifts(
   layers: ResultLayer[] | undefined,
   shelterById: Map<string, ShelterRecord>,
-  selectedIds: string[],
+  selectedShelterIds: string[],
 ): ShelterShiftItem[] {
   if (!layers?.length) return []
   const damagedRows = layers.find((l) => l.layer_id === 'shelter_utilization_damaged')?.rows ?? []
@@ -161,8 +255,8 @@ function extractShelterShifts(
 
   const dmgMap = new Map(damagedRows.map((r) => [r.shelter_id, r]))
   const recMap = new Map(recoveredRows.map((r) => [r.shelter_id, r]))
-  const selectedOrder = new Map(selectedIds.map((id, idx) => [id, idx]))
-  const ids = new Set<string>([...selectedIds, ...dmgMap.keys(), ...recMap.keys()])
+  const selectedOrder = new Map(selectedShelterIds.map((id, idx) => [id, idx]))
+  const ids = new Set<string>([...selectedShelterIds, ...dmgMap.keys(), ...recMap.keys()])
 
   const items: Array<ShelterShiftItem & { absDelta: number; selRank: number }> = []
   for (const id of ids) {
@@ -182,16 +276,17 @@ function extractShelterShifts(
     })
   }
 
-  return items
+  const top = items
     .sort((a, b) => (a.selRank - b.selRank) || (b.absDelta - a.absDelta))
-    .slice(0, 4)
-    .map(({ id, fullName, shortName, damagedLoad, recoveredLoad }) => ({
-      id,
-      fullName,
-      shortName,
-      damagedLoad,
-      recoveredLoad,
-    }))
+    .slice(0, 5)
+  const labelLimit = top.length >= 4 ? 5 : 6
+  return top.map(({ id, fullName, damagedLoad, recoveredLoad }) => ({
+    id,
+    fullName,
+    shortName: compactShelterLabel(fullName, labelLimit),
+    damagedLoad,
+    recoveredLoad,
+  }))
 }
 
 function build3DBarOption(
@@ -199,6 +294,9 @@ function build3DBarOption(
   stages: [number, number, number],
 ) {
   if (shifts.length > 0) {
+    const n = shifts.length
+    const isDense = n >= 4
+    const isMedium = n === 3
     const xNames = shifts.map((s) => s.shortName)
     const yStages = ['受灾后', '恢复后']
     const data: Array<{
@@ -217,16 +315,16 @@ function build3DBarOption(
         itemStyle: { color: SLATE_BAR, opacity: 0.96 },
         label: {
           show: true,
-          distance: 5,
+          distance: isDense ? 3 : 5,
           formatter: () => `${intFmt.format(s.damagedLoad)}`,
           textStyle: {
             color: '#0F172A',
-            fontSize: 11,
+            fontSize: isDense ? 10 : 11,
             fontWeight: 700,
             fontFamily: NUM_FONT,
             backgroundColor: 'rgba(255,255,255,0.90)',
             borderRadius: 4,
-            padding: [2, 5],
+            padding: isDense ? [1, 4] : [2, 5],
           },
         },
       })
@@ -237,16 +335,16 @@ function build3DBarOption(
         itemStyle: { color: s.recoveredLoad >= s.damagedLoad ? PINE : VERMILION, opacity: 0.98 },
         label: {
           show: true,
-          distance: 5,
-          formatter: () => `${intFmt.format(s.recoveredLoad)}人`,
+          distance: isDense ? 4 : 5,
+          formatter: () => (isDense ? `${intFmt.format(s.recoveredLoad)}` : `${intFmt.format(s.recoveredLoad)}人`),
           textStyle: {
             color: PINE_DEEP,
-            fontSize: 12,
+            fontSize: isDense ? 10.5 : isMedium ? 11.5 : 12,
             fontWeight: 700,
             fontFamily: NUM_FONT,
             backgroundColor: 'rgba(255,255,255,0.94)',
             borderRadius: 4,
-            padding: [2, 6],
+            padding: isDense ? [2, 4] : [2, 6],
           },
         },
       })
@@ -272,9 +370,9 @@ function build3DBarOption(
         axisTick: { show: false },
         axisLabel: {
           show: true,
-          margin: 12,
+          margin: isDense ? 14 : 12,
           interval: 0,
-          textStyle: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT },
+          textStyle: { color: INK_2, fontSize: isDense ? 10.5 : 11.5, fontWeight: 600, fontFamily: UI_FONT },
         },
         splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
       },
@@ -288,7 +386,7 @@ function build3DBarOption(
           show: true,
           margin: 10,
           interval: 0,
-          textStyle: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT },
+          textStyle: { color: INK_2, fontSize: isDense ? 10.5 : 11.5, fontWeight: 600, fontFamily: UI_FONT },
         },
         splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
       },
@@ -308,11 +406,11 @@ function build3DBarOption(
         splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
       },
       grid3D: {
-        boxWidth: shifts.length <= 2 ? 114 : 130,
-        boxDepth: 58,
-        boxHeight: 70,
-        top: -28,
-        bottom: 14,
+        boxWidth: isDense ? 146 : isMedium ? 132 : 114,
+        boxDepth: isDense ? 56 : 58,
+        boxHeight: isDense ? 66 : 70,
+        top: -26,
+        bottom: 16,
         left: 0,
         right: 0,
         environment: 'none',
@@ -327,10 +425,10 @@ function build3DBarOption(
         },
         viewControl: {
           projection: 'perspective',
-          alpha: 22,
-          beta: 30,
-          distance: 158,
-          center: [0, -2, 0],
+          alpha: isDense ? 24 : 22,
+          beta: isDense ? 23 : isMedium ? 27 : 30,
+          distance: isDense ? 182 : isMedium ? 164 : 158,
+          center: [0, isDense ? -1 : -2, 0],
           minAlpha: 8,
           maxAlpha: 52,
           damping: 0.86,
@@ -342,8 +440,8 @@ function build3DBarOption(
       series: [{
         type: 'bar3D',
         shading: 'lambert',
-        barSize: 23,
-        bevelSize: 0.18,
+        barSize: isDense ? 14 : isMedium ? 18 : 23,
+        bevelSize: isDense ? 0.14 : 0.18,
         bevelSmoothness: 2,
         data,
       }],
@@ -462,6 +560,7 @@ function build25DFallbackOption(
   stages: [number, number, number],
 ) {
   if (shifts.length > 0) {
+    const barW = shifts.length >= 4 ? 13 : 18
     return {
       animationDuration: 360,
       grid: { left: 8, right: 12, top: 24, bottom: 6, containLabel: true },
@@ -470,7 +569,7 @@ function build25DFallbackOption(
         data: shifts.map((s) => s.shortName),
         axisTick: { show: false },
         axisLine: { lineStyle: { color: HAIRLINE } },
-        axisLabel: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT },
+        axisLabel: { color: INK_2, fontSize: 11, fontWeight: 600, fontFamily: UI_FONT },
       },
       yAxis: {
         type: 'value',
@@ -483,7 +582,7 @@ function build25DFallbackOption(
         {
           name: '受灾后',
           type: 'bar',
-          barWidth: 18,
+          barWidth: barW,
           data: shifts.map((s) => s.damagedLoad),
           itemStyle: {
             color: SLATE_BAR,
@@ -496,7 +595,7 @@ function build25DFallbackOption(
         {
           name: '恢复后',
           type: 'bar',
-          barWidth: 18,
+          barWidth: barW,
           data: shifts.map((s) => s.recoveredLoad),
           itemStyle: {
             color: PINE,
@@ -718,6 +817,9 @@ function RecoveryResults({
 
   const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
   const comp = turn.composite?.comparison ?? {}
+  const compRec = comp as Record<string, unknown>
+  const recoveredRec = (comp.recovered ?? {}) as Record<string, unknown>
+
   const baseline = num(comp.baseline?.served_demand) ?? 0
   const damaged = num(comp.damaged?.served_demand) ?? 0
   const recovered = num(comp.recovered?.optimized_served_demand) ?? 0
@@ -736,21 +838,55 @@ function RecoveryResults({
   const showGreedy = greedy?.status !== 'unavailable' && greedyServed !== null && mipServed !== null
   const recoveryRatio = num(comp.recovery_ratio?.value)
 
+  const mipWalkMin = num(recoveredRec.optimized_weighted_walk_time_min) ?? num(recoveredRec.weighted_walk_time_min)
+  const greedyWalkMin = num(greedy?.weighted_walk_time_min)
+
   const promptParsed = useMemo(() => parsePromptRecoveryDetails(turn.user_text), [turn.user_text])
 
   const effectiveCandidates = useMemo<RecoveryCandidate[]>(
     () => (recoveryPlan?.candidates?.length ? recoveryPlan.candidates : promptParsed.candidates),
     [promptParsed.candidates, recoveryPlan?.candidates],
   )
-  const candidateById = useMemo(
-    () => new Map(effectiveCandidates.map((c) => [c.shelterId, c])),
-    [effectiveCandidates],
+  const candidateByOptionId = useMemo(() => {
+    const m = new Map<string, RecoveryCandidate>()
+    for (const c of effectiveCandidates) {
+      if (c.optionId) m.set(c.optionId, c)
+    }
+    return m
+  }, [effectiveCandidates])
+  const candidateByShelterId = useMemo(() => {
+    const m = new Map<string, RecoveryCandidate>()
+    for (const c of effectiveCandidates) {
+      if (!m.has(c.shelterId)) m.set(c.shelterId, c)
+    }
+    return m
+  }, [effectiveCandidates])
+
+  const backendMipOptions = useMemo(
+    () => parseBackendSelectedOptions(compRec.selected_options),
+    [compRec.selected_options],
+  )
+  const backendMipByOptionId = useMemo(
+    () => new Map(backendMipOptions.map((o) => [o.option_id, o])),
+    [backendMipOptions],
   )
 
-  const selected = useMemo(
-    () => (comp.selected_option_ids ?? comp.recovered?.selected_option_ids ?? []).map(stripOptionPrefix),
+  const rawSelectedOptionIds = useMemo(
+    () => (comp.selected_option_ids ?? comp.recovered?.selected_option_ids ?? []),
     [comp.recovered?.selected_option_ids, comp.selected_option_ids],
   )
+  const selectedShelterIds = useMemo(() => {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const optId of rawSelectedOptionIds) {
+      const sid = backendMipByOptionId.get(optId)?.shelter_id ?? stripOptionPrefix(optId)
+      if (!seen.has(sid)) {
+        seen.add(sid)
+        out.push(sid)
+      }
+    }
+    return out
+  }, [backendMipByOptionId, rawSelectedOptionIds])
 
   const damagedIds = useMemo(() => {
     if (recoveryPlan?.damagedIds?.length) return recoveryPlan.damagedIds
@@ -774,48 +910,111 @@ function RecoveryResults({
     () => damagedIds.map((id) => shelterById.get(id)?.name ?? id),
     [damagedIds, shelterById],
   )
+  const damagedPillText = useMemo(() => {
+    if (!damagedNames.length) return ''
+    const lead = compactDamageHeroName(damagedNames[0])
+    if (damagedNames.length === 1) return `${lead} 受灾停用`
+    return `${lead} 等 ${damagedNames.length} 处受灾停用`
+  }, [damagedNames])
 
   const totalCost = num(comp.recovered?.total_cost_units)
   const budget = num(comp.budget_units) ?? num(comp.recovered?.budget_units) ?? recoveryPlan?.budget ?? null
 
-  const rawGreedyIds = (greedy?.selected_option_ids ?? greedy?.greedy_selected_option_ids) as unknown
-  const greedyIds = useMemo(
-    () => (Array.isArray(rawGreedyIds)
-      ? rawGreedyIds.filter((x): x is string => typeof x === 'string').map(stripOptionPrefix)
-      : []),
-    [rawGreedyIds],
+  const backendGreedyOptions = useMemo(
+    () => parseBackendSelectedOptions(greedy?.selected_options),
+    [greedy?.selected_options],
+  )
+  const rawGreedyIdsField = (greedy?.selected_option_ids ?? greedy?.greedy_selected_option_ids) as unknown
+  const rawGreedyOptionIds = useMemo(
+    () => (Array.isArray(rawGreedyIdsField)
+      ? rawGreedyIdsField.filter((x): x is string => typeof x === 'string')
+      : backendGreedyOptions.map((o) => o.option_id)),
+    [backendGreedyOptions, rawGreedyIdsField],
+  )
+
+  const resolveCandidateForOption = useCallback(
+    (optId: string, shelterId: string): RecoveryCandidate | undefined => {
+      const byOpt = candidateByOptionId.get(optId)
+      if (byOpt) return byOpt
+      const tierNum = parseOptionTierNum(optId)
+      if (tierNum) {
+        const byTier = effectiveCandidates.find((c) => c.shelterId === shelterId && c.tier === tierNum)
+        if (byTier) return byTier
+      }
+      return candidateByShelterId.get(shelterId)
+    },
+    [candidateByOptionId, candidateByShelterId, effectiveCandidates],
   )
 
   const mipSelectedNames = useMemo(
-    () => selected.map((id) => shelterById.get(id)?.name ?? id),
-    [selected, shelterById],
+    () => rawSelectedOptionIds.map((optId) => {
+      const sid = backendMipByOptionId.get(optId)?.shelter_id ?? stripOptionPrefix(optId)
+      return shelterById.get(sid)?.name ?? sid
+    }),
+    [backendMipByOptionId, rawSelectedOptionIds, shelterById],
   )
   const greedySelectedNames = useMemo(
-    () => greedyIds.map((id) => shelterById.get(id)?.name ?? id),
-    [greedyIds, shelterById],
+    () => (backendGreedyOptions.length > 0
+      ? backendGreedyOptions.map((o) => shelterById.get(o.shelter_id)?.name ?? o.shelter_id)
+      : rawGreedyOptionIds.map((optId) => {
+          const sid = stripOptionPrefix(optId)
+          return shelterById.get(sid)?.name ?? sid
+        })),
+    [backendGreedyOptions, rawGreedyOptionIds, shelterById],
   )
 
   const mipOptionCosts = useMemo<StrategyOptionCost[] | undefined>(() => {
-    if (!selected.length) return undefined
+    if (!rawSelectedOptionIds.length) return undefined
     const items: StrategyOptionCost[] = []
-    for (const id of selected) {
-      const c = candidateById.get(id)
-      if (!c) return undefined
-      items.push({ name: shelterById.get(id)?.name ?? id, cost: c.cost, gain: c.capacity })
+    for (const optId of rawSelectedOptionIds) {
+      const bOpt = backendMipByOptionId.get(optId)
+      const sid = bOpt?.shelter_id ?? stripOptionPrefix(optId)
+      const cand = resolveCandidateForOption(optId, sid)
+      const cost = bOpt?.cost_units ?? cand?.cost
+      const gainVal = bOpt ? Math.round(bOpt.delta_capacity_persons) : cand?.capacity
+      if (cost === undefined || gainVal === undefined) return undefined
+      const tierLabel = cand?.tierLabel ?? parseOptionTier(optId)
+      items.push({
+        optionId: optId,
+        name: shelterById.get(sid)?.name ?? sid,
+        cost,
+        gain: gainVal,
+        tierLabel,
+      })
     }
     return items
-  }, [candidateById, selected, shelterById])
+  }, [backendMipByOptionId, rawSelectedOptionIds, resolveCandidateForOption, shelterById])
 
   const greedyOptionCosts = useMemo<StrategyOptionCost[] | undefined>(() => {
-    if (!greedyIds.length) return undefined
+    if (backendGreedyOptions.length > 0) {
+      return backendGreedyOptions.map((o) => {
+        const cand = resolveCandidateForOption(o.option_id, o.shelter_id)
+        const tierLabel = cand?.tierLabel ?? parseOptionTier(o.option_id)
+        return {
+          optionId: o.option_id,
+          name: shelterById.get(o.shelter_id)?.name ?? o.shelter_id,
+          cost: o.cost_units,
+          gain: Math.round(o.delta_capacity_persons),
+          tierLabel,
+        }
+      })
+    }
+    if (!rawGreedyOptionIds.length) return undefined
     const items: StrategyOptionCost[] = []
-    for (const id of greedyIds) {
-      const c = candidateById.get(id)
-      if (!c) return undefined
-      items.push({ name: shelterById.get(id)?.name ?? id, cost: c.cost, gain: c.capacity })
+    for (const optId of rawGreedyOptionIds) {
+      const sid = stripOptionPrefix(optId)
+      const cand = resolveCandidateForOption(optId, sid)
+      if (!cand) return undefined
+      items.push({
+        optionId: optId,
+        name: shelterById.get(sid)?.name ?? sid,
+        cost: cand.cost,
+        gain: cand.capacity,
+        tierLabel: cand.tierLabel ?? parseOptionTier(optId),
+      })
     }
     return items
-  }, [candidateById, greedyIds, shelterById])
+  }, [backendGreedyOptions, rawGreedyOptionIds, resolveCandidateForOption, shelterById])
 
   const greedyCost = useMemo(() => {
     const direct = num(greedy?.cost_units)
@@ -829,8 +1028,8 @@ function RecoveryResults({
   }, [greedy?.cost_units, greedy?.greedy_total_cost_units, greedy?.total_cost_units, greedyOptionCosts])
 
   const shiftItems = useMemo(
-    () => extractShelterShifts(layers, shelterById, selected),
-    [layers, shelterById, selected],
+    () => extractShelterShifts(layers, shelterById, selectedShelterIds),
+    [layers, shelterById, selectedShelterIds],
   )
   const stages = useMemo<[number, number, number]>(
     () => [baseline, damaged, recovered],
@@ -838,37 +1037,59 @@ function RecoveryResults({
   )
 
   const selectedExpansionItems = useMemo<ExpansionLeapItem[]>(
-    () => selected.map((id) => {
-      const shelter = shelterById.get(id)
-      const c = candidateById.get(id)
+    () => rawSelectedOptionIds.map((optId) => {
+      const bOpt = backendMipByOptionId.get(optId)
+      const sid = bOpt?.shelter_id ?? stripOptionPrefix(optId)
+      const shelter = shelterById.get(sid)
+      const cand = resolveCandidateForOption(optId, sid)
+      const tier = cand?.tier ?? parseOptionTierNum(optId) ?? undefined
+      const tierLabel = cand?.tierLabel ?? parseOptionTier(optId)
       return {
-        id,
-        name: shelter?.name ?? id,
+        optionId: optId,
+        id: sid,
+        name: shelter?.name ?? sid,
         baseCap: shelter?.capacity ?? 0,
-        addedCap: c?.capacity ?? 0,
-        cost: c?.cost ?? 0,
+        addedCap: bOpt ? Math.round(bOpt.delta_capacity_persons) : (cand?.capacity ?? 0),
+        cost: bOpt?.cost_units ?? (cand?.cost ?? 0),
+        tier,
+        tierLabel,
+        policy: bOpt?.combination_policy ?? cand?.policy,
         shelter,
       }
     }),
-    [candidateById, selected, shelterById],
+    [backendMipByOptionId, rawSelectedOptionIds, resolveCandidateForOption, shelterById],
   )
 
   const unselectedExpansionItems = useMemo<ExpansionLeapItem[]>(() => {
-    const selectedSet = new Set(selected)
+    const selectedOptSet = new Set(rawSelectedOptionIds)
+    const selectedPairKeys = new Set(
+      selectedExpansionItems.map((item) => `${item.id}:${item.tier ?? 0}:${item.addedCap}:${item.cost}`),
+    )
     return effectiveCandidates
-      .filter((c) => !selectedSet.has(c.shelterId))
+      .filter((c) => {
+        if (c.optionId && selectedOptSet.has(c.optionId)) return false
+        const pairKey = `${c.shelterId}:${c.tier ?? 0}:${c.capacity}:${c.cost}`
+        if (selectedPairKeys.has(pairKey)) return false
+        // Legacy fallback without optionId/tier: exclude if shelter itself was selected
+        if (!c.optionId && !c.tier && selectedShelterIds.includes(c.shelterId)) return false
+        return true
+      })
       .map((c) => {
         const shelter = shelterById.get(c.shelterId)
         return {
+          optionId: c.optionId,
           id: c.shelterId,
           name: shelter?.name ?? c.shelterId,
           baseCap: shelter?.capacity ?? 0,
           addedCap: c.capacity,
           cost: c.cost,
+          tier: c.tier,
+          tierLabel: c.tierLabel ?? (c.optionId ? parseOptionTier(c.optionId) : null),
+          policy: c.policy,
           shelter,
         }
       })
-  }, [effectiveCandidates, selected, shelterById])
+  }, [effectiveCandidates, rawSelectedOptionIds, selectedExpansionItems, selectedShelterIds, shelterById])
 
   // Honest 0-origin axis scale for 灾前 -> 受灾后 -> 恢复后
   const rawMax = Math.max(baseline, damaged, recovered, 1)
@@ -906,9 +1127,9 @@ function RecoveryResults({
           <div className="rp-pill-bar">
             <div className="rp-pills-left">
               {damagedNames.length > 0 && (
-                <span className="rp-pill tone-damage">
+                <span className="rp-pill tone-damage" title={damagedNames.join('、')}>
                   <i aria-hidden="true" />
-                  {damagedNames.join('、')} 受灾停用
+                  <span className="rp-pill-ellipsis">{damagedPillText}</span>
                 </span>
               )}
               {budget !== null && <span className="rp-pill num">预算 {budget} 单位</span>}
@@ -928,8 +1149,10 @@ function RecoveryResults({
               </h1>
               <p className="rp-sublead">
                 {loss > 0.5
-                  ? `受灾减员 ${intFmt.format(Math.round(loss))} 人；扩容 ${selected.length} 处场所后，安置规模由 ${intFmt.format(Math.round(damaged))} 人回升至 ${intFmt.format(Math.round(recovered))} 人。`
-                  : `扩容 ${selected.length} 处场所后，安置规模由 ${intFmt.format(Math.round(damaged))} 人提升至 ${intFmt.format(Math.round(recovered))} 人。`}
+                  ? damagedNames.length >= 2
+                    ? `共 ${damagedNames.length} 处场所停用致减员 ${intFmt.format(Math.round(loss))} 人；优选 ${selectedExpansionItems.length} 项扩容后，安置规模由 ${intFmt.format(Math.round(damaged))} 人回升至 ${intFmt.format(Math.round(recovered))} 人。`
+                    : `受灾减员 ${intFmt.format(Math.round(loss))} 人；扩容 ${selectedExpansionItems.length} 处场所后，安置规模由 ${intFmt.format(Math.round(damaged))} 人回升至 ${intFmt.format(Math.round(recovered))} 人。`
+                  : `扩容 ${selectedExpansionItems.length} 处场所后，安置规模由 ${intFmt.format(Math.round(damaged))} 人提升至 ${intFmt.format(Math.round(recovered))} 人。`}
               </p>
             </div>
 
@@ -1076,7 +1299,7 @@ function RecoveryResults({
         <ThreeDPrismCard shifts={shiftItems} stages={stages} />
       </div>
 
-      {/* Row 2: 3-Column Multi-Chart Executive Showcase */}
+      {/* Row 2: 3-Column Multi-Chart Executive Showcase (1.02fr 1.28fr 1.02fr) */}
       <div className="rp-charts-grid" aria-label="多维恢复统计图表">
         <StrategyMechanismChart
           mipGain={showGreedy ? Math.max(0, mipServed! - damaged) : Math.max(0, gain)}
@@ -1089,6 +1312,8 @@ function RecoveryResults({
           greedySelectedNames={greedySelectedNames}
           mipOptionCosts={mipOptionCosts}
           greedyOptionCosts={greedyOptionCosts}
+          mipWalkMin={mipWalkMin}
+          greedyWalkMin={greedyWalkMin}
         />
 
         <ShelterSystemStructureChart
@@ -1099,7 +1324,8 @@ function RecoveryResults({
           layers={layers}
           shelters={shelters}
           damagedIds={damagedIds}
-          expandedIds={selected}
+          expandedIds={selectedShelterIds}
+          onLocateShelter={jumpToShelter}
         />
 
         <ExpansionLeapChart
