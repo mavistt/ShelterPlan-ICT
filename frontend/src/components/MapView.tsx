@@ -37,6 +37,7 @@ type CalloutItem = {
   bucket: StatusBucket
   isStressed: boolean
   isExpanded: boolean
+  expansionTier: 1 | 2 | null
   hasResult: boolean
   origCap: number
   solvedCap: number | null
@@ -119,10 +120,12 @@ function formatFullVal(val: number, isStressed: boolean, rolling: boolean): stri
   return `${INT_FMT.format(Math.max(0, Math.round(val)))}人`
 }
 
-function formatDeltaBadge(delta: number): string {
+function formatDeltaBadge(delta: number, tier: 1 | 2 | null = null): string {
   const n = Math.round(delta)
   if (n === 0) return ''
-  return n > 0 ? `+${INT_FMT.format(n)}` : `−${INT_FMT.format(Math.abs(n))}`
+  const base = n > 0 ? `+${INT_FMT.format(n)}` : `−${INT_FMT.format(Math.abs(n))}`
+  const tierTag = n > 0 ? formatTierTag(tier) : ''
+  return tierTag ? `${base}·${tierTag}` : base
 }
 
 function estimatePillWidth(shortName: string, valText: string, deltaText: string, compact: boolean): number {
@@ -146,6 +149,16 @@ const VALID_WALK_MINS = new Set([10, 15, 20, 30])
 
 function normalizeOptionToShelterId(id: string): string {
   return String(id || '').replace(/^(?:RECOVERY_|OPT_)/i, '').replace(/_T\d+$/i, '')
+}
+
+function parseOptionTierNum(id: string): 1 | 2 | null {
+  const m = String(id || '').match(/_T([12])$/i)
+  if (!m) return null
+  return m[1] === '2' ? 2 : 1
+}
+
+function formatTierTag(tier: 1 | 2 | null): string {
+  return tier === 2 ? 'Ⅱ档' : tier === 1 ? 'Ⅰ档' : ''
 }
 
 function dataAssetFor(layerId: string): string {
@@ -183,10 +196,20 @@ function routineCylinderHeight(capacity: number, util: number | null = null): nu
   return Math.round(base)
 }
 
-function targetShelterHeight(capRaw: number, util: number | null, isStressed: boolean, isExpanded: boolean): number {
+function targetShelterHeight(
+  capRaw: number,
+  util: number | null,
+  isStressed: boolean,
+  isExpanded: boolean,
+  expansionTier: 1 | 2 | null = null,
+): number {
   const capNorm = Math.min(1, Math.max(0, (Math.min(capRaw, 8000) - 10) / 7990))
-  if (isStressed) return Math.round(538 + capNorm * 34)
-  if (isExpanded) return Math.round(472 + capNorm * 48)
+  if (isStressed) return Math.round(546 + capNorm * 34)
+  if (isExpanded) {
+    // Give Tier-2 (Ⅱ档 deep expansion) +48m extra elevation over Tier-1 (Ⅰ档) so mixed-tier depth reads off the 3D skyline
+    const tierBoost = expansionTier === 2 ? 48 : 0
+    return Math.round(466 + capNorm * 42 + tierBoost)
+  }
   return routineCylinderHeight(capRaw, util)
 }
 
@@ -334,6 +357,7 @@ function buildShelterExtrusionGeoJson(
   heightOverrides?: Map<string, number>,
   rippleMap?: Map<string, RippleSpec>,
   hoveredShelterId?: string | null,
+  expandedTierMap?: Map<string, 1 | 2>,
 ): FeatureCollection {
   const features: Feature<Polygon>[] = []
 
@@ -368,12 +392,13 @@ function buildShelterExtrusionGeoJson(
     const [lon, lat] = feature.geometry.coordinates as [number, number]
 
     const capNorm = Math.min(1, Math.max(0, (Math.min(capRaw, 8000) - 10) / 7990))
+    const expansionTier = isExpanded && !isStressed ? (expandedTierMap?.get(sid) ?? null) : null
     const rm = isStressed
       ? Math.round(52 + capNorm * 7)
       : isExpanded
-        ? Math.round(48 + capNorm * 8)
+        ? Math.round((expansionTier === 2 ? 52 : 47) + capNorm * 7)
         : Math.round(routineCylinderRadius(capRaw))
-    const targetH = targetShelterHeight(capRaw, util, isStressed, isExpanded)
+    const targetH = targetShelterHeight(capRaw, util, isStressed, isExpanded, expansionTier)
     const animatedH = heightOverrides?.get(sid)
     const h = Math.max(60, Math.round((animatedH ?? targetH) + (isHovered ? 24 : 0)))
 
@@ -412,7 +437,7 @@ function buildShelterExtrusionGeoJson(
       features.push({
         type: 'Feature',
         properties: { shelter_id: sid, __kind: 'morph-ripple', __base: 0, __h: rippleH, __color: rippleColor },
-        geometry: makeRingPolygon(lon, lat, rippleInner, rippleOuter, 26),
+        geometry: makeRingPolygon(lon, lat, rippleInner, rippleOuter, 20),
       })
     }
 
@@ -1125,6 +1150,8 @@ export function MapView({
   const agentOpen = useWorkspace((s) => s.agentOpen ?? false)
   const stressedShelterIds = useWorkspace((s) => s.stressedShelterIds)
   const toggleStressedShelter = useWorkspace((s) => s.toggleStressedShelter)
+  const messages = useWorkspace((s) => s.messages)
+  const activeResultId = useWorkspace((s) => s.activeResultId)
   const rawWalkMin = useWorkspace((s) => s.walkMin ?? 15)
   const walkMin = VALID_WALK_MINS.has(rawWalkMin) ? rawWalkMin : 15
 
@@ -1137,6 +1164,61 @@ export function MapView({
     [expandedShelterIds],
   )
   const stressedSet = useMemo(() => new Set(stressedShelterIds), [stressedShelterIds])
+
+  // Authoritative multi-tier (Ⅰ档 / Ⅱ档) + delta map from raw expandedShelterIds or active recovery turn
+  const { expandedTierMap, expandedDeltaMap } = useMemo(() => {
+    const tierMap = new Map<string, 1 | 2>()
+    const deltaMap = new Map<string, number>()
+    if (!expandedSet.size) return { expandedTierMap: tierMap, expandedDeltaMap: deltaMap }
+
+    for (const rawId of expandedShelterIds) {
+      const sid = normalizeOptionToShelterId(rawId)
+      const t = parseOptionTierNum(rawId)
+      if (sid && t) tierMap.set(sid, t)
+    }
+
+    const recoveryTurn = [...messages]
+      .reverse()
+      .find((m) => m.role === 'assistant' && m.turn && (
+        (activeResultId && m.turn.result_id === activeResultId)
+        || m.turn.task_type === 'disaster_recovery'
+        || Boolean(m.turn.composite?.comparison)
+      ))?.turn
+
+    const comp = recoveryTurn?.composite?.comparison as Record<string, unknown> | undefined
+    const compRec = recoveryTurn?.composite?.comparison?.recovered
+    const metrics = recoveryTurn?.metrics
+    const optIds = [
+      ...(Array.isArray(comp?.selected_option_ids) ? (comp.selected_option_ids as string[]) : []),
+      ...(Array.isArray(compRec?.selected_option_ids) ? compRec.selected_option_ids : []),
+      ...(Array.isArray(metrics?.selected_option_ids) ? (metrics.selected_option_ids as string[]) : []),
+    ]
+    for (const optId of optIds) {
+      const sid = normalizeOptionToShelterId(optId)
+      const t = parseOptionTierNum(optId)
+      if (sid && expandedSet.has(sid) && t && !tierMap.has(sid)) tierMap.set(sid, t)
+    }
+
+    const selectedOpts = (Array.isArray(comp?.selected_options)
+      ? comp.selected_options
+      : Array.isArray(metrics?.selected_options)
+        ? metrics.selected_options
+        : []) as Array<{ option_id?: string; shelter_id?: string; delta_capacity_persons?: number }>
+    for (const opt of selectedOpts) {
+      const sid = opt.shelter_id
+        ? normalizeOptionToShelterId(opt.shelter_id)
+        : opt.option_id
+          ? normalizeOptionToShelterId(opt.option_id)
+          : ''
+      if (!sid || !expandedSet.has(sid)) continue
+      const t = opt.option_id ? parseOptionTierNum(opt.option_id) : null
+      if (t) tierMap.set(sid, t)
+      if (typeof opt.delta_capacity_persons === 'number' && opt.delta_capacity_persons > 0) {
+        deltaMap.set(sid, Math.round(opt.delta_capacity_persons))
+      }
+    }
+    return { expandedTierMap: tierMap, expandedDeltaMap: deltaMap }
+  }, [activeResultId, expandedSet, expandedShelterIds, messages])
 
   const coverageLayerId = `coverage_${walkMin}min`
   const gapsLayerId = `access_gaps_${walkMin}min`
@@ -1182,6 +1264,7 @@ export function MapView({
     hoveredShelterId,
     stressedSet,
     expandedSet,
+    expandedTierMap,
     visibleBucketSet,
     effectiveHeatOpacity,
     heatmapOpacity,
@@ -1195,6 +1278,7 @@ export function MapView({
     hoveredShelterId,
     stressedSet,
     expandedSet,
+    expandedTierMap,
     visibleBucketSet,
     effectiveHeatOpacity,
     heatmapOpacity,
@@ -1585,6 +1669,7 @@ export function MapView({
               currentHeightsRef.current.size ? currentHeightsRef.current : undefined,
               rippleMapRef.current.size ? rippleMapRef.current : undefined,
               interactiveRef.current.hoveredShelterId,
+              interactiveRef.current.expandedTierMap,
             )
             : rawData
         map.addSource(sourceId, { type: 'geojson', data })
@@ -1683,11 +1768,13 @@ export function MapView({
       const shelterRec = shelterById.get(sid)
       const fullName = shelterRec?.name
         || String(feature.properties?.shelter_name_demo ?? feature.properties?.confirmed_shelter_name ?? feature.properties?.shelter_name ?? sid)
-      const targetH = targetShelterHeight(capRaw, util, isStressed, isExpanded)
+      const expansionTier = isExpanded && !isStressed ? (expandedTierMap.get(sid) ?? null) : null
+      const targetH = targetShelterHeight(capRaw, util, isStressed, isExpanded, expansionTier)
       const targetVal = isStressed ? 0 : (loadPersons ?? Math.round(capRaw))
       const effectiveAfterCap = Math.max(solvedCap ?? 0, loadPersons ?? 0)
-      const expansionGain = isExpanded && !isStressed && effectiveAfterCap > origCap
-        ? Math.round(effectiveAfterCap - origCap)
+      const authDelta = isExpanded && !isStressed ? (expandedDeltaMap.get(sid) ?? 0) : 0
+      const expansionGain = isExpanded && !isStressed
+        ? Math.max(authDelta, effectiveAfterCap > origCap ? Math.round(effectiveAfterCap - origCap) : 0)
         : 0
       items.push({
         sid,
@@ -1698,6 +1785,7 @@ export function MapView({
         bucket,
         isStressed,
         isExpanded,
+        expansionTier,
         hasResult: Boolean(result),
         origCap,
         solvedCap,
@@ -1711,7 +1799,9 @@ export function MapView({
     }
     return items
   }, [
+    expandedDeltaMap,
     expandedSet,
+    expandedTierMap,
     loadedRegionId,
     projectedLayerData.shelter_capacity,
     region.region_id,
@@ -1830,7 +1920,7 @@ export function MapView({
       const deltaNum = hasLiveFlash
         ? flash!.delta
         : (item.expansionGain > 0 ? item.expansionGain : 0)
-      const deltaText = formatDeltaBadge(deltaNum)
+      const deltaText = formatDeltaBadge(deltaNum, item.expansionTier)
 
       const fullValText = formatFullVal(liveVal, item.isStressed, isRolling)
       const compactValText = formatCompactVal(liveVal, item.isStressed, isRolling)
@@ -1855,17 +1945,26 @@ export function MapView({
         const cx = tipX + pillDx
         placedBox = [cx - fullW / 2 - 4, tipY - stemH - fullH - 3, cx + fullW / 2 + 4, tipY - stemH + 3]
       } else if (isFocal) {
-        // Multi-beacon hero staging (handles 2-4 damaged + 2-5 expanded towers simultaneously with 0 overlap & 0 HUD slicing!)
-        const focalStems = pitchDeg > 1 ? [20, 48, 76, 104] : [12, 40, 68, 96]
-        const maxNudge = Math.max(28, Math.min(92, Math.floor(fullW / 2) - 8))
-        const rawDx = [0, -Math.min(34, maxNudge), Math.min(34, maxNudge), -Math.min(64, maxNudge), Math.min(64, maxNudge), -maxNudge, maxNudge]
-        const dxCandidates = [...new Set(rawDx)]
+        // Multi-beacon hero staging: prefer mild horizontal side-step on Tier 1-2 BEFORE tall vertical stacking,
+        // and strongly avoid stems cutting behind already-placed foreground hero pills!
+        const lowStems = pitchDeg > 1 ? [20, 46] : [12, 38]
+        const highStems = pitchDeg > 1 ? [74, 100] : [64, 90]
+        const allFocalStems = [...lowStems, ...highStems]
+        const maxNudge = Math.max(28, Math.min(96, Math.floor(fullW / 2) - 8))
+        const dxCandidates = [...new Set([
+          0,
+          -Math.min(44, maxNudge), Math.min(44, maxNudge),
+          -Math.min(72, maxNudge), Math.min(72, maxNudge),
+          -maxNudge, maxNudge,
+        ])]
+        const stemCrossesPlaced = (s: number) => hitsAny(placed, tipX - 3, tipY - s + 2, tipX + 3, tipY - 2)
 
         // Hide hero pill ONLY if the tower crown itself is deep inside an open side panel
         const tipBuriedInChrome = hitsAny(blockedRects, tipX - 6, tipY - 6, tipX + 6, tipY + 6)
         if (!tipBuriedInChrome) {
-          // Pass 1: Full hero pill clear of BOTH UI chrome AND all higher-priority pills
-          outerFocal: for (const s of focalStems) {
+          // Pass 1a: Low/medium stems with side-nudge AND clean unobstructed stem
+          outerLowClean: for (const s of lowStems) {
+            if (stemCrossesPlaced(s)) continue
             for (const dx of dxCandidates) {
               const cx = tipX + dx
               const l = cx - fullW / 2 - 4
@@ -1877,15 +1976,54 @@ export function MapView({
                 stemH = s
                 pillDx = dx
                 placedBox = [l, t, r, b]
-                break outerFocal
+                break outerLowClean
               }
             }
           }
-          // Pass 1b: In ultra-dense multi-beacon clusters, fall back to compact hero micro-tag (0 overlap; expands on hover!)
+          // Pass 1b: Tall stems with clean unobstructed stem
+          if (!placedBox) {
+            outerHighClean: for (const s of highStems) {
+              if (stemCrossesPlaced(s)) continue
+              for (const dx of dxCandidates) {
+                const cx = tipX + dx
+                const l = cx - fullW / 2 - 4
+                const r = cx + fullW / 2 + 4
+                const b = tipY - s + 3
+                const t = tipY - s - fullH - 3
+                if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+                  mode = 'full'
+                  stemH = s
+                  pillDx = dx
+                  placedBox = [l, t, r, b]
+                  break outerHighClean
+                }
+              }
+            }
+          }
+          // Pass 1c: Any tier clear of UI chrome & placed pills (tall stems soften visually via .is-tall-stem)
+          if (!placedBox) {
+            outerFocalAny: for (const s of allFocalStems) {
+              for (const dx of dxCandidates) {
+                const cx = tipX + dx
+                const l = cx - fullW / 2 - 4
+                const r = cx + fullW / 2 + 4
+                const b = tipY - s + 3
+                const t = tipY - s - fullH - 3
+                if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+                  mode = 'full'
+                  stemH = s
+                  pillDx = dx
+                  placedBox = [l, t, r, b]
+                  break outerFocalAny
+                }
+              }
+            }
+          }
+          // Pass 1d: In ultra-dense multi-beacon clusters, fall back to compact hero micro-tag (0 overlap; expands on hover!)
           if (!placedBox) {
             const cMaxNudge = Math.max(12, Math.floor(compactW / 2) - 6)
             const cDxCandidates = [...new Set([0, -cMaxNudge, cMaxNudge])]
-            outerFocalCompact: for (const s of focalStems) {
+            outerFocalCompact: for (const s of allFocalStems) {
               for (const dx of cDxCandidates) {
                 const cx = tipX + dx
                 const l = cx - compactW / 2 - 3
@@ -2002,6 +2140,7 @@ export function MapView({
       root.classList.toggle('is-compact', mode === 'compact')
       root.classList.toggle('is-dot', mode === 'dot')
       root.classList.toggle('is-rolling', isRolling)
+      root.classList.toggle('is-tall-stem', stemH > 52)
       if (dom.pillEl) {
         dom.pillEl.style.setProperty('--pill-dx', `${pillDx}px`)
       }
@@ -2049,6 +2188,7 @@ export function MapView({
           currentHeightsRef.current.size ? currentHeightsRef.current : undefined,
           rippleMapRef.current.size ? rippleMapRef.current : undefined,
           cur.hoveredShelterId,
+          cur.expandedTierMap,
         ),
       )
     }
@@ -2160,7 +2300,7 @@ export function MapView({
         }
       }
 
-      if (u >= 1 || ts - lastGeoPush >= 24) {
+      if (u >= 1 || ts - lastGeoPush >= 32) {
         lastGeoPush = ts
         flushShelterGeoJson()
       }
@@ -2301,17 +2441,29 @@ export function MapView({
   const selectedInferredCap = selectedResult && typeof selectedResult.load_persons === 'number' && typeof selectedResult.utilization === 'number' && selectedResult.utilization > 0.05
     ? Math.round(selectedResult.load_persons / selectedResult.utilization)
     : null
+  const selectedExpansionTier = selectedShelter && isExpanded && !isStressed
+    ? (expandedTierMap.get(selectedShelter.shelter_id) ?? null)
+    : null
+  const selectedAuthDelta = selectedShelter && isExpanded && !isStressed
+    ? (expandedDeltaMap.get(selectedShelter.shelter_id) ?? 0)
+    : 0
   const selectedEffectiveCap = isExpanded && !isStressed
-    ? Math.max(selectedSolvedCap ?? 0, selectedInferredCap ?? 0, selectedLoadPersons ?? 0, selectedBaseCap)
+    ? Math.max(selectedSolvedCap ?? 0, selectedInferredCap ?? 0, selectedLoadPersons ?? 0, selectedBaseCap + selectedAuthDelta, selectedBaseCap)
     : (selectedSolvedCap ?? selectedBaseCap)
   const selectedExpansionGain = isExpanded && !isStressed && selectedEffectiveCap > selectedBaseCap
     ? selectedEffectiveCap - selectedBaseCap
     : 0
 
+  const selectedTierTag = formatTierTag(selectedExpansionTier)
   const shelterStatus = isStressed
     ? { tone: 'danger' as const, label: '受灾停用' }
     : isExpanded
-      ? { tone: 'pine' as const, label: selectedUtilPct !== null ? `恢复扩容点 · ${selectedUtilPct.toFixed(0)}%` : '恢复方案扩容点' }
+      ? {
+          tone: 'pine' as const,
+          label: selectedUtilPct !== null
+            ? `恢复扩容点${selectedTierTag ? ` · ${selectedTierTag}` : ''} · ${selectedUtilPct.toFixed(0)}%`
+            : `恢复扩容点${selectedTierTag ? ` · ${selectedTierTag}` : ''}`,
+        }
       : selectedUtilPct !== null
         ? selectedUtilPct >= 99.5
           ? { tone: 'full' as const, label: `已满载 · ${selectedUtilPct.toFixed(0)}%` }
@@ -2468,7 +2620,9 @@ export function MapView({
               <b>
                 <span className="num">{selectedEffectiveCap.toLocaleString('zh-CN')}</span> <small>人</small>
                 {selectedExpansionGain > 0 && (
-                  <em className="mp-sc-exp-chip num">+{selectedExpansionGain.toLocaleString('zh-CN')}</em>
+                  <em className="mp-sc-exp-chip num">
+                    +{selectedExpansionGain.toLocaleString('zh-CN')}{selectedTierTag ? `·${selectedTierTag}` : ''}
+                  </em>
                 )}
               </b>
             </div>
@@ -2516,7 +2670,7 @@ export function MapView({
                 : `+ 加入受灾停用（当前 ${stressedShelterIds.length} 处）`}
             </span>
           </button>
-          <p className="mp-sc-hint">按住 Shift + 点击地图柱体或标注可快速多选停用</p>
+          <p className="mp-sc-hint"><kbd>Shift</kbd> + 点击柱体或标注可快速多选停用</p>
         </aside>
       )}
 

@@ -455,12 +455,32 @@
 .mp-sc-hint {
   margin: 7px 0 0;
   font-size: 10.5px;
-  line-height: 1.3;
+  line-height: 1.4;
   color: var(--mp-ink-3);
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.mp-sc-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.055);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  border-bottom-width: 2px;
+  color: var(--mp-ink-2);
+  font-family: var(--dx-font-num, 'SF Mono', 'Segoe UI', sans-serif);
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
 }
 
 /* ---------- Bottom-Left Floating Glass Legend Capsule ---------- */
@@ -1004,6 +1024,7 @@
 
 .mp-co-pill {
   position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1165,12 +1186,17 @@
 
 .mp-co-stem {
   position: relative;
+  z-index: 0;
   width: 1.5px;
   height: 12px;
   border-radius: 1px;
   background: linear-gradient(180deg, rgba(17, 24, 39, 0.34) 0%, rgba(17, 24, 39, 0.06) 100%);
   pointer-events: none;
-  transition: height 160ms var(--mp-ease);
+  transition: height 160ms var(--mp-ease), opacity 160ms ease;
+}
+
+.mp-callout.is-tall-stem .mp-co-stem {
+  opacity: 0.44;
 }
 
 /* Focal hero tone styling: Damaged crimson & Expanded pine stand out immediately */
