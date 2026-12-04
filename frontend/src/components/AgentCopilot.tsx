@@ -306,10 +306,12 @@ export function AgentCopilot({
 }
 
 export function humanizeText(text: string, shelterById: Map<string, ShelterRecord>): string {
-  let out = text.replace(/zs_[a-f0-9]{8,12}/gi, (id) => {
+  const resolveShelter = (id: string) => {
     const s = shelterById.get(id.toLowerCase())
     return s ? `「${s.name}」` : id
-  })
+  }
+  let out = text.replace(/(?:RECOVERY|OPT)_(zs_[a-f0-9]{6,12})/gi, (_full, id: string) => resolveShelter(id))
+  out = out.replace(/zs_[a-f0-9]{6,12}/gi, (id) => resolveShelter(id))
   out = out.replace(/CAP_\d+_([A-F0-9]{6})/gi, (code, suffix: string) => {
     const low = suffix.toLowerCase()
     for (const s of shelterById.values()) {
@@ -317,16 +319,52 @@ export function humanizeText(text: string, shelterById: Map<string, ShelterRecor
     }
     return code
   })
+
+  // Translate inline Python dicts such as {'NO_LEGAL_CONNECTION': 5293, 'CAPACITY_COMPETITION_OR_INSUFFICIENCY': 1497}
+  out = out.replace(/\{([^{}]+)\}/g, (match, inner: string) => {
+    if (!/NO_LEGAL_CONNECTION|CAPACITY_COMPETITION_OR_INSUFFICIENCY|UNREACHABLE|CAPACITY/i.test(inner)) {
+      return match
+    }
+    const labelMap: Record<string, string> = {
+      NO_LEGAL_CONNECTION: '步行距离盲区',
+      CAPACITY_COMPETITION_OR_INSUFFICIENCY: '场所容量不足',
+      CAPACITY_SHORTAGE: '场所容量不足',
+      DISTANCE_DEFICIT: '步行距离盲区',
+    }
+    const entries = inner
+      .split(',')
+      .map((part) => {
+        const m = part.match(/['"]?([A-Z_]+)['"]?\s*:\s*([\d,.]+)/)
+        if (!m) return null
+        const label = labelMap[m[1]] ?? m[1]
+        const numVal = Number(m[2].replace(/,/g, ''))
+        return `${label} ${Number.isFinite(numVal) ? intFmt.format(Math.round(numVal)) : m[2]} 个`
+      })
+      .filter((item): item is string => Boolean(item))
+    return entries.length ? entries.join('、') : match
+  })
+
   // Translate raw code/solver identifiers into clean professional Chinese
   const replacements: Array<[RegExp, string]> = [
     [/verification_status\s*=\s*PASS_DEMO\.?/gi, '全部约束与数据校验均已通过。'],
+    [/verification_status\s*=\s*PASS_VERIFIED\.?/gi, '全部约束校验已通过。'],
     [/verification_status\s*=\s*PASS\.?/gi, '全部约束校验已通过。'],
     [/verification_status\s*=\s*FAIL\.?/gi, '存在未通过的核验项，请查看审计详情。'],
     [/主目标阶段最优核验\s*=\s*TRUE/gi, '主目标已证明达到全局最优'],
     [/主目标阶段最优核验\s*=\s*FALSE/gi, '主目标为当前时间内的可行解'],
     [/主目标阶段最优核验\s*=\s*UNKNOWN/gi, '主目标最优性待确认'],
-    [/Greedy对照\s*=\s*available（?/gi, '与经验贪心算法对照结果：'],
+    [/Greedy对照\s*=\s*available（([^）]*)）/gi, '与经验贪心算法对照：$1'],
+    [/Greedy对照\s*=\s*available（?/gi, '与经验贪心算法对照：'],
+    [/Greedy对照\s*=\s*unavailable（[^）]*）/gi, '当前情景暂不适用贪心对照'],
     [/Greedy对照\s*=\s*unavailable/gi, '当前情景暂不适用贪心对照'],
+    [/HYPOTHETICAL\s*假设参数不代表真实工程报价[。.]?/gi, ''],
+    [/served_demand\s*=\s*/gi, '已服务人数 '],
+    [/total_demand\s*=\s*/gi, '总需求人数 '],
+    [/weighted_walk_time_min\s*=\s*/gi, '加权步行时间 '],
+    [/均由\s*Module\s*B\s*的分配求解与业务\s*Verifier\s*计算，C\s*只做投影，不做二次计算[。.]?/gi, '均由空间优化求解与约束核验产出，所有数值直接绑定求解结果。'],
+    [/按原因分组\s*/g, '归因分布：'],
+    [/NO_LEGAL_CONNECTION/g, '步行距离盲区'],
+    [/CAPACITY_COMPETITION_OR_INSUFFICIENCY/g, '场所容量不足'],
     [/求解状态\s*OPTIMAL/gi, '求解器已找到全局最优解'],
     [/求解状态\s*FEASIBLE/gi, '求解器已找到可行解'],
     [/population_demand_ratio/gi, '应急需求比例'],
@@ -337,16 +375,21 @@ export function humanizeText(text: string, shelterById: Map<string, ShelterRecor
     [/\bINCONCLUSIVE\b/g, '样本不足'],
     [/\bOPTIMAL\b/g, '全局最优'],
     [/\bFEASIBLE\b/g, '可行解'],
+    [/\bPASS_DEMO\b/g, '通过'],
     [/\bPASS\b/g, '通过'],
     [/（([^（）]*)；\s*$/g, '（$1）'],
   ]
   for (const [pattern, target] of replacements) {
     out = out.replace(pattern, target)
   }
-  return out.replace(/；\s*。/g, '。').trim()
+  return out
+    .replace(/；\s*$/g, '。')
+    .replace(/；\s*。/g, '。')
+    .replace(/。。+/g, '。')
+    .trim()
 }
 
-type BottleneckBreakdown = {
+export type BottleneckBreakdown = {
   noConnPersons: number
   capShortPersons: number
   noConnNodes: number
@@ -356,9 +399,9 @@ type BottleneckBreakdown = {
 function parseBottleneck(rawText: string): BottleneckBreakdown | null {
   const noConnP = rawText.match(/NO_LEGAL_CONNECTION:\s*([\d,.]+)\s*人/)
   const capP = rawText.match(/CAPACITY_COMPETITION_OR_INSUFFICIENCY:\s*([\d,.]+)\s*人/)
-  if (!noConnP && !capP) return null
-  const noConnN = rawText.match(/'NO_LEGAL_CONNECTION':\s*(\d+)/)
-  const capN = rawText.match(/'CAPACITY_COMPETITION_OR_INSUFFICIENCY':\s*(\d+)/)
+  const noConnN = rawText.match(/['"]NO_LEGAL_CONNECTION['"]\s*:\s*(\d+)/)
+  const capN = rawText.match(/['"]CAPACITY_COMPETITION_OR_INSUFFICIENCY['"]\s*:\s*(\d+)/)
+  if (!noConnP && !capP && !noConnN && !capN) return null
   const toNum = (m: RegExpMatchArray | null) => (m ? Number(m[1].replace(/,/g, '')) : 0)
   return {
     noConnPersons: Math.round(toNum(noConnP)),
@@ -368,22 +411,34 @@ function parseBottleneck(rawText: string): BottleneckBreakdown | null {
   }
 }
 
-export function buildExecutiveSummary(
+export function extractMentionedShelters(
   turn: TurnEnvelope,
   rawText: string,
   shelterById: Map<string, ShelterRecord>,
-): { headline: string; bullets: string[]; bottleneck: BottleneckBreakdown | null; selectedShelters: ShelterRecord[]; hasLog: boolean } {
-  const isStructuredLog = rawText.includes('【结论】') || rawText.includes('【关键指标】') || rawText.includes('【结果解释】')
+): ShelterRecord[] {
   const matchedShelters: ShelterRecord[] = []
   const seen = new Set<string>()
-
-  // Match full zs_ IDs or 6-char suffix inside CAP_3_D13F73
-  const fullIds = rawText.match(/zs_[a-f0-9]{8,12}/gi) ?? []
-  for (const id of fullIds) {
-    const s = shelterById.get(id.toLowerCase())
-    if (s && !seen.has(s.shelter_id)) { seen.add(s.shelter_id); matchedShelters.push(s) }
+  const pushById = (id: string) => {
+    const clean = id.replace(/^(?:RECOVERY|OPT)_/i, '').toLowerCase()
+    const s = shelterById.get(clean)
+    if (s && !seen.has(s.shelter_id)) {
+      seen.add(s.shelter_id)
+      matchedShelters.push(s)
+    }
   }
-  const capCodes = rawText.match(/CAP_\d+_([A-F0-9]{6})/gi) ?? []
+
+  // Prefer selected recovery options first so primary map target is the expanded/featured shelter
+  const comp = turn.composite?.comparison
+  for (const optId of comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []) {
+    pushById(optId)
+  }
+
+  // Match full zs_ IDs or 6-char suffix inside CAP_3_D13F73 across message and user_text
+  const searchPool = `${rawText}\n${turn.user_text ?? ''}`
+  const fullIds = searchPool.match(/zs_[a-f0-9]{6,12}/gi) ?? []
+  for (const id of fullIds) pushById(id)
+
+  const capCodes = searchPool.match(/CAP_\d+_([A-F0-9]{6})/gi) ?? []
   for (const code of capCodes) {
     const suffix = code.split('_').pop()?.toLowerCase() ?? ''
     if (!suffix) continue
@@ -394,6 +449,20 @@ export function buildExecutiveSummary(
       }
     }
   }
+  return matchedShelters
+}
+
+export function buildExecutiveSummary(
+  turn: TurnEnvelope,
+  rawText: string,
+  shelterById: Map<string, ShelterRecord>,
+): { headline: string; bullets: string[]; bottleneck: BottleneckBreakdown | null; selectedShelters: ShelterRecord[]; hasLog: boolean } {
+  const isStructuredLog = rawText.includes('【结论】')
+    || rawText.includes('【关键指标】')
+    || rawText.includes('【结果解释】')
+    || rawText.includes('【复合任务】')
+    || rawText.includes('【灾后恢复解释】')
+  const matchedShelters = extractMentionedShelters(turn, rawText, shelterById)
 
   if (!isStructuredLog || turn.status !== 'SUCCEEDED') {
     return { headline: humanizeText(rawText, shelterById), bullets: [], bottleneck: null, selectedShelters: matchedShelters, hasLog: false }
@@ -401,31 +470,143 @@ export function buildExecutiveSummary(
 
   // Dedicated natural-Chinese synthesis for bottleneck diagnosis (no raw Python dicts or English enums!)
   const bottleneck = parseBottleneck(rawText)
-  if (turn.task_type === 'diagnose_intervene' && bottleneck) {
+  if (turn.task_type === 'diagnose_intervene' && bottleneck && (bottleneck.noConnPersons > 0 || bottleneck.capShortPersons > 0)) {
     const totalUnserved = bottleneck.noConnPersons + bottleneck.capShortPersons
     const noConnPct = totalUnserved > 0 ? ((bottleneck.noConnPersons / totalUnserved) * 100).toFixed(1) : '0.0'
     const capPct = totalUnserved > 0 ? ((bottleneck.capShortPersons / totalUnserved) * 100).toFixed(1) : '0.0'
     const dominant = bottleneck.noConnPersons >= bottleneck.capShortPersons ? '步行距离盲区' : '现有场所容量不足'
-    const headline = `核心瓶颈为「${dominant}」：当前共有 ${intFmt.format(totalUnserved)} 人未能获得避难服务，其中 ${noConnPct}% 因 15 分钟步行不可达，${capPct}% 因周边避难所已满载。`
+    const headline = `核心瓶颈为「${dominant}」：当前共有 ${intFmt.format(totalUnserved)} 人未能获得避难服务，其中 ${noConnPct}% 因步行不可达，${capPct}% 因周边避难所已满载。`
     const bullets: string[] = [
       `步行盲区（${intFmt.format(bottleneck.noConnPersons)} 人，${intFmt.format(bottleneck.noConnNodes)} 个网格）：单纯扩容现有场所无法覆盖，建议在盲区片区新增避难布点。`,
-      `容量缺口（${intFmt.format(bottleneck.capShortPersons)} 人，${intFmt.format(bottleneck.capShortNodes)} 个网格）：可直接在左侧「重建优化」中对满载场所扩容缓解。`,
+      `容量缺口（${intFmt.format(bottleneck.capShortPersons)} 人，${intFmt.format(bottleneck.capShortNodes)} 个网格）：可通过「恢复规划」对周边满载场所扩容缓解。`,
     ]
     return { headline, bullets, bottleneck, selectedShelters: matchedShelters, hasLog: true }
   }
 
-  // For explain_result / compare / sensitivity, preserve substantive explanation lines as readable bullets!
-  if (turn.task_type && ['explain_result', 'diagnose_intervene', 'compare', 'sensitivity'].includes(turn.task_type)) {
+  // Dedicated synthesis for disaster_recovery so we never confuse damaged served_demand with recovered served_demand
+  if (turn.task_type === 'disaster_recovery' && turn.composite?.comparison) {
+    const cmp = turn.composite.comparison
+    const baseS = typeof cmp.baseline?.served_demand === 'number' ? Math.round(cmp.baseline.served_demand) : null
+    const dmgS = typeof cmp.damaged?.served_demand === 'number' ? Math.round(cmp.damaged.served_demand) : null
+    const recS = typeof cmp.recovered?.optimized_served_demand === 'number' ? Math.round(cmp.recovered.optimized_served_demand) : null
+    const loss = typeof cmp.damage_service_loss === 'number' ? Math.round(cmp.damage_service_loss) : (baseS !== null && dmgS !== null ? Math.max(0, baseS - dmgS) : null)
+    const gain = typeof cmp.recovery_service_gain === 'number' ? Math.round(cmp.recovery_service_gain) : (recS !== null && dmgS !== null ? Math.max(0, recS - dmgS) : null)
+    const ratio = cmp.recovery_ratio?.status === 'APPLICABLE' && typeof cmp.recovery_ratio.value === 'number'
+      ? `${(cmp.recovery_ratio.value * 100).toFixed(1)}%`
+      : null
+    const selectedIds = cmp.selected_option_ids ?? cmp.recovered?.selected_option_ids ?? []
+    const selectedNames = selectedIds
+      .map((id) => shelterById.get(id.replace(/^(?:RECOVERY|OPT)_/i, '').toLowerCase()))
+      .filter((s): s is ShelterRecord => Boolean(s))
+      .map((s) => `「${s.name}」`)
+    const headline = recS !== null && dmgS !== null
+      ? `恢复规划完成：服务人数由受灾后的 ${intFmt.format(dmgS)} 人提升至 ${intFmt.format(recS)} 人（新增覆盖 +${intFmt.format(gain ?? Math.max(0, recS - dmgS))} 人${ratio ? `，恢复受损能力的 ${ratio}` : ''}）。`
+      : '灾后恢复规划已完成，已生成最优扩容方案。'
+    const bullets: string[] = []
+    if (selectedNames.length > 0) {
+      const costText = typeof cmp.recovered?.total_cost_units === 'number' && typeof (cmp.budget_units ?? cmp.recovered?.budget_units) === 'number'
+        ? `，动用预算 ${cmp.recovered.total_cost_units} / ${cmp.budget_units ?? cmp.recovered.budget_units} 单位`
+        : ''
+      bullets.push(`**建议优先扩容**：${selectedNames.join('、')}${costText}。`)
+    }
+    if (baseS !== null && loss !== null && loss > 0) {
+      bullets.push(`**灾损对照**：灾前基线服务 ${intFmt.format(baseS)} 人，停用关键场所后减少 ${intFmt.format(loss)} 人。`)
+    }
+    const greedy = cmp.greedy_comparison ?? turn.greedy_comparison
+    if (greedy?.status === 'available') {
+      const gServed = typeof greedy.greedy_served_demand === 'number'
+        ? greedy.greedy_served_demand
+        : typeof (greedy as Record<string, unknown>).served_demand === 'number'
+          ? Number((greedy as Record<string, unknown>).served_demand)
+          : null
+      if (gServed !== null && recS !== null) {
+        const diff = Math.round(recS - gServed)
+        if (diff > 0) {
+          bullets.push(`**全局优化优势**：相比经验贪心算法（${intFmt.format(Math.round(gServed))} 人），全局规划多安置 **+${intFmt.format(diff)} 人**。`)
+        }
+      }
+    }
+    return { headline, bullets, bottleneck: null, selectedShelters: matchedShelters, hasLog: true }
+  }
+
+  // Dedicated rich synthesis for explain_result — never emit bare lead-in "对上一条结果的解释如下" as headline!
+  if (turn.task_type === 'explain_result') {
+    const tagged: Array<{ tag: string; body: string }> = []
+    for (const rawLine of rawText.split('\n')) {
+      const trimmed = rawLine.trim()
+      if (!trimmed) continue
+      if (/^【(数据声明|结果编号|假设说明|指标来源)】/.test(trimmed)) continue
+      const m = trimmed.match(/^【([^】]+)】\s*(.*)$/)
+      if (m) {
+        const tag = m[1]
+        const body = humanizeText(m[2], shelterById)
+        if (!body || /^对上一条结果的解释如下/.test(body) || /DEMO_ONLY|HYPOTHETICAL/i.test(body)) continue
+        tagged.push({ tag, body })
+      } else {
+        const body = humanizeText(trimmed, shelterById)
+        if (body && !/DEMO_ONLY|HYPOTHETICAL/i.test(body)) tagged.push({ tag: '', body })
+      }
+    }
+
+    const priorityTags = ['灾后恢复解释', '优化方案解释', '压力测试解释', '关键指标', '诊断证据']
+    let primaryIdx = -1
+    for (const pTag of priorityTags) {
+      primaryIdx = tagged.findIndex((item) => item.tag === pTag)
+      if (primaryIdx !== -1) break
+    }
+    if (primaryIdx === -1 && tagged.length > 0) primaryIdx = 0
+
+    const primary = primaryIdx >= 0 ? tagged[primaryIdx] : null
+    const isRecoveryExplain = primary?.tag === '灾后恢复解释'
+    const headline = primary?.body ?? humanizeText(rawText, shelterById)
+    const displayTag: Record<string, string> = {
+      恢复方案明细: '推荐扩容方案',
+      阶段与对照证据: '算法对照',
+      诊断证据: '缺口归因',
+      求解与验证: '核验结论',
+      参数: '分析条件',
+      关键指标: '核心指标',
+    }
+    const bullets = tagged
+      .filter((item, idx) => {
+        if (idx === primaryIdx) return false
+        if (item.tag === '参数') return false
+        // For disaster_recovery explanations, the raw 关键指标 line echoes only the damaged state;
+        // the baseline->damaged->recovered numbers are already in the headline & 3-state strip.
+        if (isRecoveryExplain && item.tag === '关键指标') return false
+        return true
+      })
+      .map((item) => {
+        const label = displayTag[item.tag] ?? item.tag
+        return label ? `**${label}**：${item.body}` : item.body
+      })
+      .slice(0, 4)
+
+    const paramItem = tagged.find((item) => item.tag === '参数')
+    if (paramItem && bullets.length < 4) {
+      bullets.push(`**分析条件**：${paramItem.body}`)
+    }
+    return {
+      headline,
+      bullets,
+      bottleneck: bottleneck && (bottleneck.noConnNodes > 0 || bottleneck.capShortNodes > 0 || bottleneck.noConnPersons > 0 || bottleneck.capShortPersons > 0) ? bottleneck : null,
+      selectedShelters: matchedShelters,
+      hasLog: true,
+    }
+  }
+
+  // For compare / sensitivity / fallback diagnose_intervene, preserve substantive lines as readable bullets!
+  if (turn.task_type && ['diagnose_intervene', 'compare', 'sensitivity'].includes(turn.task_type)) {
     const meaningfulLines = rawText
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l.length > 0)
       .filter((l) => !/^【(数据声明|假设说明|结果编号|参数)】/.test(l))
       .map((l) => humanizeText(l.replace(/^【[^】]+】\s*/, ''), shelterById))
-      .filter((l) => !/DEMO_ONLY|HYPOTHETICAL/i.test(l))
+      .filter((l) => Boolean(l) && !/DEMO_ONLY|HYPOTHETICAL/i.test(l))
     const headline = meaningfulLines[0] ?? humanizeText(rawText, shelterById)
-    const bullets = meaningfulLines.slice(1, 5)
-    return { headline, bullets, bottleneck: null, selectedShelters: matchedShelters, hasLog: true }
+    const bullets = meaningfulLines.slice(1, 6)
+    return { headline, bullets, bottleneck, selectedShelters: matchedShelters, hasLog: true }
   }
 
   const m = turn.metrics ?? {}
@@ -708,22 +889,26 @@ function CompositeRecoveryCard({ composite }: { composite: NonNullable<TurnEnvel
 }
 
 function BottleneckBarCard({ data }: { data: BottleneckBreakdown }) {
-  const total = Math.max(data.noConnPersons + data.capShortPersons, 1)
-  const noConnPct = (data.noConnPersons / total) * 100
-  const capPct = (data.capShortPersons / total) * 100
+  const usePersons = data.noConnPersons + data.capShortPersons > 0
+  const noConnVal = usePersons ? data.noConnPersons : data.noConnNodes
+  const capVal = usePersons ? data.capShortPersons : data.capShortNodes
+  const unit = usePersons ? '人' : '个网格'
+  const total = Math.max(noConnVal + capVal, 1)
+  const noConnPct = (noConnVal / total) * 100
+  const capPct = (capVal / total) * 100
   return (
     <div className="bottleneck-card">
       <div className="bn-head">
         <strong>未覆盖缺口归因结构</strong>
-        <span>共 {intFmt.format(total)} 人</span>
+        <span>共 {intFmt.format(total)} {unit}</span>
       </div>
       <div className="bn-stacked">
         <div className="bn-seg dist" style={{ width: `${noConnPct}%` }} />
         <div className="bn-seg cap" style={{ width: `${capPct}%` }} />
       </div>
       <div className="bn-legend">
-        <span><i className="bn-dot dist" />步行盲区 <b>{noConnPct.toFixed(1)}%</b> ({intFmt.format(data.noConnPersons)}人)</span>
-        <span><i className="bn-dot cap" />容量满载 <b>{capPct.toFixed(1)}%</b> ({intFmt.format(data.capShortPersons)}人)</span>
+        <span><i className="bn-dot dist" />步行盲区 <b>{noConnPct.toFixed(1)}%</b> ({intFmt.format(noConnVal)}{unit})</span>
+        <span><i className="bn-dot cap" />容量满载 <b>{capPct.toFixed(1)}%</b> ({intFmt.format(capVal)}{unit})</span>
       </div>
     </div>
   )

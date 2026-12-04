@@ -1,0 +1,985 @@
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import {
+  AlertTriangle,
+  ArrowUp,
+  CheckCircle2,
+  ChevronDown,
+  CircleHelp,
+  Cpu,
+  FileCheck2,
+  LoaderCircle,
+  MapPin,
+  Minus,
+  RotateCcw,
+  Sparkles,
+  Square,
+  X,
+} from 'lucide-react'
+import type { RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
+import { useWorkspace, type WorkspaceMessage } from '../state/workspace'
+import {
+  buildExecutiveSummary,
+  extractMentionedShelters,
+  humanizeText,
+  type BottleneckBreakdown,
+} from './AgentCopilot'
+
+export type AgentDockProps = {
+  region: RegionMetadata
+  shelters: ShelterRecord[]
+  ready: boolean
+  submitting: boolean
+  demoRunning?: boolean
+  localError: string | null
+  onRun: (prompt: string, options?: { fresh?: boolean }) => Promise<TurnEnvelope | null>
+  onCancel?: () => void
+  onResetSession?: () => void
+  onOpenEvidence?: (resultId?: string) => void
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  assess: '覆盖评估',
+  stress_test: '受灾模拟',
+  disaster_recovery: '灾后恢复规划',
+  optimize: '预算扩容优化',
+  optimize_budget: '预算扩容优化',
+  diagnose_intervene: '缺口瓶颈诊断',
+  compare: '多方案对比',
+  sensitivity: '敏感性分析',
+  explain_result: '结果解释',
+}
+
+const STAGE_LABELS: Record<string, string> = {
+  baseline: '灾前基线',
+  damage: '受灾评估',
+  diagnose: '瓶颈诊断',
+  recovery: '恢复优化',
+  compare: '三态对比',
+  verify: '约束核验',
+}
+
+const intFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
+
+function formatDuration(ms?: number | null): string | null {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null
+  if (ms < 100) return '<0.1s'
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  return `${(ms / 1000).toFixed(1)}s`
+}
+
+function formatTime(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
+  } catch {
+    return ''
+  }
+}
+
+/** Convert verbose button-generated prompts into crisp human-readable bubbles without raw zs_ IDs. */
+function humanizeUserPrompt(text: string, shelterById: Map<string, ShelterRecord>): string {
+  const trimmed = text.trim()
+  const walkMatch = trimmed.match(/步行时间为\s*(\d+(?:\.\d+)?)\s*分钟/)
+  const ratioMatch = trimmed.match(/需求比例为\s*(\d+(?:\.\d+)?)/)
+  const budgetMatch = trimmed.match(/恢复预算为\s*(\d+(?:\.\d+)?)\s*个单位/)
+  const condParts: string[] = []
+  if (walkMatch) condParts.push(`${walkMatch[1]} 分钟步行`)
+  if (ratioMatch) {
+    const r = Number(ratioMatch[1])
+    if (Number.isFinite(r)) condParts.push(`${Math.round(r <= 1 ? r * 100 : r)}% 需求`)
+  }
+  const condSuffix = condParts.length ? `（${condParts.join(' · ')}）` : ''
+
+  if (/^评估.+当前避难服务覆盖情况/.test(trimmed)) {
+    return `现状覆盖评估${condSuffix}`
+  }
+  if (/^请对.+执行受灾压力测试/.test(trimmed)) {
+    const ids = trimmed.match(/zs_[a-f0-9]{6,12}/gi) ?? []
+    const names = ids
+      .map((id) => shelterById.get(id.toLowerCase())?.name)
+      .filter((n): n is string => Boolean(n))
+    const target = names.length ? `停用「${names.join('」「')}」` : '停用受灾场所'
+    return `受灾模拟：${target}${condSuffix}`
+  }
+  if (/^请分析.+灾后恢复规划/.test(trimmed)) {
+    const beforeCand = trimmed.split('候选项目')[0] ?? trimmed
+    const dmgIds = beforeCand.match(/zs_[a-f0-9]{6,12}/gi) ?? []
+    const dmgNames = dmgIds
+      .map((id) => shelterById.get(id.toLowerCase())?.name)
+      .filter((n): n is string => Boolean(n))
+    const parts = [
+      dmgNames.length ? `停用「${dmgNames.join('」「')}」` : null,
+      budgetMatch ? `预算 ${budgetMatch[1]} 单位` : null,
+      condParts.length ? condParts.join(' · ') : null,
+    ].filter(Boolean)
+    return `恢复规划：${parts.join('，')}`
+  }
+  return humanizeText(trimmed, shelterById)
+}
+
+/** Highlight inline bold (**...**), code (`...`), and tabular numbers without raw markdown artifacts. */
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g)
+  const out: ReactNode[] = []
+  tokens.forEach((tok, idx) => {
+    if (!tok) return
+    if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+      out.push(<strong key={`b-${idx}`}>{highlightNumbers(tok.slice(2, -2), `bn-${idx}`)}</strong>)
+    } else if (tok.startsWith('`') && tok.endsWith('`') && tok.length > 2) {
+      out.push(<code key={`c-${idx}`} className="ad-inline-code">{tok.slice(1, -1)}</code>)
+    } else {
+      out.push(<span key={`t-${idx}`}>{highlightNumbers(tok, `tn-${idx}`)}</span>)
+    }
+  })
+  return out
+}
+
+const NUM_SPAN_RE = /([+\-−]?\d[\d,]*(?:\.\d+)?(?:\s*(?:%|人|分钟|min|单位|个|处|s|ms))?)/g
+
+function highlightNumbers(text: string, prefix: string): ReactNode[] {
+  const parts = text.split(NUM_SPAN_RE)
+  return parts.map((part, i) => {
+    if (i % 2 === 1 && /\d/.test(part)) {
+      return <span key={`${prefix}-${i}`} className="ad-num num">{part}</span>
+    }
+    return part
+  })
+}
+
+function MarkdownContent({ lines }: { lines: string[] }) {
+  const blocks: ReactNode[] = []
+  let listItems: string[] = []
+
+  const flushList = (keyBase: string) => {
+    if (!listItems.length) return
+    blocks.push(
+      <ul key={`ul-${keyBase}`} className="ad-md-list">
+        {listItems.map((item, i) => (
+          <li key={i}>{renderInlineMarkdown(item)}</li>
+        ))}
+      </ul>,
+    )
+    listItems = []
+  }
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim()
+    if (!line) {
+      flushList(`gap-${idx}`)
+      return
+    }
+    const headingMatch = line.match(/^#{1,3}\s+(.*)$/)
+    if (headingMatch) {
+      flushList(`h-${idx}`)
+      blocks.push(<h4 key={`h-${idx}`} className="ad-md-heading">{renderInlineMarkdown(headingMatch[1])}</h4>)
+      return
+    }
+    const bulletMatch = line.match(/^(?:[-•*]|\d+[.)、])\s+(.*)$/)
+    if (bulletMatch) {
+      listItems.push(bulletMatch[1])
+      return
+    }
+    flushList(`p-${idx}`)
+    blocks.push(<p key={`p-${idx}`} className="ad-md-p">{renderInlineMarkdown(line)}</p>)
+  })
+  flushList('end')
+
+  return <div className="ad-md">{blocks}</div>
+}
+
+function ThinkingIndicator({ startedAt, prompt }: { startedAt: number; prompt?: string }) {
+  const [elapsed, setElapsed] = useState(0)
+  useEffect(() => {
+    const tick = () => setElapsed(Math.max(0, (Date.now() - startedAt) / 1000))
+    tick()
+    const id = window.setInterval(tick, 200)
+    return () => window.clearInterval(id)
+  }, [startedAt])
+
+  const label = prompt && /解释|说明|原因/.test(prompt)
+    ? '正在结合求解结果整理说明'
+    : '正在调用空间优化求解引擎'
+
+  return (
+    <div className="ad-thinking" role="status" aria-live="polite">
+      <span className="ad-thinking-dots" aria-hidden="true">
+        <i /><i /><i />
+      </span>
+      <span className="ad-thinking-label">{label}</span>
+      <span className="ad-thinking-time num">{elapsed.toFixed(1)}s</span>
+    </div>
+  )
+}
+
+function ToolStepsChip({
+  turn,
+  onOpenEvidence,
+}: {
+  turn: TurnEnvelope
+  onOpenEvidence?: (resultId?: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const taskLabel = (turn.task_type && TOOL_LABELS[turn.task_type]) || (turn.intent && TOOL_LABELS[turn.intent]) || '空间规划求解'
+  const runDur = formatDuration(turn.timings?.run_ms)
+  const stages = turn.composite?.stages ?? []
+  const checks = turn.composite?.constraint_checks ?? []
+  const passedChecks = checks.filter((c) => c.passed).length
+  const isRunning = turn.status === 'RUNNING'
+
+  if (!turn.task_type && !stages.length && !runDur && !isRunning) return null
+
+  const summaryLabel = isRunning
+    ? `正在调用 ${taskLabel}…`
+    : stages.length > 0
+      ? `调用 ${taskLabel}（${stages.length} 阶段）${runDur ? ` · ${runDur}` : ''}`
+      : `调用 ${taskLabel}${runDur ? ` · ${runDur}` : ''}`
+
+  return (
+    <div className={`ad-tool-wrap ${open ? 'is-open' : ''}`}>
+      <button
+        type="button"
+        className={`ad-tool-chip ${isRunning ? 'is-running' : ''} status-${turn.status.toLowerCase()}`}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {isRunning ? (
+          <LoaderCircle size={12} className="spin" />
+        ) : turn.status === 'SUCCEEDED' ? (
+          <Cpu size={12} />
+        ) : turn.status === 'NEEDS_CLARIFICATION' ? (
+          <CircleHelp size={12} />
+        ) : (
+          <AlertTriangle size={12} />
+        )}
+        <span className="ad-tool-text">{summaryLabel}</span>
+        {!isRunning && <ChevronDown size={12} className="ad-tool-chev" />}
+      </button>
+
+      {open && !isRunning && (
+        <div className="ad-tool-drawer">
+          {stages.length > 0 ? (
+            <div className="ad-stage-list">
+              {stages.map((st) => {
+                const dur = formatDuration(st.duration_ms)
+                return (
+                  <div key={st.stage_id} className="ad-stage-row">
+                    <i className={`ad-stage-dot ${st.status === 'COMPLETED' ? 'ok' : 'warn'}`} />
+                    <span className="ad-stage-name">{STAGE_LABELS[st.stage_id] ?? st.stage_id}</span>
+                    <span className="ad-stage-meta num">
+                      {dur ?? '—'}
+                    </span>
+                    <span className="ad-stage-state">
+                      {st.solver_status === 'OPTIMAL' ? '最优' : st.status === 'COMPLETED' ? '完成' : st.status}
+                    </span>
+                  </div>
+                )
+              })}
+              {checks.length > 0 && (
+                <div className="ad-tool-foot">
+                  <span>约束契约核验</span>
+                  <b className="num">{passedChecks} / {checks.length} 项通过</b>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="ad-tool-kv">
+              <div>
+                <span>执行工具</span>
+                <b>{taskLabel}</b>
+              </div>
+              {runDur && (
+                <div>
+                  <span>求解耗时</span>
+                  <b className="num">{runDur}</b>
+                </div>
+              )}
+              <div>
+                <span>核验状态</span>
+                <b className={turn.status === 'SUCCEEDED' ? 'tone-ok' : ''}>
+                  {turn.status === 'SUCCEEDED' ? '约束核验通过' : turn.status === 'NEEDS_CLARIFICATION' ? '等待补充条件' : '未完成'}
+                </b>
+              </div>
+              {turn.llm?.fallback_used !== undefined && (
+                <div>
+                  <span>意图解析</span>
+                  <b>{turn.llm.fallback_used ? '确定性规则解析' : '语言模型解析'}</b>
+                </div>
+              )}
+            </div>
+          )}
+
+          {onOpenEvidence && turn.result_id && turn.status === 'SUCCEEDED' && (
+            <button
+              type="button"
+              className="ad-evidence-btn"
+              onClick={() => onOpenEvidence(turn.result_id ?? undefined)}
+            >
+              <FileCheck2 size={12} />
+              <span>查看计算审计证据</span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function MiniBottleneckBar({ data }: { data: BottleneckBreakdown }) {
+  const usePersons = data.noConnPersons + data.capShortPersons > 0
+  const distVal = usePersons ? data.noConnPersons : data.noConnNodes
+  const capVal = usePersons ? data.capShortPersons : data.capShortNodes
+  const unit = usePersons ? '人' : '个网格'
+  const total = Math.max(distVal + capVal, 1)
+  const distPct = (distVal / total) * 100
+  const capPct = (capVal / total) * 100
+
+  return (
+    <div className="ad-bottleneck">
+      <div className="ad-bn-head">
+        <span>缺口归因结构</span>
+        <b className="num">{intFmt.format(total)} {unit}</b>
+      </div>
+      <div className="ad-bn-track" aria-hidden="true">
+        <div className="ad-bn-seg is-dist" style={{ width: `${distPct}%` }} />
+        <div className="ad-bn-seg is-cap" style={{ width: `${capPct}%` }} />
+      </div>
+      <div className="ad-bn-legend">
+        <span><i className="is-dist" />步行盲区 <b className="num">{distPct.toFixed(1)}%</b>（{intFmt.format(distVal)}）</span>
+        <span><i className="is-cap" />容量满载 <b className="num">{capPct.toFixed(1)}%</b>（{intFmt.format(capVal)}）</span>
+      </div>
+    </div>
+  )
+}
+
+function MiniRecoveryStrip({
+  baseServed,
+  dmgServed,
+  recServed,
+  loss,
+  gain,
+}: {
+  baseServed: number | null
+  dmgServed: number | null
+  recServed: number | null
+  loss: number | null
+  gain: number | null
+}) {
+  if (dmgServed === null || recServed === null) return null
+  return (
+    <div className="ad-tristate">
+      {baseServed !== null && (
+        <div className="ad-tri-cell">
+          <span>灾前基线</span>
+          <b className="num">{intFmt.format(Math.round(baseServed))}</b>
+        </div>
+      )}
+      <div className="ad-tri-cell is-damage">
+        <span>受灾后</span>
+        <b className="num">{intFmt.format(Math.round(dmgServed))}</b>
+        {loss !== null && loss > 0 && <small className="num">−{intFmt.format(Math.round(loss))}</small>}
+      </div>
+      <div className="ad-tri-cell is-recovery">
+        <span>恢复后</span>
+        <b className="num">{intFmt.format(Math.round(recServed))}</b>
+        {gain !== null && gain > 0 && <small className="num">+{intFmt.format(Math.round(gain))}</small>}
+      </div>
+    </div>
+  )
+}
+
+function MiniMetricStrip({ turn }: { turn: TurnEnvelope }) {
+  const m = turn.metrics
+  if (!m) return null
+  const items: Array<{ label: string; value: string; tone?: 'blue' | 'pine' | 'vermilion' }> = []
+  const cov = typeof m.optimized_coverage_ratio === 'number'
+    ? m.optimized_coverage_ratio
+    : typeof m.coverage_ratio === 'number'
+      ? m.coverage_ratio
+      : null
+  const served = typeof m.optimized_served_demand === 'number'
+    ? m.optimized_served_demand
+    : typeof m.served_demand === 'number'
+      ? m.served_demand
+      : null
+  const walk = typeof m.weighted_walk_time_min === 'number' ? m.weighted_walk_time_min : null
+
+  if (cov !== null) {
+    items.push({
+      label: '覆盖率',
+      value: `${(cov <= 1.0001 ? cov * 100 : cov).toFixed(1)}%`,
+      tone: turn.task_type === 'stress_test' ? 'vermilion' : 'blue',
+    })
+  }
+  if (served !== null) {
+    items.push({ label: '已服务', value: `${intFmt.format(Math.round(served))} 人` })
+  }
+  if (walk !== null) {
+    items.push({ label: '加权步行', value: `${walk.toFixed(1)} 分钟` })
+  }
+  if (!items.length) return null
+
+  return (
+    <div className="ad-metric-strip">
+      {items.map((item) => (
+        <div key={item.label} className={`ad-metric-pill ${item.tone ? `tone-${item.tone}` : ''}`}>
+          <span>{item.label}</span>
+          <b className="num">{item.value}</b>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function AssistantBubble({
+  message,
+  prevSubstantiveTurn,
+  shelterById,
+  onShowOnMap,
+  onFocusShelter,
+  onOpenEvidence,
+}: {
+  message: WorkspaceMessage
+  prevSubstantiveTurn: TurnEnvelope | null
+  shelterById: Map<string, ShelterRecord>
+  onShowOnMap: (shelters: ShelterRecord[]) => void
+  onFocusShelter: (shelter: ShelterRecord) => void
+  onOpenEvidence?: (resultId?: string) => void
+}) {
+  const turn = message.turn
+  if (!turn) return null
+
+  const status = turn.status
+  const startedAt = useMemo(() => {
+    const t = Date.parse(message.createdAt)
+    return Number.isFinite(t) ? t : Date.now()
+  }, [message.createdAt])
+
+  const errorMessage = typeof turn.error === 'object' && turn.error
+    ? turn.error.message ?? ''
+    : typeof turn.error === 'string'
+      ? turn.error
+      : ''
+
+  const rawText = turn.clarification?.question ?? turn.message ?? errorMessage
+  const summary = useMemo(
+    () => buildExecutiveSummary(turn, rawText || '', shelterById),
+    [rawText, shelterById, turn],
+  )
+
+  // Inherit shelters from the explained planning turn when explain_result refers to an earlier run
+  const relatedShelters = useMemo(() => {
+    if (summary.selectedShelters.length > 0) return summary.selectedShelters
+    if (turn.task_type === 'explain_result' && prevSubstantiveTurn) {
+      return extractMentionedShelters(prevSubstantiveTurn, prevSubstantiveTurn.message ?? '', shelterById)
+    }
+    return []
+  }, [prevSubstantiveTurn, shelterById, summary.selectedShelters, turn.task_type])
+
+  // Detect recovery 3-state comparison either on the turn itself or when explaining a recovery turn
+  const recoveryComp = useMemo(() => {
+    if (turn.composite?.comparison) return turn.composite.comparison
+    if (
+      turn.task_type === 'explain_result'
+      && prevSubstantiveTurn?.composite?.comparison
+      && /灾后恢复解释|恢复方案明细/.test(rawText || '')
+    ) {
+      return prevSubstantiveTurn.composite.comparison
+    }
+    return null
+  }, [prevSubstantiveTurn, rawText, turn.composite, turn.task_type])
+
+  const showMapAction = status === 'SUCCEEDED' && (
+    relatedShelters.length > 0
+    || Boolean(turn.result_id)
+    || ['assess', 'stress_test', 'disaster_recovery', 'optimize', 'explain_result', 'diagnose_intervene'].includes(turn.task_type ?? '')
+  )
+
+  const markdownLines = useMemo(() => {
+    const lines: string[] = []
+    if (summary.headline) lines.push(summary.headline)
+    for (const b of summary.bullets) {
+      lines.push(b.startsWith('- ') ? b : `- ${b}`)
+    }
+    return lines
+  }, [summary.bullets, summary.headline])
+
+  return (
+    <article className={`ad-msg ad-msg-assistant status-${status.toLowerCase()}`}>
+      <div className="ad-tool-bar">
+        <ToolStepsChip turn={turn} onOpenEvidence={onOpenEvidence} />
+        {message.createdAt && <span className="ad-msg-time num">{formatTime(message.createdAt)}</span>}
+      </div>
+
+      <div className="ad-assistant-body">
+        {status === 'RUNNING' ? (
+          <ThinkingIndicator startedAt={startedAt} prompt={turn.user_text} />
+        ) : (
+          <>
+            {markdownLines.length > 0 ? (
+              <MarkdownContent lines={markdownLines} />
+            ) : (
+              <p className="ad-md-p">
+                {status === 'FAILED'
+                  ? '本次分析未能完成，请调整提问条件后重试。'
+                  : status === 'CANCELLED'
+                    ? '已取消当前请求。'
+                    : '已完成计算，可点击下方按钮查看地图分布。'}
+              </p>
+            )}
+
+            {status === 'SUCCEEDED' && recoveryComp ? (
+              <MiniRecoveryStrip
+                baseServed={typeof recoveryComp.baseline?.served_demand === 'number' ? recoveryComp.baseline.served_demand : null}
+                dmgServed={typeof recoveryComp.damaged?.served_demand === 'number' ? recoveryComp.damaged.served_demand : null}
+                recServed={typeof recoveryComp.recovered?.optimized_served_demand === 'number' ? recoveryComp.recovered.optimized_served_demand : null}
+                loss={typeof recoveryComp.damage_service_loss === 'number' ? recoveryComp.damage_service_loss : null}
+                gain={typeof recoveryComp.recovery_service_gain === 'number' ? recoveryComp.recovery_service_gain : null}
+              />
+            ) : (
+              status === 'SUCCEEDED' && <MiniMetricStrip turn={turn} />
+            )}
+
+            {status === 'SUCCEEDED' && summary.bottleneck && (
+              <MiniBottleneckBar data={summary.bottleneck} />
+            )}
+
+            {status === 'NEEDS_CLARIFICATION' && (
+              <div className="ad-clarify-note">
+                <CircleHelp size={13} />
+                <span>直接在下方补充条件，我会接着继续完成分析。</span>
+              </div>
+            )}
+
+            {showMapAction && (
+              <div className="ad-map-actions">
+                <button
+                  type="button"
+                  className="ad-map-btn primary"
+                  onClick={() => onShowOnMap(relatedShelters)}
+                >
+                  <MapPin size={12} />
+                  <span>显示在地图</span>
+                </button>
+                {relatedShelters.slice(0, 2).map((s) => (
+                  <button
+                    key={s.shelter_id}
+                    type="button"
+                    className="ad-map-btn"
+                    title={`定位到「${s.name}」`}
+                    onClick={() => onFocusShelter(s)}
+                  >
+                    <span>{s.name.length > 9 ? `${s.name.slice(0, 9)}…` : s.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {status === 'SUCCEEDED' && (
+        <div className="ad-assistant-foot">
+          <CheckCircle2 size={11} />
+          <span>数值绑定实时求解结果 · 演示数据口径</span>
+        </div>
+      )}
+    </article>
+  )
+}
+
+export function AgentDock({
+  region,
+  shelters,
+  ready,
+  submitting,
+  demoRunning = false,
+  localError,
+  onRun,
+  onCancel,
+  onResetSession,
+  onOpenEvidence,
+}: AgentDockProps) {
+  const agentOpen = useWorkspace((s) => s.agentOpen)
+  const setAgentOpen = useWorkspace((s) => s.setAgentOpen)
+  const messages = useWorkspace((s) => s.messages)
+  const activeStatus = useWorkspace((s) => s.activeStatus)
+  const activeTurnId = useWorkspace((s) => s.activeTurnId)
+  const walkMin = useWorkspace((s) => s.walkMin)
+  const demandRatio = useWorkspace((s) => s.demandRatio)
+  const flyTo = useWorkspace((s) => s.flyTo)
+  const flyToOverview = useWorkspace((s) => s.flyToOverview)
+  const setPage = useWorkspace((s) => s.setPage)
+
+  const [draft, setDraft] = useState('')
+  const [hasUnread, setHasUnread] = useState(false)
+  const [dismissedError, setDismissedError] = useState<string | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLTextAreaElement>(null)
+  const lastSeenIdRef = useRef<string | null>(null)
+
+  const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
+
+  const latestAssistantTurn = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const t = messages[i].turn
+      if (t) return t
+    }
+    return null
+  }, [messages])
+
+  const hasSubstantiveResult = useMemo(
+    () => messages.some((m) => m.turn?.status === 'SUCCEEDED' && m.turn.task_type !== 'explain_result'),
+    [messages],
+  )
+
+  const isBusy = submitting || activeStatus === 'RUNNING'
+  const inputDisabled = !ready || isBusy || demoRunning
+
+  // Track unread replies that arrive while the dock is minimized/closed
+  useEffect(() => {
+    if (!latestAssistantTurn) {
+      lastSeenIdRef.current = null
+      setHasUnread(false)
+      return
+    }
+    const isTerminal = latestAssistantTurn.status !== 'RUNNING'
+    if (agentOpen) {
+      if (isTerminal) lastSeenIdRef.current = latestAssistantTurn.turn_id
+      setHasUnread(false)
+    } else if (isTerminal && latestAssistantTurn.turn_id !== lastSeenIdRef.current) {
+      setHasUnread(true)
+    }
+  }, [agentOpen, latestAssistantTurn])
+
+  // Auto-scroll stream intelligently: show bottom while streaming/sending,
+  // and align the latest assistant card's top (including tool chip) cleanly inside the viewport when complete
+  useEffect(() => {
+    if (!agentOpen || !listRef.current) return
+    const el = listRef.current
+    if (isBusy || !latestAssistantTurn) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    const lastAssistant = el.querySelector('.ad-msg-assistant:last-of-type') as HTMLElement | null
+    if (!lastAssistant) {
+      el.scrollTop = el.scrollHeight
+      return
+    }
+    if (lastAssistant.offsetHeight > el.clientHeight - 20) {
+      el.scrollTop = Math.max(0, lastAssistant.offsetTop - 10)
+    } else {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [agentOpen, isBusy, messages.length, latestAssistantTurn?.turn_id, latestAssistantTurn?.status, latestAssistantTurn?.message])
+
+  // Focus composer shortly after opening
+  useEffect(() => {
+    if (agentOpen) {
+      const timer = window.setTimeout(() => inputRef.current?.focus(), 180)
+      return () => window.clearTimeout(timer)
+    }
+    return undefined
+  }, [agentOpen])
+
+  // Clear error dismissal whenever a new error arrives
+  useEffect(() => {
+    if (localError !== dismissedError) setDismissedError(null)
+  }, [localError, dismissedError])
+
+  const followUpChips = useMemo(() => {
+    if (hasSubstantiveResult) {
+      return [
+        { label: '解释一下刚才的结果', prompt: '解释一下刚才的结果', featured: true },
+        { label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: false },
+        { label: '10分 vs 20分步行', prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。', featured: false },
+      ]
+    }
+    const ratioPct = Math.round(demandRatio * 100)
+    return [
+      {
+        label: `评估 ${walkMin} 分钟步行覆盖`,
+        prompt: `评估${region.town}当前避难服务覆盖情况，需求比例为${Number(demandRatio.toFixed(2))}，步行时间为${walkMin}分钟。`,
+        featured: true,
+      },
+      {
+        label: '缺口瓶颈诊断',
+        prompt: `请诊断${region.town}当前避难未覆盖需求的主要瓶颈原因（步行距离盲区还是容量不足），需求比例 ${ratioPct}%。`,
+        featured: false,
+      },
+      {
+        label: '10分 vs 20分步行对比',
+        prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。',
+        featured: false,
+      },
+    ]
+  }, [demandRatio, hasSubstantiveResult, region.town, walkMin])
+
+  const handleSend = (promptText?: string) => {
+    const text = (promptText ?? draft).trim()
+    if (!text || inputDisabled) return
+    if (!promptText) setDraft('')
+    void onRun(text)
+  }
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    handleSend()
+  }
+
+  const handleFocusShelter = (shelter: ShelterRecord) => {
+    setPage('plan')
+    flyTo(shelter.lon, shelter.lat, shelter.shelter_id, 14.6, {
+      pitch: 52,
+      bearing: -20,
+      duration: 950,
+    })
+  }
+
+  const handleShowOnMap = (related: ShelterRecord[]) => {
+    setPage('plan')
+    if (related.length === 1) {
+      handleFocusShelter(related[0])
+      return
+    }
+    if (related.length > 1) {
+      const avgLon = related.reduce((sum, s) => sum + s.lon, 0) / related.length
+      const avgLat = related.reduce((sum, s) => sum + s.lat, 0) / related.length
+      flyTo(avgLon, avgLat, related[0].shelter_id, 14.1, {
+        pitch: 50,
+        bearing: -16,
+        duration: 950,
+      })
+      return
+    }
+    flyToOverview({ duration: 900 })
+  }
+
+  const openDock = () => {
+    if (latestAssistantTurn && latestAssistantTurn.status !== 'RUNNING') {
+      lastSeenIdRef.current = latestAssistantTurn.turn_id
+    }
+    setHasUnread(false)
+    setAgentOpen(true)
+  }
+
+  const closeDock = () => {
+    if (latestAssistantTurn && latestAssistantTurn.status !== 'RUNNING') {
+      lastSeenIdRef.current = latestAssistantTurn.turn_id
+    }
+    setHasUnread(false)
+    setAgentOpen(false)
+  }
+
+  // Compute preceding substantive planning turn for each message (used by explain_result map jump & context)
+  const prevSubstantiveByIndex = useMemo(() => {
+    const out: Array<TurnEnvelope | null> = []
+    let lastSub: TurnEnvelope | null = null
+    for (const msg of messages) {
+      out.push(lastSub)
+      if (msg.turn?.status === 'SUCCEEDED' && msg.turn.task_type !== 'explain_result') {
+        lastSub = msg.turn
+      }
+    }
+    return out
+  }, [messages])
+
+  const visibleError = localError && localError !== dismissedError ? localError : null
+
+  return (
+    <div className={`ad-anchor ${agentOpen ? 'is-open' : 'is-collapsed'}`}>
+      {!agentOpen ? (
+        <button
+          type="button"
+          className={`ad-launcher ${isBusy ? 'is-busy' : ''} ${hasUnread ? 'has-unread' : ''}`}
+          aria-label="打开 ShelterPlan 助手"
+          aria-expanded={false}
+          onClick={openDock}
+        >
+          <span className="ad-launcher-orb" aria-hidden="true">
+            {isBusy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+          </span>
+          <span className="ad-launcher-copy">
+            <strong>ShelterPlan 助手</strong>
+            {isBusy && <small>求解中…</small>}
+          </span>
+          <span className={`ad-status-dot ${ready ? 'is-ready' : 'is-off'} ${hasUnread ? 'is-unread' : ''}`} aria-hidden="true" />
+        </button>
+      ) : (
+        <section className="ad-window" role="dialog" aria-label="ShelterPlan 助手">
+          <header className="ad-head">
+            <div className="ad-head-brand">
+              <span className="ad-head-mark" aria-hidden="true">
+                <Sparkles size={13} />
+              </span>
+              <div className="ad-head-copy">
+                <strong>ShelterPlan 助手</strong>
+                <small>
+                  <i className={`ad-head-dot ${ready ? (isBusy ? 'is-busy' : 'is-ready') : 'is-off'}`} />
+                  {isBusy ? '正在分析求解…' : ready ? `${region.town} · 在线` : '等待规划服务'}
+                </small>
+              </div>
+            </div>
+
+            <div className="ad-head-actions">
+              {onResetSession && messages.length > 0 && (
+                <button
+                  type="button"
+                  className="ad-icon-btn"
+                  aria-label="新对话"
+                  title="清空并开始新对话"
+                  disabled={isBusy || demoRunning}
+                  onClick={onResetSession}
+                >
+                  <RotateCcw size={13} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="ad-icon-btn"
+                aria-label="最小化助手"
+                title="最小化"
+                onClick={closeDock}
+              >
+                <Minus size={14} />
+              </button>
+              <button
+                type="button"
+                className="ad-icon-btn"
+                aria-label="关闭助手"
+                title="关闭"
+                onClick={closeDock}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </header>
+
+          <div className="ad-stream" ref={listRef}>
+            {messages.length === 0 ? (
+              <div className="ad-empty">
+                <div className="ad-empty-mark" aria-hidden="true">
+                  <Sparkles size={18} />
+                </div>
+                <h3>规划问答与结果解读</h3>
+                <p>
+                  基于中山·{region.town}的实时求解数据回答，可随时追问刚计算出的结果、定位瓶颈或对比方案。
+                </p>
+                <div className="ad-empty-prompts">
+                  {followUpChips.map((chip) => (
+                    <button
+                      key={chip.label}
+                      type="button"
+                      className={`ad-starter-btn ${chip.featured ? 'is-featured' : ''}`}
+                      disabled={inputDisabled}
+                      onClick={() => handleSend(chip.prompt)}
+                    >
+                      <span>{chip.label}</span>
+                      <ArrowUp size={12} className="ad-starter-arrow" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              messages.map((msg, idx) =>
+                msg.role === 'user' ? (
+                  <div key={msg.id} className="ad-msg ad-msg-user">
+                    <div className="ad-user-bubble">
+                      {humanizeUserPrompt(msg.text, shelterById)}
+                    </div>
+                  </div>
+                ) : (
+                  <AssistantBubble
+                    key={msg.id}
+                    message={msg}
+                    prevSubstantiveTurn={prevSubstantiveByIndex[idx] ?? null}
+                    shelterById={shelterById}
+                    onShowOnMap={handleShowOnMap}
+                    onFocusShelter={handleFocusShelter}
+                    onOpenEvidence={onOpenEvidence}
+                  />
+                ),
+              )
+            )}
+
+            {visibleError && (
+              <div className="ad-error-banner" role="alert">
+                <AlertTriangle size={13} />
+                <span>{visibleError}</span>
+                <button
+                  type="button"
+                  aria-label="关闭提示"
+                  onClick={() => setDismissedError(localError)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            )}
+          </div>
+
+          <footer className="ad-footer">
+            {messages.length > 0 && (
+              <div className="ad-chips" aria-label="推荐追问">
+                {followUpChips.map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    className={`ad-chip ${chip.featured ? 'is-featured' : ''}`}
+                    disabled={inputDisabled}
+                    onClick={() => handleSend(chip.prompt)}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <form className="ad-composer" onSubmit={handleSubmit}>
+              <textarea
+                ref={inputRef}
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                rows={1}
+                placeholder={
+                  demoRunning
+                    ? '演示模式进行中，结束后可随时提问…'
+                    : isBusy
+                      ? '正在求解并核验结果…'
+                      : ready
+                        ? '追问刚才的结果，或输入规划问题…'
+                        : '等待规划服务连接…'
+                }
+                aria-label="向 ShelterPlan 助手提问"
+                disabled={inputDisabled}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    handleSend()
+                  }
+                }}
+              />
+              {isBusy && onCancel && activeTurnId ? (
+                <button
+                  type="button"
+                  className="ad-send-btn is-stop"
+                  aria-label="停止当前求解"
+                  title="停止当前求解"
+                  onClick={onCancel}
+                >
+                  <Square size={11} fill="currentColor" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="ad-send-btn"
+                  aria-label="发送问题"
+                  disabled={inputDisabled || !draft.trim()}
+                >
+                  <ArrowUp size={15} strokeWidth={2.3} />
+                </button>
+              )}
+            </form>
+          </footer>
+        </section>
+      )}
+    </div>
+  )
+}

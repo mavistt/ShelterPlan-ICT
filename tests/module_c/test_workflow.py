@@ -265,3 +265,99 @@ def test_error_answer_is_classified():
     text = compose_error(control)
     assert "未执行" in text and "GUARD_MISSING_PARAM" in text
     assert "没有产生可引用的规划结果" in text
+
+
+def test_explain_result_preserves_memory_target():
+    memory = TurnMemory()
+    memory.remember_success(RoutePlan(action="task", task_type="disaster_recovery"), "r-rec-1")
+    memory.remember_success(RoutePlan(action="task", task_type="explain_result", result_id="r-rec-1"), "r-exp-1")
+    assert memory.last_task_type == "disaster_recovery"
+    assert memory.last_result_id == "r-rec-1"
+    plan = route(ParsedIntent("explain"), params=PARAMS, changes={}, memory=memory, config=CONFIG)
+    assert plan.task_type == "explain_result"
+    assert plan.result_id == "r-rec-1"
+
+
+def test_answer_explain_result_includes_disaster_recovery_and_stress_details():
+    from agent.numeric_audit import check_citations
+
+    summary = _summary(task_type="explain_result")
+    summary["scenario_params"] = PARAMS.to_dict()
+    summary["detail"] = {
+        "explanation": {
+            "target_summary": {
+                "result_id": "r-rec-1",
+                "task_type": "disaster_recovery",
+                "detail": {
+                    "composite": {
+                        "status": "SUCCEEDED",
+                        "comparison": {
+                            "baseline": {"served_demand": 4714.8},
+                            "damaged": {"served_demand": 3550.88},
+                            "recovered": {
+                                "optimized_served_demand": 4450.88,
+                                "total_cost_units": 6.0,
+                                "budget_units": 6.0,
+                            },
+                            "damage_service_loss": 1163.92,
+                            "recovery_service_gain": 900.0,
+                            "recovery_ratio": {"status": "APPLICABLE", "value": 0.7732},
+                            "selected_option_ids": ["RECOVERY_zs_9886d2ef6a"],
+                            "budget_units": 6.0,
+                            "greedy_comparison": {
+                                "status": "available",
+                                "served_demand": 4190.88,
+                            },
+                        },
+                    },
+                },
+            }
+        }
+    }
+    outcome = _outcome(summary)
+    control = ControlResult(
+        status="ok",
+        plan=RoutePlan(action="task", task_type="explain_result", result_id="r-rec-1"),
+        outcome=outcome,
+        summary=summary,
+        bindings=bind_outcome(outcome),
+    )
+    text = compose_answer(control, params=PARAMS)
+    assert "【灾后恢复解释】" in text
+    assert "4,714.80" in text and "3,550.88" in text and "4,450.88" in text
+    assert "77.3%" in text
+    assert "【恢复方案明细】" in text and "RECOVERY_zs_9886d2ef6a" in text
+    assert "Greedy对照=available" in text
+    audit = check_citations(text, {"summaries": [summary]})
+    assert audit["consistent"], audit
+
+    stress_summary = _summary(task_type="explain_result")
+    stress_summary["scenario_params"] = PARAMS.to_dict()
+    stress_summary["detail"] = {
+        "explanation": {
+            "target_summary": {
+                "result_id": "r-stress-1",
+                "task_type": "stress_test",
+                "detail": {
+                    "stress": {
+                        "disabled_shelter_ids": ["zs_a0d74bfdf1"],
+                        "fixed_plan": {"served_demand": 3550.88},
+                        "adaptive_replan": {"served_demand": 3710.2},
+                    },
+                },
+            }
+        }
+    }
+    stress_outcome = _outcome(stress_summary)
+    stress_control = ControlResult(
+        status="ok",
+        plan=RoutePlan(action="task", task_type="explain_result", result_id="r-stress-1"),
+        outcome=stress_outcome,
+        summary=stress_summary,
+        bindings=bind_outcome(stress_outcome),
+    )
+    stress_text = compose_answer(stress_control, params=PARAMS)
+    assert "【压力测试解释】" in stress_text
+    assert "zs_a0d74bfdf1" in stress_text and "3,710.20" in stress_text
+    stress_audit = check_citations(stress_text, {"summaries": [stress_summary]})
+    assert stress_audit["consistent"], stress_audit

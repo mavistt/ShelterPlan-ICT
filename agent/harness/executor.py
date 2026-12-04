@@ -114,10 +114,30 @@ class HarnessExecutor:
                     }
                     explanation["target_summary"] = target_snapshot
                     if json_bytes(summary) > self.config.summary_max_bytes:
-                        target_snapshot.pop("detail", None)
+                        # Compact composite detail before dropping detail outright so
+                        # disaster_recovery explanations keep baseline/damage/recovery comparison.
+                        t_detail = target_snapshot.get("detail")
+                        if isinstance(t_detail, dict) and isinstance(t_detail.get("composite"), dict):
+                            comp = t_detail["composite"]
+                            checks = comp.get("constraint_checks") or []
+                            compact_comp = {
+                                "status": comp.get("status"),
+                                "comparison": comp.get("comparison"),
+                                "stage_count": len(comp.get("stages") or []),
+                                "constraint_checks_passed": sum(
+                                    1 for row in checks if isinstance(row, dict) and row.get("passed")
+                                ),
+                                "constraint_checks_total": len(checks),
+                            }
+                            target_snapshot["detail"] = {
+                                **{k: v for k, v in t_detail.items() if k != "composite"},
+                                "composite": compact_comp,
+                            }
                     if json_bytes(summary) > self.config.summary_max_bytes:
                         target_snapshot.pop("warnings", None)
                         target_snapshot.pop("evidence", None)
+                    if json_bytes(summary) > self.config.summary_max_bytes:
+                        target_snapshot.pop("detail", None)
                     for _ in range(3):
                         measured = json_bytes(summary)
                         if summary.get("summary_bytes") == measured:

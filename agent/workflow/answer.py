@@ -253,8 +253,62 @@ def compose_answer(control: ControlResult, *, params: ScenarioParams,
         explanation = detail.get("explanation") or {}
         target = explanation.get("target_summary") or {}
         t_detail = target.get("detail") if isinstance(target.get("detail"), dict) else detail
+        t_comp = t_detail.get("composite") if isinstance(t_detail, dict) else None
+        t_stress = t_detail.get("stress") if isinstance(t_detail, dict) else None
         t_opt = t_detail.get("optimization") if isinstance(t_detail, dict) else None
         t_diag = t_detail.get("diagnosis") if isinstance(t_detail, dict) else None
+        if isinstance(t_comp, dict) and isinstance(t_comp.get("comparison"), dict):
+            cmp = t_comp["comparison"]
+            base_s = (cmp.get("baseline") or {}).get("served_demand")
+            dmg_s = (cmp.get("damaged") or {}).get("served_demand")
+            rec_row = cmp.get("recovered") or {}
+            rec_s = rec_row.get("optimized_served_demand", rec_row.get("served_demand"))
+            loss = cmp.get("damage_service_loss")
+            gain = cmp.get("recovery_service_gain")
+            sel = cmp.get("selected_option_ids") or rec_row.get("selected_option_ids") or []
+            rec_ratio = cmp.get("recovery_ratio") or {}
+            ratio_str = (
+                f"{_num(float(rec_ratio.get('value') or 0) * 100, 1)}%"
+                if rec_ratio.get("status") == "APPLICABLE"
+                else "不适用"
+            )
+            lines.append(
+                f"【灾后恢复解释】灾前基线已服务 {_num(base_s)} 人；受灾停用后降至 {_num(dmg_s)} 人"
+                f"（服务损失 {_num(loss)} 人）；恢复优化后提升至 {_num(rec_s)} 人"
+                f"（恢复新增服务 {_num(gain)} 人，恢复比例 {ratio_str}）。"
+            )
+            lines.append(
+                "【恢复方案明细】选中项目：" + ("、".join(sel) if sel else "无")
+                + f"。实际成本 {_num(rec_row.get('total_cost_units'), 2)} / "
+                  f"预算 {_num(cmp.get('budget_units', rec_row.get('budget_units')), 2)}。"
+            )
+            g_comp = cmp.get("greedy_comparison") or {}
+            if isinstance(g_comp, dict) and g_comp.get("status") == "available":
+                g_served = g_comp.get("greedy_served_demand", g_comp.get("served_demand"))
+                g_gap = g_comp.get("served_demand_gap")
+                if g_gap is not None:
+                    lines.append(
+                        f"【阶段与对照证据】Greedy对照=available（Greedy 已服务 {_num(g_served)} 人，"
+                        f"MIP 差值 {_num(g_gap)} 人）；"
+                        "HYPOTHETICAL 假设参数不代表真实工程报价。"
+                    )
+                elif g_served is not None:
+                    lines.append(
+                        f"【阶段与对照证据】Greedy对照=available（Greedy 已服务 {_num(g_served)} 人，"
+                        f"恢复优化已服务 {_num(rec_s)} 人）；"
+                        "HYPOTHETICAL 假设参数不代表真实工程报价。"
+                    )
+        if isinstance(t_stress, dict):
+            disabled = t_stress.get("disabled_shelter_ids") or []
+            fixed = t_stress.get("fixed_plan") or {}
+            adaptive = t_stress.get("adaptive_replan") or {}
+            stress_metrics = [f"固定方案已服务 {_num(fixed.get('served_demand'))} 人"]
+            if isinstance(adaptive, dict) and adaptive.get("served_demand") is not None:
+                stress_metrics.append(f"自适应重规划已服务 {_num(adaptive.get('served_demand'))} 人")
+            lines.append(
+                f"【压力测试解释】停用场所：{'、'.join(disabled) if disabled else '无'}。"
+                + "；".join(stress_metrics) + "。"
+            )
         if isinstance(t_opt, dict):
             sel = t_opt.get("selected_option_ids") or []
             opt_after = t_opt.get("served_demand")

@@ -56,6 +56,11 @@ class TurnMemory:
     actions: list[str] = field(default_factory=list)
 
     def remember_success(self, plan: "RoutePlan", result_id: str | None) -> None:
+        if plan.task_type == "explain_result":
+            # Explaining an earlier result should not overwrite the substantive
+            # planning result/task in conversational memory.
+            self.actions.append("explain_result:ok")
+            return
         if plan.task_type:
             self.last_task_type = plan.task_type
         if plan.options:
