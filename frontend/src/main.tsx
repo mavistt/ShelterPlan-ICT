@@ -9,6 +9,7 @@ import './defense.css'
 import './evidence.css'
 import './map.css'
 import './report.css'
+import './viz.css'
 import './agent.css'
 import './demo.css'
 

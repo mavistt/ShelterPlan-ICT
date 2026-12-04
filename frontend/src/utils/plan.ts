@@ -1,6 +1,8 @@
 import type { AssignmentRow, ShelterRecord, TurnEnvelope } from '../api/types'
 import { DEFAULT_DEMAND_RATIO, DEFAULT_WALK_MIN, type BudgetId, type RecoveryCandidate, type WorkspaceMessage } from '../state/workspace'
 
+export type { BudgetId, RecoveryCandidate }
+
 export const intFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 
 export function num(value: unknown): number | null {
