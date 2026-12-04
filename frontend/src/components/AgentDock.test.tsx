@@ -97,10 +97,12 @@ describe('AgentCopilot summary & AgentDock floating chat', () => {
     }
 
     const summary = buildExecutiveSummary(turn, turn.message ?? '', shelterById)
-    expect(summary.headline).toContain('灾前基线已服务 11,957.97 人')
+    expect(summary.headline).toContain('灾前基线已服务 11,958 人')
+    expect(summary.headline).not.toContain('11,957.97')
     expect(summary.headline).not.toContain('对上一条结果的解释如下')
     expect(summary.bullets.length).toBeGreaterThanOrEqual(2)
     expect(summary.bullets.join('\n')).toContain('「中山市华侨中学高中部」')
+    expect(summary.bullets.join('\n')).toContain('实际成本 6 / 预算 6')
     expect(summary.selectedShelters.map((s) => s.shelter_id)).toContain('zs_9886d2ef6a')
   })
 

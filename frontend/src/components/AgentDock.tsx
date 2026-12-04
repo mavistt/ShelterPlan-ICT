@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
-  CheckCircle2,
   ChevronDown,
   CircleHelp,
   Cpu,
@@ -301,10 +300,18 @@ function ToolStepsChip({
               {turn.llm?.fallback_used !== undefined && (
                 <div>
                   <span>意图解析</span>
-                  <b>{turn.llm.fallback_used ? '确定性规则解析' : '语言模型解析'}</b>
+                  <b>{turn.llm.fallback_used ? '规则引擎解析' : '语言模型解析'}</b>
                 </div>
               )}
+              <div>
+                <span>数据口径</span>
+                <b>实时求解绑定 · 演示数据</b>
+              </div>
             </div>
+          )}
+
+          {stages.length > 0 && (
+            <div className="ad-tool-provenance">数据口径：实时求解绑定 · 演示数据</div>
           )}
 
           {onOpenEvidence && turn.result_id && turn.status === 'SUCCEEDED' && (
@@ -575,13 +582,6 @@ function AssistantBubble({
           </>
         )}
       </div>
-
-      {status === 'SUCCEEDED' && (
-        <div className="ad-assistant-foot">
-          <CheckCircle2 size={11} />
-          <span>数值绑定实时求解结果 · 演示数据口径</span>
-        </div>
-      )}
     </article>
   )
 }
@@ -612,9 +612,18 @@ export function AgentDock({
   const [draft, setDraft] = useState('')
   const [hasUnread, setHasUnread] = useState(false)
   const [dismissedError, setDismissedError] = useState<string | null>(null)
+  const [scrollEdge, setScrollEdge] = useState({ top: false, bottom: false })
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const lastSeenIdRef = useRef<string | null>(null)
+
+  const syncScrollEdges = useCallback(() => {
+    const el = listRef.current
+    if (!el) return
+    const top = el.scrollTop > 6
+    const bottom = el.scrollTop + el.clientHeight < el.scrollHeight - 6
+    setScrollEdge((prev) => (prev.top === top && prev.bottom === bottom ? prev : { top, bottom }))
+  }, [])
 
   const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
 
@@ -657,11 +666,13 @@ export function AgentDock({
     const el = listRef.current
     if (isBusy || !latestAssistantTurn) {
       el.scrollTop = el.scrollHeight
+      syncScrollEdges()
       return
     }
     const lastAssistant = el.querySelector('.ad-msg-assistant:last-of-type') as HTMLElement | null
     if (!lastAssistant) {
       el.scrollTop = el.scrollHeight
+      syncScrollEdges()
       return
     }
     if (lastAssistant.offsetHeight > el.clientHeight - 20) {
@@ -669,7 +680,8 @@ export function AgentDock({
     } else {
       el.scrollTop = el.scrollHeight
     }
-  }, [agentOpen, isBusy, messages.length, latestAssistantTurn?.turn_id, latestAssistantTurn?.status, latestAssistantTurn?.message])
+    syncScrollEdges()
+  }, [agentOpen, isBusy, messages.length, latestAssistantTurn?.turn_id, latestAssistantTurn?.status, latestAssistantTurn?.message, syncScrollEdges])
 
   // Focus composer shortly after opening
   useEffect(() => {
@@ -686,10 +698,21 @@ export function AgentDock({
   }, [localError, dismissedError])
 
   const followUpChips = useMemo(() => {
+    const justExplained = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'explain_result'
+    const justDiagnosed = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'diagnose_intervene'
+    if (hasSubstantiveResult && justExplained) {
+      return [
+        { label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: true },
+        { label: '10分 vs 20分步行', prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。', featured: false },
+        { label: '20 分钟重评覆盖', prompt: `评估${region.town}当前避难服务覆盖情况，需求比例为${Number(demandRatio.toFixed(2))}，步行时间为20分钟。`, featured: false },
+      ]
+    }
     if (hasSubstantiveResult) {
       return [
         { label: '解释一下刚才的结果', prompt: '解释一下刚才的结果', featured: true },
-        { label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: false },
+        ...(justDiagnosed
+          ? [{ label: '20 分钟重评覆盖', prompt: `评估${region.town}当前避难服务覆盖情况，需求比例为${Number(demandRatio.toFixed(2))}，步行时间为20分钟。`, featured: false }]
+          : [{ label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: false }]),
         { label: '10分 vs 20分步行', prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。', featured: false },
       ]
     }
@@ -711,7 +734,7 @@ export function AgentDock({
         featured: false,
       },
     ]
-  }, [demandRatio, hasSubstantiveResult, region.town, walkMin])
+  }, [demandRatio, hasSubstantiveResult, latestAssistantTurn?.status, latestAssistantTurn?.task_type, region.town, walkMin])
 
   const handleSend = (promptText?: string) => {
     const text = (promptText ?? draft).trim()
@@ -801,7 +824,9 @@ export function AgentDock({
             <strong>ShelterPlan 助手</strong>
             {isBusy && <small>求解中…</small>}
           </span>
-          <span className={`ad-status-dot ${ready ? 'is-ready' : 'is-off'} ${hasUnread ? 'is-unread' : ''}`} aria-hidden="true" />
+          {(hasUnread || !ready) && (
+            <span className={`ad-status-dot ${!ready ? 'is-off' : 'is-unread'}`} aria-hidden="true" />
+          )}
         </button>
       ) : (
         <section className="ad-window" role="dialog" aria-label="ShelterPlan 助手">
@@ -853,7 +878,11 @@ export function AgentDock({
             </div>
           </header>
 
-          <div className="ad-stream" ref={listRef}>
+          <div
+            className={`ad-stream ${scrollEdge.top ? 'has-scroll-top' : ''} ${scrollEdge.bottom ? 'has-scroll-bottom' : ''}`}
+            ref={listRef}
+            onScroll={syncScrollEdges}
+          >
             {messages.length === 0 ? (
               <div className="ad-empty">
                 <div className="ad-empty-mark" aria-hidden="true">

@@ -353,6 +353,8 @@ export function humanizeText(text: string, shelterById: Map<string, ShelterRecor
     [/主目标阶段最优核验\s*=\s*TRUE/gi, '主目标已证明达到全局最优'],
     [/主目标阶段最优核验\s*=\s*FALSE/gi, '主目标为当前时间内的可行解'],
     [/主目标阶段最优核验\s*=\s*UNKNOWN/gi, '主目标最优性待确认'],
+    [/Greedy对照\s*=\s*available（Greedy\s*已服务\s*([\d,.]+)\s*人[，,]\s*恢复优化已服务\s*([\d,.]+)\s*人）/gi, '经验贪心算法服务 $1 人，全局优化方案服务 $2 人'],
+    [/Greedy对照\s*=\s*available（Greedy\s*已服务\s*([\d,.]+)\s*人[，,]\s*MIP\s*差值\s*([+\-]?[\d,.]+)\s*人）/gi, '经验贪心算法服务 $1 人，全局优化多覆盖 $2 人'],
     [/Greedy对照\s*=\s*available（([^）]*)）/gi, '与经验贪心算法对照：$1'],
     [/Greedy对照\s*=\s*available（?/gi, '与经验贪心算法对照：'],
     [/Greedy对照\s*=\s*unavailable（[^）]*）/gi, '当前情景暂不适用贪心对照'],
@@ -382,6 +384,22 @@ export function humanizeText(text: string, shelterById: Map<string, ShelterRecor
   for (const [pattern, target] of replacements) {
     out = out.replace(pattern, target)
   }
+
+  // Round raw solver decimals in display prose to match KPI card human-scale numbers:
+  // e.g. "11,957.97 人" -> "11,958 人", "8.55 分钟" -> "8.6 分钟", "15.0 分钟" -> "15 分钟", "6.00" -> "6"
+  out = out.replace(/([+\-−]?\d[\d,]*\.\d+)\s*人/g, (_m, rawNum: string) => {
+    const sign = rawNum.startsWith('+') ? '+' : rawNum.startsWith('-') || rawNum.startsWith('−') ? '−' : ''
+    const val = Number(rawNum.replace(/^[+\-−]/, '').replace(/,/g, ''))
+    return Number.isFinite(val) ? `${sign}${intFmt.format(Math.round(val))} 人` : _m
+  })
+  out = out.replace(/(\d[\d,]*\.\d+)\s*分钟/g, (_m, rawNum: string) => {
+    const val = Number(rawNum.replace(/,/g, ''))
+    if (!Number.isFinite(val)) return _m
+    const rounded = Number(val.toFixed(1))
+    return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)} 分钟`
+  })
+  out = out.replace(/\b(\d+)\.00\b/g, '$1')
+
   return out
     .replace(/；\s*$/g, '。')
     .replace(/；\s*。/g, '。')
@@ -558,7 +576,16 @@ export function buildExecutiveSummary(
 
     const primary = primaryIdx >= 0 ? tagged[primaryIdx] : null
     const isRecoveryExplain = primary?.tag === '灾后恢复解释'
-    const headline = primary?.body ?? humanizeText(rawText, shelterById)
+    const rawWalk = typeof turn.metrics?.weighted_walk_time_min === 'number' && Number.isFinite(turn.metrics.weighted_walk_time_min)
+      ? turn.metrics.weighted_walk_time_min
+      : null
+    const cleanWalkStr = rawWalk !== null
+      ? `${Number.isInteger(Number(rawWalk.toFixed(1))) ? Number(rawWalk.toFixed(1)) : rawWalk.toFixed(1)} 分钟`
+      : null
+    const rawHeadline = primary?.body ?? humanizeText(rawText, shelterById)
+    const headline = cleanWalkStr
+      ? rawHeadline.replace(/加权步行时间\s*\d+(?:\.\d+)?\s*分钟/, `加权步行时间 ${cleanWalkStr}`)
+      : rawHeadline
     const displayTag: Record<string, string> = {
       恢复方案明细: '推荐扩容方案',
       阶段与对照证据: '算法对照',
