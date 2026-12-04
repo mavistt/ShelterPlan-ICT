@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { AgentDock } from './AgentDock'
 import { buildExecutiveSummary, humanizeText } from './AgentCopilot'
+import { matchSheltersInText, resolveNaturalLanguageCommand } from '../utils/nlIntent'
 import { useWorkspace } from '../state/workspace'
 import type { RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 
@@ -25,33 +26,69 @@ const region: RegionMetadata = {
 const shelters: ShelterRecord[] = [
   {
     shelter_id: 'zs_a0d74bfdf1',
+    name: '孙中山纪念堂前广场',
+    address: '孙文中路',
+    community: '石岐街道',
+    capacity: 4800,
+    area_sqm: 19997,
+    phone: null,
+    capacity_level: 'high',
+    lon: 113.3834,
+    lat: 22.5236,
+  },
+  {
+    shelter_id: 'zs_7c10257791',
     name: '中山市实验小学',
     address: '永盛街32号',
     community: '市教体局',
-    capacity: 4800,
-    area_sqm: 12000,
+    capacity: 8000,
+    area_sqm: 37000,
     phone: null,
     capacity_level: 'high',
     lon: 113.3858,
     lat: 22.547,
   },
   {
+    shelter_id: 'zs_5418f17c8e',
+    name: '石岐实验小学',
+    address: '石岐街道',
+    community: '石岐街道',
+    capacity: 90,
+    area_sqm: 900,
+    phone: null,
+    capacity_level: 'low',
+    lon: 113.381,
+    lat: 22.526,
+  },
+  {
     shelter_id: 'zs_9886d2ef6a',
-    name: '中山市华侨中学高中部',
+    name: '中山市华侨中学初中部',
     address: '大沙南路13号',
     community: '市教体局',
-    capacity: 3200,
+    capacity: 100,
     area_sqm: 9000,
     phone: null,
-    capacity_level: 'high',
+    capacity_level: 'low',
     lon: 113.3879,
-    lat: 22.5496,
+    lat: 22.5296,
+  },
+  {
+    shelter_id: 'zs_16e73eb7d2',
+    name: '石岐街道烟墩社区应急避难场所',
+    address: '烟墩社区',
+    community: '烟墩社区',
+    capacity: 10,
+    area_sqm: 300,
+    phone: null,
+    capacity_level: 'low',
+    lon: 113.385,
+    lat: 22.522,
   },
 ]
 
 const shelterById = new Map(shelters.map((s) => [s.shelter_id, s]))
 
-describe('AgentCopilot summary & AgentDock floating chat', () => {
+describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
@@ -62,6 +99,12 @@ describe('AgentCopilot summary & AgentDock floating chat', () => {
       activeResultId: null,
       agentOpen: false,
       page: 'plan',
+      planTab: 'assess',
+      walkMin: 15,
+      demandRatio: 0.2,
+      budgetId: 'mid',
+      stressedShelterIds: [],
+      recoveryPlan: null,
       selectedShelterId: null,
       flyToTarget: null,
       mapCamera: null,
@@ -71,7 +114,7 @@ describe('AgentCopilot summary & AgentDock floating chat', () => {
   it('humanizes raw shelter IDs, RECOVERY prefixes, and Python bottleneck dicts', () => {
     const raw = "【诊断证据】选中 RECOVERY_zs_9886d2ef6a；按原因分组 {'NO_LEGAL_CONNECTION': 5293, 'CAPACITY_COMPETITION_OR_INSUFFICIENCY': 1497}。"
     const clean = humanizeText(raw, shelterById)
-    expect(clean).toContain('「中山市华侨中学高中部」')
+    expect(clean).toContain('「中山市华侨中学初中部」')
     expect(clean).toContain('步行距离盲区 5,293 个')
     expect(clean).toContain('场所容量不足 1,497 个')
     expect(clean).not.toMatch(/zs_[a-f0-9]+|RECOVERY_|NO_LEGAL_CONNECTION/)
@@ -101,13 +144,121 @@ describe('AgentCopilot summary & AgentDock floating chat', () => {
     expect(summary.headline).not.toContain('11,957.97')
     expect(summary.headline).not.toContain('对上一条结果的解释如下')
     expect(summary.bullets.length).toBeGreaterThanOrEqual(2)
-    expect(summary.bullets.join('\n')).toContain('「中山市华侨中学高中部」')
+    expect(summary.bullets.join('\n')).toContain('「中山市华侨中学初中部」')
     expect(summary.bullets.join('\n')).toContain('实际成本 6 / 预算 6')
     expect(summary.selectedShelters.map((s) => s.shelter_id)).toContain('zs_9886d2ef6a')
   })
 
-  it('opens from collapsed pill, renders explain_result cleanly, expands tool steps, and flies to shelter', () => {
+  it('fuzzy-matches colloquial shelter names and resolves all 3 NL workflows while preserving explain passthrough', () => {
+    expect(matchSheltersInText('孙中山纪念堂受损了，给个解决方案', shelters)[0]?.shelter_id).toBe('zs_a0d74bfdf1')
+    expect(matchSheltersInText('实验小学坏了，预算充足给个恢复方案', shelters)[0]?.shelter_id).toBe('zs_7c10257791')
+    expect(matchSheltersInText('石岐实验小学停用了怎么办', shelters)[0]?.shelter_id).toBe('zs_5418f17c8e')
+
+    const baseCtx = {
+      town: '石岐街道',
+      shelters,
+      resultRows: [],
+      walkMin: 15,
+      demandRatio: 0.2,
+      budgetId: 'mid' as const,
+      selectedShelterId: null,
+      stressedShelterIds: [],
+    }
+
+    const rec = resolveNaturalLanguageCommand({ ...baseCtx, text: '实验小学坏了，预算充足给个恢复方案' })
+    expect(rec.kind).toBe('recover')
+    if (rec.kind === 'recover') {
+      expect(rec.damagedIds).toEqual(['zs_7c10257791'])
+      expect(rec.budget).toBe(10)
+      expect(rec.budgetId).toBe('high')
+      expect(rec.candidates.length).toBeGreaterThan(0)
+      expect(rec.displayText).toBe('实验小学坏了，预算充足给个恢复方案')
+    }
+
+    const dmg = resolveNaturalLanguageCommand({ ...baseCtx, text: '把孙中山纪念堂停用看看影响' })
+    expect(dmg.kind).toBe('damage')
+    if (dmg.kind === 'damage') {
+      expect(dmg.damagedIds).toEqual(['zs_a0d74bfdf1'])
+      expect(dmg.prompt).toContain('压力测试：停用场所 zs_a0d74bfdf1')
+    }
+
+    const assess = resolveNaturalLanguageCommand({ ...baseCtx, text: '看看20分钟步行、25%需求能覆盖多少人' })
+    expect(assess.kind).toBe('assess')
+    if (assess.kind === 'assess') {
+      expect(assess.walkMin).toBe(20)
+      expect(assess.demandRatio).toBe(0.25)
+    }
+
+    const explain = resolveNaturalLanguageCommand({ ...baseCtx, text: '解释一下刚才的结果' })
+    expect(explain.kind).toBe('passthrough')
+  })
+
+  it('toggles via Cmd/Ctrl+K, executes silent NL recovery with displayText, and opens results briefing', () => {
     const onRun = vi.fn().mockResolvedValue(null)
+    render(
+      <AgentDock
+        region={region}
+        shelters={shelters}
+        ready
+        submitting={false}
+        localError={null}
+        onRun={onRun}
+      />,
+    )
+
+    // Signature AI Command Capsule with ⌘K badge
+    const launcher = screen.getByRole('button', { name: '打开 ShelterPlan 智能体' })
+    expect(launcher).toHaveTextContent('ShelterPlan 智能体')
+    expect(launcher).toHaveTextContent('⌘K')
+
+    // Ctrl+K opens dock
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.getByRole('dialog', { name: 'ShelterPlan 智能体' })).toBeInTheDocument()
+
+    // Type natural recovery request
+    const textarea = screen.getByLabelText('向 ShelterPlan 智能体提问')
+    fireEvent.change(textarea, { target: { value: '孙中山纪念堂受损了，给个解决方案' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送问题' }))
+
+    expect(useWorkspace.getState().planTab).toBe('recover')
+    expect(useWorkspace.getState().stressedShelterIds).toEqual(['zs_a0d74bfdf1'])
+    expect(useWorkspace.getState().recoveryPlan?.damagedIds).toEqual(['zs_a0d74bfdf1'])
+    expect(onRun).toHaveBeenCalledWith(
+      expect.stringContaining('停用场所 zs_a0d74bfdf1'),
+      expect.objectContaining({ fresh: true, displayText: '孙中山纪念堂受损了，给个解决方案' }),
+    )
+
+    // Ctrl+K closes dock cleanly
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.queryByRole('dialog', { name: 'ShelterPlan 智能体' })).not.toBeInTheDocument()
+  })
+
+  it('opens from collapsed pill, renders explain_result cleanly, expands tool steps, flies to shelter, and opens results', () => {
+    const onRun = vi.fn().mockResolvedValue(null)
+    const recoveryTurn: TurnEnvelope = {
+      turn_id: 't-rec-1',
+      session_id: 's-1',
+      status: 'SUCCEEDED',
+      task_type: 'disaster_recovery',
+      result_id: 'r-rec-1',
+      timings: { run_ms: 8200 },
+      composite: {
+        status: 'COMPLETED',
+        comparison: {
+          baseline: { served_demand: 11958 },
+          damaged: { served_demand: 7158 },
+          recovered: { optimized_served_demand: 8058, total_cost_units: 6 },
+          damage_service_loss: 4800,
+          recovery_service_gain: 900,
+          budget_units: 6,
+          selected_option_ids: ['RECOVERY_zs_9886d2ef6a'],
+        },
+      },
+      message: [
+        '【复合任务】灾后恢复流程已执行。',
+        '【恢复方案】选中项目 RECOVERY_zs_9886d2ef6a；实际成本 6.00 / 预算 6.00。',
+      ].join('\n'),
+    }
     const explainTurn: TurnEnvelope = {
       turn_id: 't-exp-2',
       session_id: 's-1',
@@ -115,12 +266,11 @@ describe('AgentCopilot summary & AgentDock floating chat', () => {
       task_type: 'explain_result',
       result_id: 'r-exp-2',
       timings: { run_ms: 1420 },
-      metrics: { served_demand: 11958, total_demand: 120343, coverage_ratio: 0.0994, weighted_walk_time_min: 8.55 },
+      metrics: { served_demand: 7158, total_demand: 120343, coverage_ratio: 0.0595, weighted_walk_time_min: 7.57 },
       message: [
         '【结论】对上一条结果的解释如下（全部来自该结果的投影，不含推断）。',
-        "【诊断证据】未服务节点 6,790 个；按原因分组 {'NO_LEGAL_CONNECTION': 5293, 'CAPACITY_COMPETITION_OR_INSUFFICIENCY': 1497}。",
-        '【关键指标】已服务 11,957.97 人 / 总需求 120,343.36 人，覆盖率 9.9%；加权步行时间 8.55 分钟。',
-        '【恢复方案明细】选中项目：RECOVERY_zs_9886d2ef6a。实际成本 3.00 / 预算 6.00。',
+        '【灾后恢复解释】灾前基线已服务 11,957.97 人；受灾停用后降至 7,157.97 人（服务损失 4,800.00 人）；恢复优化后提升至 8,057.97 人（恢复新增服务 900.00 人，恢复比例 18.7%）。',
+        '【恢复方案明细】选中项目：RECOVERY_zs_9886d2ef6a。实际成本 6.00 / 预算 6.00。',
         '【求解与验证】求解状态 OPTIMAL，且最优性已证明。 verification_status=PASS_DEMO。',
       ].join('\n'),
     }
@@ -128,8 +278,10 @@ describe('AgentCopilot summary & AgentDock floating chat', () => {
     useWorkspace.setState({
       agentOpen: false,
       messages: [
-        { id: 'u1', role: 'user', text: '解释一下刚才的结果', createdAt: '2026-12-05T02:00:00Z' },
-        { id: 't-exp-2', role: 'assistant', text: '', createdAt: '2026-12-05T02:00:02Z', turn: explainTurn },
+        { id: 'u0', role: 'user', text: '孙中山纪念堂受损了，给个解决方案', createdAt: '2026-12-05T02:00:00Z' },
+        { id: 't-rec-1', role: 'assistant', text: '', createdAt: '2026-12-05T02:00:01Z', turn: recoveryTurn },
+        { id: 'u1', role: 'user', text: '解释一下刚才的结果', createdAt: '2026-12-05T02:00:02Z' },
+        { id: 't-exp-2', role: 'assistant', text: '', createdAt: '2026-12-05T02:00:03Z', turn: explainTurn },
       ],
     })
 
@@ -144,15 +296,14 @@ describe('AgentCopilot summary & AgentDock floating chat', () => {
       />,
     )
 
-    // Collapsed pill shows unread dot and opens floating window on click
-    const launcher = screen.getByRole('button', { name: '打开 ShelterPlan 助手' })
+    const launcher = screen.getByRole('button', { name: '打开 ShelterPlan 智能体' })
     expect(launcher).toHaveClass('has-unread')
     fireEvent.click(launcher)
 
-    const dialog = screen.getByRole('dialog', { name: 'ShelterPlan 助手' })
+    const dialog = screen.getByRole('dialog', { name: 'ShelterPlan 智能体' })
     expect(dialog).toBeInTheDocument()
-    expect(dialog.textContent).toContain('已服务')
-    expect(dialog.textContent).toContain('中山市华侨中学高中部')
+    expect(dialog.textContent).toContain('孙中山纪念堂受损了，给个解决方案')
+    expect(dialog.textContent).toContain('中山市华侨中学初中部')
     expect(dialog.textContent).not.toMatch(/zs_[a-f0-9]+|NO_LEGAL_CONNECTION|\*\*/)
 
     // Tool-step chip shows real timing and expands details
@@ -163,13 +314,19 @@ describe('AgentCopilot summary & AgentDock floating chat', () => {
     expect(screen.getByText('约束核验通过')).toBeInTheDocument()
 
     // 「显示在地图」 flies to mentioned shelter
-    fireEvent.click(screen.getByRole('button', { name: '显示在地图' }))
+    const mapBtns = screen.getAllByRole('button', { name: '显示在地图' })
+    fireEvent.click(mapBtns[mapBtns.length - 1])
     expect(useWorkspace.getState().selectedShelterId).toBe('zs_9886d2ef6a')
     expect(useWorkspace.getState().flyToTarget?.lon).toBeCloseTo(113.3879, 4)
 
+    // 「查看效果简报」 navigates straight to ResultsPage
+    const resultBtns = screen.getAllByRole('button', { name: /查看效果简报/ })
+    fireEvent.click(resultBtns[resultBtns.length - 1])
+    expect(useWorkspace.getState().page).toBe('results')
+
     // Minimize collapses back to pill
     fireEvent.click(screen.getByRole('button', { name: '最小化助手' }))
-    expect(screen.queryByRole('dialog', { name: 'ShelterPlan 助手' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '打开 ShelterPlan 助手' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'ShelterPlan 智能体' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '打开 ShelterPlan 智能体' })).toBeInTheDocument()
   })
 })

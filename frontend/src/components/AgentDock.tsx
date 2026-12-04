@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowUp,
   ChevronDown,
   CircleHelp,
@@ -14,8 +16,9 @@ import {
   Square,
   X,
 } from 'lucide-react'
-import type { RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
+import type { AssignmentRow, RegionMetadata, ResultLayers, ShelterRecord, TurnEnvelope } from '../api/types'
 import { useWorkspace, type WorkspaceMessage } from '../state/workspace'
+import { resolveNaturalLanguageCommand } from '../utils/nlIntent'
 import {
   buildExecutiveSummary,
   extractMentionedShelters,
@@ -30,7 +33,7 @@ export type AgentDockProps = {
   submitting: boolean
   demoRunning?: boolean
   localError: string | null
-  onRun: (prompt: string, options?: { fresh?: boolean }) => Promise<TurnEnvelope | null>
+  onRun: (prompt: string, options?: { fresh?: boolean; displayText?: string }) => Promise<TurnEnvelope | null>
   onCancel?: () => void
   onResetSession?: () => void
   onOpenEvidence?: (resultId?: string) => void
@@ -442,6 +445,7 @@ function AssistantBubble({
   shelterById,
   onShowOnMap,
   onFocusShelter,
+  onOpenResults,
   onOpenEvidence,
 }: {
   message: WorkspaceMessage
@@ -449,6 +453,7 @@ function AssistantBubble({
   shelterById: Map<string, ShelterRecord>
   onShowOnMap: (shelters: ShelterRecord[]) => void
   onFocusShelter: (shelter: ShelterRecord) => void
+  onOpenResults: () => void
   onOpenEvidence?: (resultId?: string) => void
 }) {
   const turn = message.turn
@@ -566,7 +571,17 @@ function AssistantBubble({
                   <MapPin size={12} />
                   <span>显示在地图</span>
                 </button>
-                {relatedShelters.slice(0, 2).map((s) => (
+                {recoveryComp && (
+                  <button
+                    type="button"
+                    className="ad-map-btn results"
+                    onClick={onOpenResults}
+                  >
+                    <span>查看效果简报</span>
+                    <ArrowRight size={12} />
+                  </button>
+                )}
+                {relatedShelters.slice(0, recoveryComp ? 1 : 2).map((s) => (
                   <button
                     key={s.shelter_id}
                     type="button"
@@ -598,13 +613,25 @@ export function AgentDock({
   onResetSession,
   onOpenEvidence,
 }: AgentDockProps) {
+  const queryClient = useContext(QueryClientContext)
   const agentOpen = useWorkspace((s) => s.agentOpen)
   const setAgentOpen = useWorkspace((s) => s.setAgentOpen)
+  const sessionId = useWorkspace((s) => s.sessionId)
+  const activeResultId = useWorkspace((s) => s.activeResultId)
   const messages = useWorkspace((s) => s.messages)
   const activeStatus = useWorkspace((s) => s.activeStatus)
   const activeTurnId = useWorkspace((s) => s.activeTurnId)
   const walkMin = useWorkspace((s) => s.walkMin)
   const demandRatio = useWorkspace((s) => s.demandRatio)
+  const budgetId = useWorkspace((s) => s.budgetId)
+  const selectedShelterId = useWorkspace((s) => s.selectedShelterId)
+  const stressedShelterIds = useWorkspace((s) => s.stressedShelterIds)
+  const setWalkMin = useWorkspace((s) => s.setWalkMin)
+  const setDemandRatio = useWorkspace((s) => s.setDemandRatio)
+  const setBudgetId = useWorkspace((s) => s.setBudgetId)
+  const setPlanTab = useWorkspace((s) => s.setPlanTab)
+  const setStressedShelterIds = useWorkspace((s) => s.setStressedShelterIds)
+  const setRecoveryPlan = useWorkspace((s) => s.setRecoveryPlan)
   const flyTo = useWorkspace((s) => s.flyTo)
   const flyToOverview = useWorkspace((s) => s.flyToOverview)
   const setPage = useWorkspace((s) => s.setPage)
@@ -692,6 +719,23 @@ export function AgentDock({
     return undefined
   }, [agentOpen])
 
+  // Global Cmd+K / Ctrl+K shortcut toggles the floating AI dock cleanly
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        const currentlyOpen = useWorkspace.getState().agentOpen
+        if (!currentlyOpen && latestAssistantTurn && latestAssistantTurn.status !== 'RUNNING') {
+          lastSeenIdRef.current = latestAssistantTurn.turn_id
+          setHasUnread(false)
+        }
+        setAgentOpen(!currentlyOpen)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [latestAssistantTurn, setAgentOpen])
+
   // Clear error dismissal whenever a new error arrives
   useEffect(() => {
     if (localError !== dismissedError) setDismissedError(null)
@@ -736,11 +780,87 @@ export function AgentDock({
     ]
   }, [demandRatio, hasSubstantiveResult, latestAssistantTurn?.status, latestAssistantTurn?.task_type, region.town, walkMin])
 
-  const handleSend = (promptText?: string) => {
+  const getCachedResultRows = useCallback((): AssignmentRow[] => {
+    if (!queryClient || !sessionId || !activeResultId) return []
+    const cached = queryClient.getQueryData<ResultLayers>(['result-layers', sessionId, activeResultId])
+    if (!cached?.layers?.length) return []
+    return (
+      cached.layers.find((l) => l.layer_id === 'shelter_utilization_baseline')?.rows
+      ?? cached.layers.find((l) => l.layer_id === 'shelter_utilization')?.rows
+      ?? cached.layers[0]?.rows
+      ?? []
+    )
+  }, [activeResultId, queryClient, sessionId])
+
+  const handleSend = (promptText?: string, opts?: { passthrough?: boolean }) => {
     const text = (promptText ?? draft).trim()
     if (!text || inputDisabled) return
     if (!promptText) setDraft('')
-    void onRun(text)
+
+    if (opts?.passthrough) {
+      void onRun(text)
+      return
+    }
+
+    const cmd = resolveNaturalLanguageCommand({
+      text,
+      town: region.town,
+      shelters,
+      resultRows: getCachedResultRows(),
+      walkMin,
+      demandRatio,
+      budgetId,
+      selectedShelterId,
+      stressedShelterIds,
+    })
+
+    if (cmd.kind === 'recover') {
+      setPage('plan')
+      setPlanTab('recover')
+      setWalkMin(cmd.walkMin)
+      setDemandRatio(cmd.demandRatio)
+      setBudgetId(cmd.budgetId)
+      setStressedShelterIds(cmd.damagedIds)
+      setRecoveryPlan({
+        budget: cmd.budget,
+        damagedIds: [...cmd.damagedIds],
+        candidates: cmd.candidates,
+        walkMin: cmd.walkMin,
+        demandRatio: cmd.demandRatio,
+      })
+      const target = cmd.damagedShelters[0]
+      if (target) {
+        flyTo(target.lon, target.lat, undefined, 14.1, { pitch: 52, bearing: -18, duration: 950 })
+      }
+      void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })
+      return
+    }
+
+    if (cmd.kind === 'damage') {
+      setPage('plan')
+      setPlanTab('damage')
+      setWalkMin(cmd.walkMin)
+      setDemandRatio(cmd.demandRatio)
+      setStressedShelterIds(cmd.damagedIds)
+      const target = cmd.damagedShelters[0]
+      if (target) {
+        flyTo(target.lon, target.lat, undefined, 14.5, { pitch: 54, bearing: -24, duration: 950 })
+      }
+      void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })
+      return
+    }
+
+    if (cmd.kind === 'assess') {
+      setPage('plan')
+      setPlanTab('assess')
+      setWalkMin(cmd.walkMin)
+      setDemandRatio(cmd.demandRatio)
+      flyToOverview({ duration: 900 })
+      void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })
+      return
+    }
+
+    void onRun(cmd.prompt)
   }
 
   const handleSubmit = (event: FormEvent) => {
@@ -812,31 +932,43 @@ export function AgentDock({
       {!agentOpen ? (
         <button
           type="button"
-          className={`ad-launcher ${isBusy ? 'is-busy' : ''} ${hasUnread ? 'has-unread' : ''}`}
-          aria-label="打开 ShelterPlan 助手"
+          className={`ad-launcher ${isBusy ? 'is-busy' : ''} ${hasUnread ? 'has-unread' : ''} ${!ready ? 'is-offline' : ''}`}
+          aria-label="打开 ShelterPlan 智能体"
           aria-expanded={false}
           onClick={openDock}
         >
           <span className="ad-launcher-orb" aria-hidden="true">
-            {isBusy ? <LoaderCircle size={14} className="spin" /> : <Sparkles size={14} />}
+            <span className="ad-orb-aura" />
+            <span className="ad-orb-icon">
+              {isBusy ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}
+            </span>
+            {(hasUnread || !ready) && (
+              <span className={`ad-status-dot ${!ready ? 'is-off' : 'is-unread'}`} />
+            )}
           </span>
           <span className="ad-launcher-copy">
-            <strong>ShelterPlan 助手</strong>
-            {isBusy && <small>求解中…</small>}
+            <strong>ShelterPlan 智能体</strong>
+            <small className={isBusy || hasUnread ? 'is-accent' : ''}>
+              {isBusy
+                ? '正在求解计算…'
+                : hasUnread
+                  ? '有新分析结果'
+                  : ready
+                    ? 'AI 推演 · 结果溯源'
+                    : '等待服务连接'}
+            </small>
           </span>
-          {(hasUnread || !ready) && (
-            <span className={`ad-status-dot ${!ready ? 'is-off' : 'is-unread'}`} aria-hidden="true" />
-          )}
+          <kbd className="ad-kbd" aria-hidden="true">⌘K</kbd>
         </button>
       ) : (
-        <section className="ad-window" role="dialog" aria-label="ShelterPlan 助手">
+        <section className="ad-window" role="dialog" aria-label="ShelterPlan 智能体">
           <header className="ad-head">
             <div className="ad-head-brand">
               <span className="ad-head-mark" aria-hidden="true">
                 <Sparkles size={13} />
               </span>
               <div className="ad-head-copy">
-                <strong>ShelterPlan 助手</strong>
+                <strong>ShelterPlan 智能体</strong>
                 <small>
                   <i className={`ad-head-dot ${ready ? (isBusy ? 'is-busy' : 'is-ready') : 'is-off'}`} />
                   {isBusy ? '正在分析求解…' : ready ? `${region.town} · 在线` : '等待规划服务'}
@@ -899,7 +1031,7 @@ export function AgentDock({
                       type="button"
                       className={`ad-starter-btn ${chip.featured ? 'is-featured' : ''}`}
                       disabled={inputDisabled}
-                      onClick={() => handleSend(chip.prompt)}
+                      onClick={() => handleSend(chip.prompt, { passthrough: !chip.prompt.startsWith('评估') })}
                     >
                       <span>{chip.label}</span>
                       <ArrowUp size={12} className="ad-starter-arrow" />
@@ -923,6 +1055,7 @@ export function AgentDock({
                     shelterById={shelterById}
                     onShowOnMap={handleShowOnMap}
                     onFocusShelter={handleFocusShelter}
+                    onOpenResults={() => setPage('results')}
                     onOpenEvidence={onOpenEvidence}
                   />
                 ),
@@ -953,7 +1086,7 @@ export function AgentDock({
                     type="button"
                     className={`ad-chip ${chip.featured ? 'is-featured' : ''}`}
                     disabled={inputDisabled}
-                    onClick={() => handleSend(chip.prompt)}
+                    onClick={() => handleSend(chip.prompt, { passthrough: !chip.prompt.startsWith('评估') })}
                   >
                     {chip.label}
                   </button>
@@ -976,7 +1109,7 @@ export function AgentDock({
                         ? '追问刚才的结果，或输入规划问题…'
                         : '等待规划服务连接…'
                 }
-                aria-label="向 ShelterPlan 助手提问"
+                aria-label="向 ShelterPlan 智能体提问"
                 disabled={inputDisabled}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
