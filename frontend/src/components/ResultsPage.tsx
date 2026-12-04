@@ -1095,6 +1095,7 @@ function RecoveryResults({
           baselineServed={baseline}
           damagedServed={damaged}
           recoveredServed={recovered}
+          recoveryRatio={recoveryRatio}
           layers={layers}
           shelters={shelters}
           damagedIds={damagedIds}
