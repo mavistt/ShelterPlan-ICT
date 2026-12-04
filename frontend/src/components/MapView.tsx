@@ -40,10 +40,10 @@ function dataAssetFor(layerId: string): string {
 
 function baseShelterRadius(capacity: number): number {
   const c = Number.isFinite(capacity) ? Math.max(10, capacity) : 100
-  if (c <= 200) return 6.0 + ((c - 10) / 190) * 2.0
-  if (c <= 1500) return 8.0 + ((c - 200) / 1300) * 3.0
+  if (c <= 200) return 5.0 + ((c - 10) / 190) * 1.8
+  if (c <= 1500) return 6.8 + ((c - 200) / 1300) * 2.4
   const clamped = Math.min(c, 8000)
-  return 11.0 + ((clamped - 1500) / 6500) * 3.5
+  return 9.2 + ((clamped - 1500) / 6500) * 2.8
 }
 
 function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibregl.StyleSpecification {
@@ -71,10 +71,9 @@ function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibre
         },
       },
       layers: [
-        { id: 'background', type: 'background', paint: { 'background-color': '#F4F2ED' } },
-        { id: 'basemap-vec', type: 'raster', source: 'tdt-vec', paint: { 'raster-opacity': 0.84, 'raster-saturation': -0.85, 'raster-contrast': -0.08 } },
-        { id: 'basemap-cva', type: 'raster', source: 'tdt-cva', paint: { 'raster-opacity': 0.82, 'raster-saturation': -0.85 } },
-        { id: 'basemap-paper-wash', type: 'background', paint: { 'background-color': '#EFE9DC', 'background-opacity': 0.24 } },
+        { id: 'background', type: 'background', paint: { 'background-color': '#F7F7F5' } },
+        { id: 'basemap-vec', type: 'raster', source: 'tdt-vec', paint: { 'raster-opacity': 0.98, 'raster-saturation': -0.22 } },
+        { id: 'basemap-cva', type: 'raster', source: 'tdt-cva', paint: { 'raster-opacity': 0.96, 'raster-saturation': -0.2 } },
       ],
     }
   }
@@ -93,14 +92,13 @@ function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibre
         },
       },
       layers: [
-        { id: 'background', type: 'background', paint: { 'background-color': '#F4F2ED' } },
+        { id: 'background', type: 'background', paint: { 'background-color': '#F7F7F5' } },
         {
           id: 'basemap-arcgis-street',
           type: 'raster',
           source: 'arcgis-street',
-          paint: { 'raster-opacity': 0.84, 'raster-saturation': -0.86, 'raster-contrast': -0.1 },
+          paint: { 'raster-opacity': 0.98, 'raster-saturation': -0.24 },
         },
-        { id: 'basemap-paper-wash', type: 'background', paint: { 'background-color': '#EFE9DC', 'background-opacity': 0.25 } },
       ],
     }
   }
@@ -122,24 +120,18 @@ function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibre
         },
       },
       layers: [
-        { id: 'background', type: 'background', paint: { 'background-color': '#F4F2ED' } },
+        { id: 'background', type: 'background', paint: { 'background-color': '#F7F7F5' } },
         {
           id: 'basemap-amap',
           type: 'raster',
           source: 'amap-standard',
           paint: {
-            'raster-opacity': 0.84,
-            'raster-saturation': -0.88,
-            'raster-contrast': -0.1,
-            'raster-brightness-min': 0.13,
-            'raster-brightness-max': 0.96,
-            'raster-hue-rotate': -6,
+            'raster-opacity': 0.99,
+            'raster-saturation': -0.26,
+            'raster-contrast': 0.02,
+            'raster-brightness-min': 0.05,
+            'raster-brightness-max': 1,
           },
-        },
-        {
-          id: 'basemap-paper-wash',
-          type: 'background',
-          paint: { 'background-color': '#EFE9DC', 'background-opacity': 0.26 },
         },
       ],
     }
@@ -147,7 +139,7 @@ function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibre
   return {
     version: 8,
     sources: {},
-    layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#F4F2ED' } }],
+    layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#F7F7F5' } }],
   }
 }
 
@@ -176,17 +168,17 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
       type: 'heatmap' as const,
       paint: {
         'heatmap-weight': ['interpolate', ['linear'], ['coalesce', ['to-number', ['get', 'pop_est']], 0], 0, 0.04, 70, 0.5, 380, 1],
-        'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 10, 0.8, 15, 1.4],
+        'heatmap-intensity': ['interpolate', ['linear'], ['zoom'], 10, 0.82, 15, 1.4],
         'heatmap-radius': ['interpolate', ['linear'], ['zoom'], 10, 10, 15, 26],
-        'heatmap-opacity': 0.48,
+        'heatmap-opacity': 0.45,
         'heatmap-color': [
           'interpolate', ['linear'], ['heatmap-density'],
-          0, 'rgba(244, 242, 237, 0)',
-          0.16, 'rgba(226, 211, 181, 0.34)',
-          0.38, 'rgba(202, 175, 131, 0.48)',
-          0.62, 'rgba(171, 135, 88, 0.6)',
-          0.84, 'rgba(133, 97, 57, 0.7)',
-          1, 'rgba(94, 65, 36, 0.78)',
+          0, 'rgba(254, 249, 195, 0)',
+          0.18, 'rgba(254, 240, 138, 0.34)',
+          0.4, 'rgba(253, 224, 71, 0.5)',
+          0.64, 'rgba(251, 191, 36, 0.64)',
+          0.85, 'rgba(249, 115, 22, 0.74)',
+          1, 'rgba(234, 88, 12, 0.82)',
         ],
       },
     }]
@@ -200,25 +192,23 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10.5, 1.1, 13, 2.0, 15.5, 3.3],
         'circle-color': [
           'interpolate', ['linear'], ['coalesce', ['to-number', ['get', 'pop_est']], 0],
-          0, '#D7CEBC',
-          25, '#BEAA88',
-          75, '#9A7950',
-          150, '#6B4C2B',
+          0, '#FDE68A',
+          25, '#FBBF24',
+          75, '#F59E0B',
+          150, '#EA580C',
         ],
-        'circle-opacity': 0.66,
+        'circle-opacity': 0.65,
       },
     }]
   }
   if (id === 'boundary') {
     return [
-      { id: `${sourceId}-fill`, source: sourceId, type: 'fill' as const, paint: { 'fill-color': '#15171C', 'fill-opacity': 0.018 } },
-      { id: `${sourceId}-line`, source: sourceId, type: 'line' as const, paint: { 'line-color': '#252932', 'line-width': 1.5, 'line-opacity': 0.72, 'line-dasharray': [5, 3] } },
+      { id: `${sourceId}-line`, source: sourceId, type: 'line' as const, paint: { 'line-color': '#334155', 'line-width': 1.4, 'line-opacity': 0.62, 'line-dasharray': [5, 3] } },
     ]
   }
   if (id === 'analysis_area' || id === 'network_buffer') {
     return [
-      { id: `${sourceId}-fill`, source: sourceId, type: 'fill' as const, paint: { 'fill-color': '#6E685D', 'fill-opacity': 0.02 } },
-      { id: `${sourceId}-line`, source: sourceId, type: 'line' as const, paint: { 'line-color': '#7A7367', 'line-width': 1.0, 'line-opacity': 0.48, 'line-dasharray': [2, 2] } },
+      { id: `${sourceId}-line`, source: sourceId, type: 'line' as const, paint: { 'line-color': '#94A3B8', 'line-width': 1.0, 'line-opacity': 0.45, 'line-dasharray': [2, 2] } },
     ]
   }
   if (id === 'road_edges') {
@@ -227,9 +217,9 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
       source: sourceId,
       type: 'line' as const,
       paint: {
-        'line-color': '#857E72',
-        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.45, 13, 0.9, 15, 1.45],
-        'line-opacity': 0.48,
+        'line-color': '#64748B',
+        'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.45, 13, 0.9, 15, 1.4],
+        'line-opacity': 0.42,
       },
     }]
   }
@@ -241,7 +231,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
       filter: ['==', ['get', 'covered'], true],
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 13, 2.7, 15, 4.1],
-        'circle-color': '#0F6B5A',
+        'circle-color': '#0E7A65',
         'circle-opacity': 0.3,
       },
     }]
@@ -288,10 +278,10 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
         filter: ['==', ['get', '__is_expanded'], true],
         paint: {
           'circle-radius': ['get', '__exp_outer_r'],
-          'circle-color': 'rgba(250, 248, 244, 0.88)',
-          'circle-stroke-color': '#0F6B5A',
-          'circle-stroke-width': 1.4,
-          'circle-stroke-opacity': 0.88,
+          'circle-color': 'rgba(255, 255, 255, 0.94)',
+          'circle-stroke-color': '#0E7A65',
+          'circle-stroke-width': 1.45,
+          'circle-stroke-opacity': 0.92,
         },
       },
       {
@@ -301,8 +291,8 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
         filter: ['==', ['get', '__is_expanded'], true],
         paint: {
           'circle-radius': ['get', '__exp_inner_r'],
-          'circle-color': 'rgba(15, 107, 90, 0.14)',
-          'circle-stroke-color': '#0F6B5A',
+          'circle-color': 'rgba(14, 122, 101, 0.14)',
+          'circle-stroke-color': '#0E7A65',
           'circle-stroke-width': 1.9,
         },
       },
@@ -313,7 +303,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
         filter: ['==', ['get', '__is_stressed'], true],
         paint: {
           'circle-radius': ['get', '__stress_r'],
-          'circle-color': 'rgba(250, 248, 244, 0.82)',
+          'circle-color': 'rgba(255, 255, 255, 0.9)',
           'circle-stroke-color': '#D9472B',
           'circle-stroke-width': 2.0,
         },
@@ -342,12 +332,12 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
             'damaged', '#D9472B',
             'full', '#3A3F4A',
             'amber', '#C28222',
-            'ok', '#0F6B5A',
-            '#7A808D',
+            'ok', '#0E7A65',
+            '#68707E',
           ],
-          'circle-stroke-color': '#FAF8F4',
-          'circle-stroke-width': 2.1,
-          'circle-opacity': 0.97,
+          'circle-stroke-color': '#FFFFFF',
+          'circle-stroke-width': 2.2,
+          'circle-opacity': 0.94,
         },
       },
     ]
@@ -381,7 +371,8 @@ function enrichShelterFeatures(
           ? result.capacity_persons
           : null
         const capRaw = solvedCap ?? Number(feature.properties?.capacity_persons_effective ?? feature.properties?.capacity_persons ?? 100)
-        const r = baseShelterRadius(capRaw)
+        const baseR = baseShelterRadius(capRaw)
+        const r = isStressed || isExpanded ? baseR + 1.0 : baseR
         const util = typeof result?.utilization === 'number' ? result.utilization : null
         const bucket: StatusBucket = isStressed
           ? 'damaged'
@@ -436,7 +427,7 @@ export function MapView({
   const [loadingAssets, setLoadingAssets] = useState<string[]>([])
   const [tileFallbackNotice, setTileFallbackNotice] = useState(false)
   const [layerPanelOpen, setLayerPanelOpen] = useState(false)
-  const [heatmapOpacity, setHeatmapOpacity] = useState(0.48)
+  const [heatmapOpacity, setHeatmapOpacity] = useState(0.45)
   const [hiddenBuckets, setHiddenBuckets] = useState<Set<StatusBucket>>(() => new Set())
   const fittedRegionRef = useRef<string | null>(null)
 
@@ -927,7 +918,7 @@ export function MapView({
         </div>
       </div>
 
-      {/* Top-left editorial shelter briefing card */}
+      {/* Top-left compact shelter card */}
       {selectedShelter && (
         <aside className={`mp-shelter-card tone-${shelterStatus.tone}`} role="dialog" aria-label="避难场所详情">
           <div className="mp-sc-topline">
@@ -935,88 +926,61 @@ export function MapView({
               <i className={isExpanded && !isStressed ? 'is-double' : ''} />
               {shelterStatus.label}
             </span>
-            <div className="mp-sc-top-right">
-              {selectedShelter.community && <span className="mp-sc-comm">{selectedShelter.community}</span>}
-              <button
-                type="button"
-                className="mp-icon-close"
-                onClick={() => setSelectedShelterId(null)}
-                aria-label="关闭场所卡片"
-              >
-                <X size={14} />
-              </button>
-            </div>
+            <button
+              type="button"
+              className="mp-icon-close"
+              onClick={() => setSelectedShelterId(null)}
+              aria-label="关闭场所卡片"
+            >
+              <X size={14} />
+            </button>
           </div>
 
           <div className="mp-sc-header">
             <strong>{selectedShelter.name}</strong>
-            <small>{selectedShelter.address || `${region.town}应急避护点`}</small>
+            {(selectedShelter.community || selectedShelter.area_sqm) && (
+              <small>
+                {selectedShelter.community || region.town}
+                {selectedShelter.area_sqm ? ` · ${Math.round(selectedShelter.area_sqm).toLocaleString('zh-CN')} ㎡` : ''}
+              </small>
+            )}
           </div>
 
-          <div className={`mp-sc-ledger ${selectedShelter.area_sqm ? 'cols-3' : 'cols-2'}`}>
+          <div className="mp-sc-compact-stats">
             <div>
               <span>有效容量</span>
-              <b>
-                <span className="num">{selectedEffectiveCap.toLocaleString('zh-CN')}</span>
-                <small>人</small>
-              </b>
+              <b><span className="num">{selectedEffectiveCap.toLocaleString('zh-CN')}</span> <small>人</small></b>
             </div>
-            <div>
-              <span>当前安置</span>
-              <b>
-                {isStressed ? (
-                  <>
-                    <span className="num">0</span>
-                    <small>停用</small>
-                  </>
-                ) : selectedLoadPersons !== null ? (
-                  <>
-                    <span className="num">{selectedLoadPersons.toLocaleString('zh-CN')}</span>
-                    <small>人</small>
-                  </>
-                ) : (
-                  <small className="is-muted">待评估</small>
-                )}
-              </b>
-            </div>
-            {selectedShelter.area_sqm ? (
-              <div>
-                <span>场地面积</span>
-                <b>
-                  <span className="num">{Math.round(selectedShelter.area_sqm).toLocaleString('zh-CN')}</span>
-                  <small>㎡</small>
-                </b>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="mp-sc-load">
-            <div className="mp-sc-load-head">
-              <span>承载负荷率</span>
+            <div className="is-right">
+              <span>承载率</span>
               {isStressed ? (
-                <em className="tone-danger">
+                <b className="tone-danger">
                   {selectedLoadPersons !== null && selectedLoadPersons > 0
-                    ? `受灾停用 · 原承载 ${selectedLoadPersons.toLocaleString('zh-CN')} 人`
-                    : '受灾停用 · 容量置零'}
-                </em>
+                    ? <>原 <span className="num">{selectedLoadPersons.toLocaleString('zh-CN')}</span> 人 · 停用</>
+                    : '停用置零'}
+                </b>
               ) : selectedUtilPct !== null ? (
-                <b className="num">{selectedUtilPct.toFixed(0)}%</b>
+                <b>
+                  <span className="num">{selectedUtilPct.toFixed(0)}%</span>
+                  {selectedLoadPersons !== null && <small>（{selectedLoadPersons.toLocaleString('zh-CN')} 人）</small>}
+                </b>
               ) : (
-                <em className="tone-muted">运行评估后生成</em>
+                <b className="is-muted">待评估</b>
               )}
             </div>
-            <div className="mp-sc-track" aria-hidden="true">
-              <div
-                className={`mp-sc-fill tone-${shelterStatus.tone}`}
-                style={{
-                  width: isStressed
-                    ? '100%'
-                    : selectedUtilPct !== null
-                      ? `${Math.min(100, Math.max(2, selectedUtilPct))}%`
-                      : '0%',
-                }}
-              />
-            </div>
+          </div>
+
+          <div className="mp-sc-track" aria-hidden="true">
+            <div
+              className={`mp-sc-fill tone-${shelterStatus.tone}`}
+              style={{
+                width: isStressed
+                  ? '100%'
+                  : selectedUtilPct !== null
+                    ? `${Math.min(100, Math.max(2, selectedUtilPct))}%`
+                    : '0%',
+              }}
+            />
           </div>
 
           <button
@@ -1068,7 +1032,7 @@ export function MapView({
                     <span className="mp-swatch is-ramp" aria-hidden="true" />
                     <span className="mp-layer-copy">
                       <strong>人口热力</strong>
-                      <small>连续密度场（暖沙—赭石色阶）</small>
+                      <small>连续密度场（浅黄—亮橙色阶）</small>
                     </span>
                     <span className={`mp-check ${heatmapOn ? 'is-on' : ''}`}>
                       {heatmapOn && <Check size={11} strokeWidth={2.6} />}
@@ -1216,14 +1180,14 @@ export function MapView({
                   className={basemapStyle === 'amap_light' ? 'active' : ''}
                   onClick={() => setBasemapStyle('amap_light')}
                 >
-                  高德浅灰纸图
+                  高德亮色底图
                 </button>
                 <button
                   type="button"
                   className={basemapStyle === 'local_vector' ? 'active' : ''}
                   onClick={() => setBasemapStyle('local_vector')}
                 >
-                  纯路网沙盘
+                  极简路网底图
                 </button>
               </div>
             </div>
