@@ -455,7 +455,8 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
 
     expect(await screen.findByTestId('map-view')).toHaveTextContent('小榄镇')
     expect(screen.getByText('暂不支持规划')).toBeInTheDocument()
-    expect(await screen.findByText(/EXCLUDED_GEO_DRIFT/)).toBeInTheDocument()
+    expect(await screen.findByText(/部分避难场所与步行路网偏差超 200 米/)).toBeInTheDocument()
+    expect(screen.queryByText(/EXCLUDED_GEO_DRIFT/)).not.toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalledWith('/api/c/v1/sessions', expect.anything())
   })
 })

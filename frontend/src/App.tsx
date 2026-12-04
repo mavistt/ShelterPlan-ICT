@@ -121,6 +121,19 @@ function useShelters(regionId?: string) {
   return { shelters, isLoading: query.isLoading }
 }
 
+function formatExclusionReason(town: string, reason?: string | null): string {
+  const raw = (reason ?? '').trim()
+  if (!raw) return `${town}数据正在核验中，暂不支持在线规划，可切换至石岐街道或东区街道。`
+  if (/EXCLUDED_GEO_DRIFT/i.test(raw) || /snap/i.test(raw)) {
+    const thresholdMatch = raw.match(/(\d+(?:\.\d+)?)\s*m\s+shelter\s+snap/i)
+    const threshold = thresholdMatch ? `${thresholdMatch[1]} 米` : '200 米'
+    return `${town}数据正在核验（部分避难场所与步行路网偏差超 ${threshold}），暂不支持在线规划，可切换至石岐街道或东区街道。`
+  }
+  const clean = raw.replace(/^[A-Z0-9_]+:\s*/, '').trim()
+  if (/[\u4e00-\u9fff]/.test(clean) && clean) return `${town}暂不支持在线规划：${clean}`
+  return `${town}数据尚未通过空间准入核验，暂不支持在线规划，可切换至石岐街道或东区街道。`
+}
+
 function useSession(region?: RegionMetadata) {
   const regionId = useWorkspace((s) => s.regionId)
   const sessionId = useWorkspace((s) => s.sessionId)
@@ -133,9 +146,7 @@ function useSession(region?: RegionMetadata) {
   useEffect(() => {
     if (!region || !health.data || sessionId) return
     if (region.enabled === false) {
-      setBusy(false, region.exclusion_reason
-        ? `${region.town} 暂不支持规划：${region.exclusion_reason}`
-        : `${region.town} 暂不支持规划，可切换到其他街道。`)
+      setBusy(false, formatExclusionReason(region.town, region.exclusion_reason))
       return
     }
     let cancelled = false
