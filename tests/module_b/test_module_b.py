@@ -449,6 +449,112 @@ class PlannerAndVerifierTests(unittest.TestCase):
         self.assertEqual([pt.get("solver_status") for pt in toy_pts], ["OPTIMAL", "OPTIMAL"])
         self.assertEqual([pt.get("optimality_proven") for pt in toy_pts], [True, True])
 
+    def test_greedy_and_mip_align_on_multitier_standalone_stackable_and_exclusive_group(self):
+        from backend.evaluation.real_data_runner import _greedy_budget_curve
+
+        data, scenario, base_options = load_fixture("tests/module_b/fixtures/toy_case.json")
+        constrained = data.model_copy(update={
+            "shelters": [row.model_copy(update={"capacity_persons": 50}) for row in data.shelters],
+        })
+        base = base_options[0].model_dump()
+
+        # 1. Mutually-exclusive standalone tiers on the SAME shelter must never stack in MIP or Greedy.
+        standalone_tiers = [
+            ImprovementOption(**{**base, "option_id": "RECOVERY_A_T1", "shelter_id": "A", "delta_capacity_persons": 40, "cost_units": 3, "combination_policy": "standalone"}),
+            ImprovementOption(**{**base, "option_id": "RECOVERY_A_T2", "shelter_id": "A", "delta_capacity_persons": 75, "cost_units": 5, "combination_policy": "standalone"}),
+            ImprovementOption(**{**base, "option_id": "RECOVERY_B_T1", "shelter_id": "B", "delta_capacity_persons": 40, "cost_units": 3, "combination_policy": "standalone"}),
+        ]
+        mip_st = optimize_budgeted(constrained, scenario, standalone_tiers, 8.0)
+        grd_st = _greedy_budget_curve(constrained, scenario, standalone_tiers, [8.0])["plans"]["8.0"]
+        self.assertEqual(verify_budgeted(constrained, scenario, standalone_tiers, mip_st, 8.0)["verification_status"], "PASS_DEMO")
+        self.assertEqual(grd_st["verification_status"], "PASS_DEMO")
+        self.assertEqual(len([oid for oid in mip_st["selected_option_ids"] if oid.startswith("RECOVERY_A_")]), 1)
+        self.assertEqual(len([oid for oid in grd_st["selected_option_ids"] if oid.startswith("RECOVERY_A_")]), 1)
+        self.assertEqual([row["option_id"] for row in grd_st["selected_options"]], grd_st["selected_option_ids"])
+        self.assertIsNotNone(grd_st["weighted_walk_time_min"])
+
+        # 2. Stackable options on the SAME shelter CAN stack in both MIP and Greedy,
+        # while a standalone option on that shelter cannot stack with a stackable option.
+        stack_opts = [
+            ImprovementOption(**{**base, "option_id": "A_STACK_1", "shelter_id": "A", "delta_capacity_persons": 30, "cost_units": 2, "combination_policy": "stackable"}),
+            ImprovementOption(**{**base, "option_id": "A_STACK_2", "shelter_id": "A", "delta_capacity_persons": 30, "cost_units": 2, "combination_policy": "stackable"}),
+            ImprovementOption(**{**base, "option_id": "A_SOLO", "shelter_id": "A", "delta_capacity_persons": 25, "cost_units": 2, "combination_policy": "standalone"}),
+        ]
+        mip_sk = optimize_budgeted(constrained, scenario, stack_opts, 6.0)
+        grd_sk = _greedy_budget_curve(constrained, scenario, stack_opts, [6.0])["plans"]["6.0"]
+        self.assertEqual(set(mip_sk["selected_option_ids"]), {"A_STACK_1", "A_STACK_2"})
+        self.assertEqual(set(grd_sk["selected_option_ids"]), {"A_STACK_1", "A_STACK_2"})
+        self.assertEqual(grd_sk["verification_status"], "PASS_DEMO")
+
+        # 3. Named exclusive_group blocks picking two options in the same group across shelters.
+        excl_opts = [
+            ImprovementOption(**{**base, "option_id": "A_G1", "shelter_id": "A", "delta_capacity_persons": 50, "cost_units": 2, "combination_policy": "exclusive_group", "exclusive_group": "G1"}),
+            ImprovementOption(**{**base, "option_id": "B_G1", "shelter_id": "B", "delta_capacity_persons": 50, "cost_units": 2, "combination_policy": "exclusive_group", "exclusive_group": "G1"}),
+        ]
+        mip_ex = optimize_budgeted(constrained, scenario, excl_opts, 4.0)
+        grd_ex = _greedy_budget_curve(constrained, scenario, excl_opts, [4.0])["plans"]["4.0"]
+        self.assertEqual(len(mip_ex["selected_option_ids"]), 1)
+        self.assertEqual(len(grd_ex["selected_option_ids"]), 1)
+        self.assertEqual(grd_ex["verification_status"], "PASS_DEMO")
+
+    def test_multitier_multishelter_shiqi_optimize_enriches_greedy_comparison_and_beats_greedy(self):
+        sites = [
+            ("zs_5418f17c8e", 680.0, 1200.0),
+            ("zs_04ec8cb884", 650.0, 1150.0),
+            ("zs_9886d2ef6a", 620.0, 1100.0),
+            ("zs_9ae03a468b", 590.0, 1050.0),
+            ("zs_16e73eb7d2", 560.0, 1000.0),
+        ]
+        options = []
+        for sid, cap1, cap2 in sites:
+            for tier, cap, cost in (("T1", cap1, 3.0), ("T2", cap2, 5.0)):
+                options.append({
+                    "option_id": f"RECOVERY_{sid}_{tier}",
+                    "shelter_id": sid,
+                    "action": "hypothetical_capacity_increase",
+                    "delta_capacity_persons": cap,
+                    "cost_units": cost,
+                    "eligible": True,
+                    "source_status": "hypothetical_assumption",
+                    "hypothetical": True,
+                    "human_confirmed": False,
+                    "combination_policy": "standalone",
+                })
+        result = execute_task(TaskRequest(
+            task_type="optimize",
+            region_id="shiqi",
+            analysis_mode="demo",
+            changes={
+                "disabled_shelter_ids": ["zs_a0d74bfdf1", "zs_7c10257791"],
+                "budget_units": 12.0,
+            },
+            improvement_options=options,
+        ))
+        opt = result["result_detail"]["optimization"]
+        self.assertEqual(opt["solver_status"], "OPTIMAL")
+        self.assertTrue(opt["optimality_proven"])
+        self.assertEqual(result["verification_status"], "PASS_DEMO")
+
+        greedy = opt.get("greedy_comparison") or {}
+        self.assertEqual(greedy.get("status"), "available")
+        self.assertIsInstance(greedy.get("weighted_walk_time_min"), float)
+        self.assertGreater(greedy["weighted_walk_time_min"], 0.0)
+        self.assertEqual(
+            [row["option_id"] for row in greedy.get("selected_options", [])],
+            greedy.get("selected_option_ids", []),
+        )
+        self.assertTrue(all(
+            {"option_id", "shelter_id", "delta_capacity_persons", "cost_units", "combination_policy"} <= set(row)
+            for row in greedy.get("selected_options", [])
+        ))
+        # Multi-tier mutual exclusivity on every shelter in both MIP and Greedy.
+        mip_shelters = [row["shelter_id"] for row in opt["selected_options"]]
+        grd_shelters = [row["shelter_id"] for row in greedy["selected_options"]]
+        self.assertEqual(len(mip_shelters), len(set(mip_shelters)))
+        self.assertEqual(len(grd_shelters), len(set(grd_shelters)))
+        # Calibrated B=12 multi-hub scenario: MIP (4x T1 = +2540) strictly beats Greedy (2x T2 = +2350).
+        self.assertGreater(opt["objective_value"], greedy["served_demand"] + 100.0)
+
 
 if __name__ == "__main__":
     unittest.main()

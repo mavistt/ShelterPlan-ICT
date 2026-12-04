@@ -298,9 +298,15 @@ def expand_options(raw: Iterable[dict[str, Any]] | None) -> list[dict[str, Any]]
             "delta_capacity_persons": capacity_value,
             "cost_units": cost_value,
         })
-        if row.get("combination_policy") in {"standalone", "stackable", "exclusive_group"}:
-            option["combination_policy"] = row["combination_policy"]
+        policy = row.get("combination_policy")
+        group = row.get("exclusive_group")
+        if isinstance(group, str):
+            group = group.strip() or None
+        if policy in {"standalone", "stackable", "exclusive_group"}:
+            option["combination_policy"] = policy
+        elif group:
+            option["combination_policy"] = "exclusive_group"
         if option["combination_policy"] == "exclusive_group":
-            option["exclusive_group"] = row.get("exclusive_group")
+            option["exclusive_group"] = group
         rows.append(option)
     return rows[:12]

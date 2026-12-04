@@ -96,6 +96,8 @@ class HarnessExecutor:
                                   claim=request.claim)
             summary = project(result, task_type=request.task_type, config=self.config,
                               scenario_params=state.params.business_fields())
+            if request.task_type == "disaster_recovery":
+                _attach_composite_selected_options(result, summary, self.config.summary_max_bytes)
             if (request.task_type == "explain_result" and request.result_id
                     and self.session.has_result(request.result_id)):
                 stored_target = self.session.get_result(request.result_id).get("summary") or {}
@@ -107,6 +109,7 @@ class HarnessExecutor:
                         "solver_status": stored_target.get("solver_status"),
                         "optimality_proven": stored_target.get("optimality_proven"),
                         "verification_status": stored_target.get("verification_status"),
+                        "scenario_params": stored_target.get("scenario_params"),
                         "metrics": stored_target.get("metrics"),
                         "detail": stored_target.get("detail"),
                         "evidence": stored_target.get("evidence"),
@@ -115,14 +118,18 @@ class HarnessExecutor:
                     explanation["target_summary"] = target_snapshot
                     if json_bytes(summary) > self.config.summary_max_bytes:
                         # Compact composite detail before dropping detail outright so
-                        # disaster_recovery explanations keep baseline/damage/recovery comparison.
+                        # disaster_recovery explanations keep baseline/damage/recovery comparison,
+                        # multi-shelter disabled list, and multi-tier selected_options metadata.
                         t_detail = target_snapshot.get("detail")
                         if isinstance(t_detail, dict) and isinstance(t_detail.get("composite"), dict):
                             comp = t_detail["composite"]
                             checks = comp.get("constraint_checks") or []
                             compact_comp = {
                                 "status": comp.get("status"),
-                                "comparison": comp.get("comparison"),
+                                "disabled_shelter_ids": list(
+                                    (stored_target.get("scenario_params") or {}).get("disabled_shelter_ids") or []
+                                ),
+                                "comparison": _compact_comparison_options(comp.get("comparison")),
                                 "stage_count": len(comp.get("stages") or []),
                                 "constraint_checks_passed": sum(
                                     1 for row in checks if isinstance(row, dict) and row.get("passed")
@@ -493,3 +500,82 @@ def _normalize_request(request: ExecuteRequest) -> tuple[dict[str, Any], dict[st
     if request.task_type in {"optimize", "diagnose_intervene"}:
         parameters.pop("budget_units", None)
     return changes, parameters
+
+
+_OPTION_META_KEYS = (
+    "option_id",
+    "shelter_id",
+    "delta_capacity_persons",
+    "cost_units",
+    "combination_policy",
+    "exclusive_group",
+)
+
+
+def _compact_option_rows(rows: Any) -> list[dict[str, Any]]:
+    if not isinstance(rows, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        item = {key: row.get(key) for key in _OPTION_META_KEYS if key in row}
+        if item:
+            out.append(item)
+    return out
+
+
+def _compact_comparison_options(comparison: Any) -> Any:
+    if not isinstance(comparison, dict):
+        return comparison
+    comp = dict(comparison)
+    if isinstance(comp.get("selected_options"), list):
+        comp["selected_options"] = _compact_option_rows(comp["selected_options"])
+    greedy = comp.get("greedy_comparison")
+    if isinstance(greedy, dict) and isinstance(greedy.get("selected_options"), list):
+        comp["greedy_comparison"] = {
+            **greedy,
+            "selected_options": _compact_option_rows(greedy["selected_options"]),
+        }
+    return comp
+
+
+def _attach_composite_selected_options(
+    full_result: dict[str, Any], summary: dict[str, Any], max_bytes: int
+) -> None:
+    """Attach compact MIP selected_options metadata onto composite comparison when budget allows."""
+    detail = summary.get("detail")
+    if not isinstance(detail, dict):
+        return
+    composite = detail.get("composite")
+    if not isinstance(composite, dict):
+        return
+    comparison = composite.get("comparison")
+    if not isinstance(comparison, dict):
+        return
+    if "selected_options" in comparison and isinstance(comparison["selected_options"], list):
+        return
+
+    contract = ((full_result.get("result_detail") or {}).get("composite") or {}).get("contract") or {}
+    submitted_by_id = {
+        str(row.get("option_id")): row
+        for row in (contract.get("improvement_options") or [])
+        if isinstance(row, dict) and row.get("option_id")
+    }
+    selected_ids = comparison.get("selected_option_ids") or []
+    selected_rows = _compact_option_rows(
+        [submitted_by_id[oid] for oid in selected_ids if oid in submitted_by_id]
+    )
+    comparison["selected_options"] = selected_rows
+    if json_bytes(summary) > max_bytes:
+        # Compact greedy_comparison.selected_options if present before giving up.
+        greedy = comparison.get("greedy_comparison")
+        if isinstance(greedy, dict) and isinstance(greedy.get("selected_options"), list):
+            greedy["selected_options"] = _compact_option_rows(greedy["selected_options"])
+    if json_bytes(summary) > max_bytes:
+        comparison.pop("selected_options", None)
+    for _ in range(3):
+        measured = json_bytes(summary)
+        if summary.get("summary_bytes") == measured:
+            break
+        summary["summary_bytes"] = measured

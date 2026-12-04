@@ -122,6 +122,7 @@ def _greedy_budget_curve(data, scenario, options, budget_levels, initial_assignm
             "weighted_walk_time_min": current.weighted_walk_time_min,
             "cost_units": spent, "budget_units": budget,
             "selected_option_ids": plan["selected_option_ids"],
+            "selected_options": plan["selected_options"],
             "verification_status": certificate["verification_status"],
         }
 
@@ -131,9 +132,15 @@ def _greedy_budget_curve(data, scenario, options, budget_levels, initial_assignm
             for option in remaining:
                 if spent + option.cost_units > budget + 1e-9 or spent + option.cost_units > max_budget + 1e-9:
                     continue
-                trial = [*selected, option]
-                if any(row.shelter_id == option.shelter_id for row in selected):
+                if any(row.option_id == option.option_id for row in selected):
                     continue
+                if any(
+                    row.shelter_id == option.shelter_id
+                    and (row.combination_policy != "stackable" or option.combination_policy != "stackable")
+                    for row in selected
+                ):
+                    continue
+                trial = [*selected, option]
                 groups = [row.exclusive_group for row in trial if row.combination_policy == "exclusive_group"]
                 if len(groups) != len(set(groups)):
                     continue

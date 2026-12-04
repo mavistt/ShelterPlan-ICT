@@ -74,7 +74,7 @@ def _params_line(params: dict[str, Any]) -> str:
     budget = params.get("budget_units")
     return (
         f"需求比例 {ratio_text}；步行阈值 {_num(params.get('max_walk_time_min'), 1)} 分钟；"
-        f"预算 {('未设置' if budget is None else _num(budget, 2))}；"
+        f"预算 {('未设置' if budget is None else _num(budget, 2))}。"
         f"停用场所 {len(params.get('disabled_shelter_ids') or [])} 个"
     )
 
@@ -113,6 +113,9 @@ def compose_answer(control: ControlResult, *, params: ScenarioParams,
                   if isinstance(row, dict)}
         comparison = composite.get("comparison") or {}
         lines.append("【复合任务】灾后恢复流程已执行：基线评估 → 受损评估 → 瓶颈诊断 → 恢复优化 → 对照 → 核验。")
+        disabled = (bindings.get("scenario_params") or {}).get("disabled_shelter_ids") or []
+        if disabled:
+            lines.append(f"【受灾停用】停用场所共 {len(disabled)} 处：{'、'.join(disabled)}。")
         for stage_id, label, key in (
             ("baseline", "灾前基线", "baseline"),
             ("damage", "受损后", "damaged"),
@@ -124,23 +127,35 @@ def compose_answer(control: ControlResult, *, params: ScenarioParams,
             if key == "recovered":
                 served = metrics_row.get("optimized_served_demand", served)
             lines.append(
-                f"【{label}】服务人数 {_num(served)}；情景 {stage.get('scenario_id') or 'n/a'}；"
+                f"【{label}】服务人数 {_num(served)}。"
+                f"情景 {stage.get('scenario_id') or 'n/a'}；"
                 f"结果 {stage.get('result_id') or 'n/a'}；求解 {stage.get('solver_status') or 'n/a'}；"
                 f"Verifier {stage.get('verification_status') or 'n/a'}。"
             )
         diagnosis = stages.get("diagnose") or {}
         lines.append(
-            f"【瓶颈诊断】未服务节点 {_count((diagnosis.get('metrics') or {}).get('diagnosed_unserved_nodes'))}；"
+            f"【瓶颈诊断】未服务节点 {_count((diagnosis.get('metrics') or {}).get('diagnosed_unserved_nodes'))}。"
             f"Skill Trace {', '.join(diagnosis.get('skill_ids') or []) or 'n/a'}。"
         )
         selected = comparison.get("selected_option_ids") or []
         lines.append(
-            f"【恢复方案】选中项目 {'、'.join(selected) if selected else '无'}；"
+            f"【恢复方案】选中项目 {'、'.join(selected) if selected else '无'}。"
             f"实际成本 {_num(comparison.get('recovered', {}).get('total_cost_units'), 2)} / "
             f"预算 {_num(comparison.get('budget_units'), 2)}；"
             f"服务损失 {_num(comparison.get('damage_service_loss'))}；"
             f"恢复新增服务 {_num(comparison.get('recovery_service_gain'))}。"
         )
+        greedy = comparison.get("greedy_comparison") or {}
+        if isinstance(greedy, dict) and greedy.get("status") == "available":
+            g_served = greedy.get("greedy_served_demand", greedy.get("served_demand"))
+            g_cost = greedy.get("cost_units", greedy.get("greedy_cost_units"))
+            g_sel = greedy.get("selected_option_ids") or greedy.get("greedy_selected_option_ids") or []
+            if g_served is not None:
+                cost_part = f"，成本 {_num(g_cost, 2)}" if isinstance(g_cost, (int, float)) else ""
+                lines.append(
+                    f"【Greedy对照】选中项目 {'、'.join(g_sel) if g_sel else '无'}。"
+                    f"Greedy 已服务 {_num(g_served)} 人{cost_part}。"
+                )
         recovery_ratio = comparison.get("recovery_ratio") or {}
         if recovery_ratio.get("status") == "APPLICABLE":
             lines.append(f"【恢复比例】{_num(float(recovery_ratio.get('value') or 0) * 100, 1)}%。")
@@ -148,7 +163,8 @@ def compose_answer(control: ControlResult, *, params: ScenarioParams,
             lines.append("【恢复比例】不适用：受损阶段未造成可测得的服务人数下降。")
         lines.append(
             f"【跨阶段约束】通过 {sum(1 for row in composite.get('constraint_checks') or [] if row.get('passed'))}/"
-            f"{len(composite.get('constraint_checks') or [])} 项；Trace {composite.get('execution_trace_id') or 'n/a'}。"
+            f"{len(composite.get('constraint_checks') or [])} 项。"
+            f"Trace {composite.get('execution_trace_id') or 'n/a'}。"
         )
         if composite.get("disclosure"):
             lines.append(str(composite["disclosure"]))
@@ -259,6 +275,13 @@ def compose_answer(control: ControlResult, *, params: ScenarioParams,
         t_diag = t_detail.get("diagnosis") if isinstance(t_detail, dict) else None
         if isinstance(t_comp, dict) and isinstance(t_comp.get("comparison"), dict):
             cmp = t_comp["comparison"]
+            t_disabled = (
+                (target.get("scenario_params") or {}).get("disabled_shelter_ids")
+                or t_comp.get("disabled_shelter_ids")
+                or []
+            )
+            if t_disabled:
+                lines.append(f"【受灾停用明细】停用场所共 {len(t_disabled)} 处：{'、'.join(t_disabled)}。")
             base_s = (cmp.get("baseline") or {}).get("served_demand")
             dmg_s = (cmp.get("damaged") or {}).get("served_demand")
             rec_row = cmp.get("recovered") or {}
@@ -286,15 +309,17 @@ def compose_answer(control: ControlResult, *, params: ScenarioParams,
             if isinstance(g_comp, dict) and g_comp.get("status") == "available":
                 g_served = g_comp.get("greedy_served_demand", g_comp.get("served_demand"))
                 g_gap = g_comp.get("served_demand_gap")
+                g_sel = g_comp.get("selected_option_ids") or g_comp.get("greedy_selected_option_ids") or []
+                g_sel_prefix = f"Greedy 选中项目：{'、'.join(g_sel)}。" if g_sel else ""
                 if g_gap is not None:
                     lines.append(
-                        f"【阶段与对照证据】Greedy对照=available（Greedy 已服务 {_num(g_served)} 人，"
+                        f"【阶段与对照证据】{g_sel_prefix}Greedy对照=available（Greedy 已服务 {_num(g_served)} 人，"
                         f"MIP 差值 {_num(g_gap)} 人）；"
                         "HYPOTHETICAL 假设参数不代表真实工程报价。"
                     )
                 elif g_served is not None:
                     lines.append(
-                        f"【阶段与对照证据】Greedy对照=available（Greedy 已服务 {_num(g_served)} 人，"
+                        f"【阶段与对照证据】{g_sel_prefix}Greedy对照=available（Greedy 已服务 {_num(g_served)} 人，"
                         f"恢复优化已服务 {_num(rec_s)} 人）；"
                         "HYPOTHETICAL 假设参数不代表真实工程报价。"
                     )

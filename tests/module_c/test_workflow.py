@@ -361,3 +361,245 @@ def test_answer_explain_result_includes_disaster_recovery_and_stress_details():
     assert "zs_a0d74bfdf1" in stress_text and "3,710.20" in stress_text
     stress_audit = check_citations(stress_text, {"summaries": [stress_summary]})
     assert stress_audit["consistent"], stress_audit
+
+
+def test_composite_multishelter_multitier_parsing_and_normalization():
+    from agent.intent.extractor import _deterministic_repairs, rule_extract
+    from agent.intent.normalizer import apply_ops, expand_options
+
+    # 1. Explicit multi-tier IDs + 3 disabled shelters + mixed policies (standalone / stackable / exclusive_group)
+    prompt = (
+        "请分析石岐街道灾后恢复规划。停用场所 zs_a0d74bfdf1、zs_7c10257791, zs_f1e6d13f73。"
+        "恢复预算为16个单位，需求比例为0.2，步行时间为15分钟。"
+        "候选项目："
+        "方案 RECOVERY_zs_5418f17c8e_T1：zs_5418f17c8e（Ⅰ档）扩容680人，成本为3，不可叠加；"
+        "方案 RECOVERY_zs_5418f17c8e_T2：zs_5418f17c8e（Ⅱ档）扩容1200人，成本为5，不可叠加；"
+        "方案 RECOVERY_zs_04ec8cb884_T1：zs_04ec8cb884（Ⅰ档）扩容650人，成本为3，互斥组 G1；"
+        "方案 RECOVERY_zs_04ec8cb884_T2：zs_04ec8cb884（Ⅱ档）扩容1150人，成本为5，互斥组 G1；"
+        "项目 OPT_STACK_1：zs_9886d2ef6a 扩容500人，成本为2，可叠加；"
+        "项目 OPT_STACK_2：zs_9886d2ef6a 扩容500人，成本为2，可叠加。"
+    )
+    intent = rule_extract(prompt)
+    assert intent.name == "disaster_recovery"
+    ops_by_field = {op.field: op.value for op in intent.ops}
+    assert ops_by_field["disabled_shelter_ids"] == ["zs_a0d74bfdf1", "zs_7c10257791", "zs_f1e6d13f73"]
+    assert ops_by_field["budget_units"] == pytest.approx(16.0)
+    assert ops_by_field["population_demand_ratio"] == pytest.approx(0.2)
+    assert ops_by_field["max_walk_time_min"] == pytest.approx(15.0)
+    assert len(intent.options) == 6
+    assert [row["option_id"] for row in intent.options] == [
+        "RECOVERY_zs_5418f17c8e_T1",
+        "RECOVERY_zs_5418f17c8e_T2",
+        "RECOVERY_zs_04ec8cb884_T1",
+        "RECOVERY_zs_04ec8cb884_T2",
+        "OPT_STACK_1",
+        "OPT_STACK_2",
+    ]
+    assert intent.options[0]["combination_policy"] == "standalone"
+    assert intent.options[2]["combination_policy"] == "exclusive_group"
+    assert intent.options[2]["exclusive_group"] == "G1"
+    assert intent.options[4]["combination_policy"] == "stackable"
+
+    expanded = expand_options(intent.options)
+    assert len(expanded) == 6
+    assert expanded[2]["combination_policy"] == "exclusive_group"
+    assert expanded[2]["exclusive_group"] == "G1"
+    assert expanded[4]["combination_policy"] == "stackable"
+
+    # Grounding through apply_ops and _deterministic_repairs must keep all 3 shelters and 6 options.
+    repaired = _deterministic_repairs(prompt, ParsedIntent("optimize"))
+    assert repaired.name == "disaster_recovery"
+    assert len(repaired.options) == 6
+    normalized = apply_ops(PARAMS, repaired.ops, text=prompt)
+    assert list(normalized.params.disabled_shelter_ids) == ["zs_a0d74bfdf1", "zs_7c10257791", "zs_f1e6d13f73"]
+    assert normalized.params.budget_units == pytest.approx(16.0)
+
+    # 2. Implicit multi-tier without explicit option_id auto-disambiguates _T1/_T2, while single site keeps RECOVERY_{sid}.
+    implicit_prompt = (
+        "请分析石岐街道灾后恢复规划。停用场所 zs_a0d74bfdf1 和 zs_7c10257791。"
+        "恢复预算为12个单位，需求比例为0.2，步行时间为15分钟。"
+        "候选项目：zs_5418f17c8e 扩容680人，成本为3；zs_5418f17c8e 扩容1200人，成本为5；"
+        "zs_9886d2ef6a 扩容620人，成本为3。"
+    )
+    implicit_intent = rule_extract(implicit_prompt)
+    assert [row["option_id"] for row in implicit_intent.options] == [
+        "RECOVERY_zs_5418f17c8e_T1",
+        "RECOVERY_zs_5418f17c8e_T2",
+        "RECOVERY_zs_9886d2ef6a",
+    ]
+    assert all(row["combination_policy"] == "standalone" for row in implicit_intent.options)
+
+
+def test_answer_disaster_recovery_and_explain_multitier_zero_numeric_audit_violations():
+    from agent.harness.executor import _attach_composite_selected_options, _compact_comparison_options
+    from agent.numeric_audit import check_citations
+
+    disabled = ("zs_a0d74bfdf1", "zs_7c10257791", "zs_f1e6d13f73")
+    rec_params = ScenarioParams(0.2, 15.0, 16.0, disabled, "shelterplan_module_a_v2.0-demo__shiqi", "demo", "shiqi")
+    selected_ids = [
+        "RECOVERY_zs_5418f17c8e_T2",
+        "RECOVERY_zs_04ec8cb884_T2",
+        "RECOVERY_zs_c9d5429d03_T1",
+        "RECOVERY_zs_9886d2ef6a_T1",
+    ]
+    greedy_selected = [
+        {
+            "option_id": "RECOVERY_zs_5418f17c8e_T2",
+            "shelter_id": "zs_5418f17c8e",
+            "delta_capacity_persons": 1200.0,
+            "cost_units": 5.0,
+            "combination_policy": "standalone",
+            "exclusive_group": None,
+        },
+        {
+            "option_id": "RECOVERY_zs_04ec8cb884_T2",
+            "shelter_id": "zs_04ec8cb884",
+            "delta_capacity_persons": 1150.0,
+            "cost_units": 5.0,
+            "combination_policy": "standalone",
+            "exclusive_group": None,
+        },
+        {
+            "option_id": "RECOVERY_zs_c9d5429d03_T2",
+            "shelter_id": "zs_c9d5429d03",
+            "delta_capacity_persons": 1100.0,
+            "cost_units": 5.0,
+            "combination_policy": "standalone",
+            "exclusive_group": None,
+        },
+    ]
+    summary = _summary(
+        task_type="disaster_recovery",
+        scenario_id="c-rec-16-recovered",
+        metrics={
+            "served_demand": 3138.85,
+            "total_demand": 120343.36,
+            "weighted_walk_time_min": 5.87,
+            "optimized_served_demand": 6698.85,
+            "diagnosed_unserved_nodes": 7280,
+            "baseline_served_demand": 11957.97,
+            "damaged_served_demand": 3138.85,
+            "recovered_served_demand": 6698.85,
+        },
+        scenario_params=rec_params.business_fields(),
+        detail={
+            "composite": {
+                "status": "COMPLETED",
+                "execution_trace_id": "trace-987654-3210",
+                "stages": [
+                    {"stage_id": "baseline", "scenario_id": "s-4800-base", "result_id": "res-9123-base",
+                     "solver_status": "OPTIMAL", "verification_status": "PASS_DEMO"},
+                    {"stage_id": "damage", "scenario_id": "s-4800-dmg", "result_id": "res-9456-dmg",
+                     "solver_status": "OPTIMAL", "verification_status": "PASS_DEMO"},
+                    {"stage_id": "diagnose", "skill_ids": ["S05"], "metrics": {"diagnosed_unserved_nodes": 7280}},
+                    {"stage_id": "recovery", "scenario_id": "s-4800-rec", "result_id": "res-9789-rec",
+                     "solver_status": "OPTIMAL", "verification_status": "PASS_DEMO"},
+                ],
+                "comparison": {
+                    "baseline": {"served_demand": 11957.97},
+                    "damaged": {"served_demand": 3138.85},
+                    "recovered": {
+                        "optimized_served_demand": 6698.85,
+                        "total_cost_units": 16.0,
+                        "budget_units": 16.0,
+                        "optimized_weighted_walk_time_min": 5.87,
+                    },
+                    "damage_service_loss": 8819.12,
+                    "recovery_service_gain": 3560.0,
+                    "recovery_ratio": {"status": "APPLICABLE", "value": 3560.0 / 8819.12},
+                    "budget_units": 16.0,
+                    "selected_option_ids": selected_ids,
+                    "greedy_comparison": {
+                        "status": "available",
+                        "served_demand": 6588.85,
+                        "weighted_walk_time_min": 6.10,
+                        "selected_option_ids": [row["option_id"] for row in greedy_selected],
+                        "selected_options": greedy_selected,
+                        "cost_units": 15.0,
+                        "budget_units": 16.0,
+                    },
+                },
+                "constraint_checks": [{"check_id": f"C{i}", "passed": True} for i in range(22)],
+            }
+        },
+    )
+
+    # Executor helper enriches MIP selected_options from full composite contract cleanly.
+    full_result = {
+        "result_detail": {
+            "composite": {
+                "contract": {
+                    "improvement_options": [
+                        {"option_id": oid, "shelter_id": oid.split("_")[1] + "_" + oid.split("_")[2],
+                         "delta_capacity_persons": 1200.0 if oid.endswith("_T2") else 620.0,
+                         "cost_units": 5.0 if oid.endswith("_T2") else 3.0,
+                         "combination_policy": "standalone", "exclusive_group": None,
+                         "action": "hypothetical_capacity_increase", "source_status": "hypothetical_assumption"}
+                        for oid in selected_ids
+                    ]
+                }
+            }
+        }
+    }
+    _attach_composite_selected_options(full_result, summary, max_bytes=20 * 1024)
+    mip_meta = summary["detail"]["composite"]["comparison"]["selected_options"]
+    assert [row["option_id"] for row in mip_meta] == selected_ids
+    assert "action" not in mip_meta[0]
+
+    # Disaster recovery answer must contain all 3 disabled shelters, multi-tier IDs, and ZERO audit violations.
+    rec_outcome = _outcome(summary)
+    rec_control = ControlResult(
+        status="ok",
+        plan=RoutePlan(action="task", task_type="disaster_recovery"),
+        outcome=rec_outcome,
+        summary=summary,
+        bindings=bind_outcome(rec_outcome),
+    )
+    rec_text = compose_answer(rec_control, params=rec_params)
+    assert "【受灾停用】停用场所共 3 处" in rec_text
+    assert all(sid in rec_text for sid in disabled)
+    assert all(oid in rec_text for oid in selected_ids)
+    assert "【Greedy对照】" in rec_text and "6,588.85" in rec_text
+    rec_audit = check_citations(rec_text, {"summaries": [summary]})
+    assert rec_audit["consistent"], rec_audit
+
+    # Explain result with compacted target_summary must also pass numeric_audit with ZERO violations.
+    compacted_cmp = _compact_comparison_options(summary["detail"]["composite"]["comparison"])
+    assert len(compacted_cmp["selected_options"]) == 4
+    assert len(compacted_cmp["greedy_comparison"]["selected_options"]) == 3
+    exp_summary = _summary(
+        task_type="explain_result",
+        scenario_params=rec_params.business_fields(),
+        detail={
+            "explanation": {
+                "target_summary": {
+                    "result_id": "r-rec-multi",
+                    "task_type": "disaster_recovery",
+                    "scenario_params": rec_params.business_fields(),
+                    "detail": {
+                        "composite": {
+                            "status": "COMPLETED",
+                            "disabled_shelter_ids": list(disabled),
+                            "comparison": compacted_cmp,
+                            "stage_count": 6,
+                        }
+                    },
+                }
+            }
+        },
+    )
+    exp_outcome = _outcome(exp_summary)
+    exp_control = ControlResult(
+        status="ok",
+        plan=RoutePlan(action="task", task_type="explain_result", result_id="r-rec-multi"),
+        outcome=exp_outcome,
+        summary=exp_summary,
+        bindings=bind_outcome(exp_outcome),
+    )
+    exp_text = compose_answer(exp_control, params=rec_params)
+    assert "【受灾停用明细】停用场所共 3 处" in exp_text
+    assert "RECOVERY_zs_5418f17c8e_T2" in exp_text
+    assert "RECOVERY_zs_9886d2ef6a_T1" in exp_text
+    assert "Greedy 选中项目" in exp_text
+    exp_audit = check_citations(exp_text, {"summaries": [exp_summary]})
+    assert exp_audit["consistent"], exp_audit

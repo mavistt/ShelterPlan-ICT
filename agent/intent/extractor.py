@@ -69,8 +69,31 @@ COMPOSITE_ID_RE = re.compile(r"(?<![0-9a-zA-Z_])zs_[0-9a-z]{6,}(?![0-9a-zA-Z_])"
 COMPOSITE_BUDGET_RE = re.compile(r"(?:预算|经费|budget)\s*(?:上限|不超过|为|是|[:：=])?\s*(-?\d+(?:\.\d+)?)", re.I)
 COMPOSITE_RATIO_RE = re.compile(r"(?:需求比例|需求率|population_demand_ratio)\s*(?:为|是|[:：=])?\s*(\d+(?:\.\d+)?)\s*(%)?", re.I)
 COMPOSITE_WALK_RE = re.compile(r"(?:步行时间|步行阈值|步行)\s*(?:上限|阈值|为|是|[:：=])?\s*(\d+(?:\.\d+)?)\s*(?:分钟|min)", re.I)
-COMPOSITE_OPTION_RE = re.compile(r"(?P<sid>zs_[0-9a-z]{6,})(?:(?!\u505c\u7528|\u5173\u95ed|\u635f\u6bc1|damaged|disabled)[^\u3002\uff1b\uff0c,\n]){0,12}?(?:\u6269\u5bb9|\u589e\u52a0\u5bb9\u91cf|\u589e\u5bb9)\s*(?P<capacity>\d+(?:\.\d+)?)\s*(?:\u4eba|persons?)?", re.I)
-COMPOSITE_COST_RE = re.compile(r"(?:成本|造价|费用|cost)\s*(?:为|是|[:：=])?\s*(\d+(?:\.\d+)?)", re.I)
+COMPOSITE_OPTION_RE = re.compile(
+    r"(?<![0-9a-zA-Z_])(?P<sid>zs_[0-9a-z]{6,})(?![0-9a-zA-Z_])"
+    r"(?:(?!关停|停用|关闭|禁用|受损|损毁|损坏|damaged|disabled)[^。；，,\n]){0,20}?"
+    r"(?:扩容|增加容量|增容)\s*(?P<capacity>\d+(?:\.\d+)?)\s*(?:人|persons?)?",
+    re.I,
+)
+COMPOSITE_COST_RE = re.compile(r"(?:成本|造价|费用|cost)\s*(?:为|是|[:：=])?\s*(-?\d+(?:\.\d+)?)", re.I)
+COMPOSITE_NEGATED_DAMAGE_SPAN_RE = re.compile(
+    r"(?:不要|不需要|无需|不得|不能|避免)\s*(?:再)?\s*(?:关停|停用|关闭|禁用)"
+    r"(?:\s*(?:场所|任何场所|zs_[0-9a-z]{6,}(?:[\s、,，和与及]+zs_[0-9a-z]{6,})*))?",
+    re.I,
+)
+COMPOSITE_DAMAGE_AFTER_RE = re.compile(
+    r"(?:关停|停用|关闭|禁用|受损|损毁|损坏|damaged|disabled)"
+    r"\s*(?:场所|避难场所|避难所|点位|目标|shelters?)?\s*[:：]?\s*"
+    r"(?P<ids>(?<![0-9a-zA-Z_])zs_[0-9a-z]{6,}(?![0-9a-zA-Z_])"
+    r"(?:[\s、,，和与及]+(?<![0-9a-zA-Z_])zs_[0-9a-z]{6,}(?![0-9a-zA-Z_]))*)",
+    re.I,
+)
+COMPOSITE_DAMAGE_BEFORE_RE = re.compile(
+    r"(?P<ids>(?<![0-9a-zA-Z_])zs_[0-9a-z]{6,}(?![0-9a-zA-Z_])"
+    r"(?:[\s、,，和与及]+(?<![0-9a-zA-Z_])zs_[0-9a-z]{6,}(?![0-9a-zA-Z_]))*)"
+    r"\s*(?:同时|全部|均|都|发生|出现)?\s*(?:关停|停用|关闭|禁用|受损|损毁|损坏|damaged|disabled)",
+    re.I,
+)
 
 
 @dataclass
@@ -580,7 +603,10 @@ RATIO_DECIMAL_RE = re.compile(r"(?:需求)?比例[^0-9]{0,6}(\d*\.\d+|\d+)")
 WALK_RE = re.compile(r"步行[^0-9]{0,8}(\d+(?:\.\d+)?)\s*分钟")
 DISABLE_RE = re.compile(r"(关停|停用|关闭|禁用)")
 DISABLE_SEGMENT_RE = re.compile(r"(?:关停|停用|关闭|禁用)([^。；\n]*)")
-OPTION_RE = re.compile(r"(zs_[0-9a-z]+)[^。；，,]{0,12}?(?:扩容|增加|加)\s*(-?\d+)\s*人", re.I)
+OPTION_RE = re.compile(
+    r"(?<![0-9a-zA-Z_])(zs_[0-9a-z]+)(?![0-9a-zA-Z_])[^。；，,\n]{0,20}?(?:扩容|增加|加)\s*(-?\d+)\s*人",
+    re.I,
+)
 LITERAL_NEGATIVE_RE = re.compile(r"预算\s*(-\d+(?:\.\d+)?)")
 RATIO_LITERAL_RE = re.compile(
     r"(?:需求)?比例\s*(?:设为|改成|调整为|调成|按|为|是|=|:|：)?\s*(\d+(?:\.\d+)?)\s*%?")
@@ -588,9 +614,11 @@ RATIO_LITERAL_RE = re.compile(
 # Dropping the minus turned "cost -1" into a free expansion (V2.1 §4.4).
 OPTION_COST_RE = re.compile(r"成本\s*(-?\d+(?:\.\d+)?)")
 OPTION_ID_TOKEN_RE = re.compile(
-    r"(?:项目|方案|选项)\s*([A-Za-z0-9_-]{1,16})|\b((?:OPT|CAP)_[A-Za-z0-9_-]{1,20})\b"
+    r"(?<![A-Za-z0-9_])((?:RECOVERY|OPT|CAP)_[A-Za-z0-9_-]{1,40})(?![A-Za-z0-9_])"
+    r"|(?:项目|方案|选项)\s*[:：]?\s*([A-Za-z0-9_-]{1,40})",
+    re.I,
 )
-EXCLUSIVE_GROUP_RE = re.compile(r"互斥组\s*([A-Za-z0-9_\u4e00-\u9fa5]{1,16})")
+EXCLUSIVE_GROUP_RE = re.compile(r"互斥组\s*[:：=]?\s*([A-Za-z0-9_\-\u4e00-\u9fa5]{1,24})")
 # "预算2和预算5" repeats the field name between the conjunction and the number;
 # a short non-numeric gap keeps the pair in one clause without swallowing whole
 # sentences.
@@ -794,30 +822,64 @@ def _rule_intent(text: str, *, has_ops: bool, ids: list[str]) -> str:
     return "clarify"
 
 
-def _rule_options(text: str) -> list[dict[str, Any]]:
-    matches = list(OPTION_RE.finditer(text))
-    if not matches:
-        return []
+def _option_segment_splits(text: str, matches: list[re.Match[str]]) -> list[int]:
     splits = [0]
     for idx in range(len(matches) - 1):
         gap_start, gap_end = matches[idx].end(), matches[idx + 1].start()
         gap = text[gap_start:gap_end]
         delim_match = None
-        for cand in re.finditer(r"[，,；;。]\s*(?=(?:项目|方案|选项)\s*[A-Za-z0-9_-])", gap):
+        for cand in re.finditer(
+            r"[，,；;。]\s*(?=(?:项目|方案|选项)\s*[:：]?\s*[A-Za-z0-9_-]|(?:RECOVERY|OPT|CAP)_[A-Za-z0-9_-])",
+            gap,
+            re.I,
+        ):
             delim_match = cand
         if delim_match is not None:
             delim = delim_match.start() + 1
         else:
-            last_sep = None
-            for cand in re.finditer(r"[，,；;。]", gap):
-                last_sep = cand.end()
-            if last_sep is not None:
-                delim = last_sep
+            last_major = None
+            for cand in re.finditer(r"[；;。]", gap):
+                last_major = cand.end()
+            if last_major is not None:
+                delim = last_major
             else:
-                marker = re.search(r"(?:项目|方案|选项)\s*[A-Za-z0-9_-]{1,16}", gap)
-                delim = marker.start() if marker else len(gap)
+                marker = re.search(
+                    r"(?:项目|方案|选项)\s*[:：]?\s*[A-Za-z0-9_-]{1,40}"
+                    r"|(?<![A-Za-z0-9_])(?:RECOVERY|OPT|CAP)_[A-Za-z0-9_-]{1,40}(?![A-Za-z0-9_])",
+                    gap,
+                    re.I,
+                )
+                if marker is not None:
+                    delim = marker.start()
+                else:
+                    last_sep = None
+                    for cand in re.finditer(r"[，,]", gap):
+                        last_sep = cand.end()
+                    delim = last_sep if last_sep is not None else len(gap)
         splits.append(gap_start + delim)
     splits.append(len(text))
+    return splits
+
+
+def _extract_explicit_option_id(segment: str) -> str | None:
+    for id_match in OPTION_ID_TOKEN_RE.finditer(segment):
+        prefixed = (id_match.group(1) or "").strip()
+        if prefixed:
+            return prefixed
+        short_tok = (id_match.group(2) or "").strip()
+        if not short_tok or ID_RE.fullmatch(short_tok):
+            continue
+        if short_tok.upper().startswith(("RECOVERY_", "OPT_", "CAP_")):
+            return short_tok
+        return f"OPT_{short_tok}"
+    return None
+
+
+def _rule_options(text: str) -> list[dict[str, Any]]:
+    matches = list(OPTION_RE.finditer(text))
+    if not matches:
+        return []
+    splits = _option_segment_splits(text, matches)
 
     global_stackable = bool(
         re.search(r"(?:均|都|全部|所有候选[^。；;\n]{0,6})(?:可|允许|支持)叠加", text)
@@ -827,7 +889,7 @@ def _rule_options(text: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for index, match in enumerate(matches):
         seg_start, seg_end = splits[index], splits[index + 1]
-        prefix = text[max(seg_start, match.start() - 28):match.start()]
+        prefix = text[max(seg_start, match.start() - 64):match.start()]
         local_prefix = re.split(r"[，,；;。]", prefix)[-1]
         tail = text[match.end():min(len(text), seg_end)]
         head_tail = re.split(r"[，,；;。]", tail)[0]
@@ -844,19 +906,9 @@ def _rule_options(text: str) -> list[dict[str, Any]]:
             "cost_units": float(cost_match.group(1)) if cost_match else 1.0,
         }
 
-        id_match = OPTION_ID_TOKEN_RE.search(local_prefix) or OPTION_ID_TOKEN_RE.search(head_tail)
-        if id_match:
-            explicit_id = id_match.group(2)
-            if explicit_id:
-                row["option_id"] = explicit_id
-            else:
-                short_tok = id_match.group(1).strip()
-                if short_tok:
-                    row["option_id"] = (
-                        short_tok
-                        if short_tok.upper().startswith(("OPT_", "CAP_"))
-                        else f"OPT_{short_tok}"
-                    )
+        explicit_id = _extract_explicit_option_id(local_prefix) or _extract_explicit_option_id(head_tail)
+        if explicit_id:
+            row["option_id"] = explicit_id
 
         group_match = EXCLUSIVE_GROUP_RE.search(context_seg)
         if group_match:
@@ -884,37 +936,114 @@ def _has_explicit_damage(text: str) -> bool:
 
 
 def _composite_options(text: str) -> list[dict[str, Any]]:
-    matches = list(COMPOSITE_OPTION_RE.finditer(text or ""))[:12]
+    text = text or ""
+    matches = list(COMPOSITE_OPTION_RE.finditer(text))[:12]
+    if not matches:
+        return []
+    splits = _option_segment_splits(text, matches)
+    global_stackable = bool(
+        re.search(r"(?:均|都|全部|所有候选[^。；;\n]{0,6})(?:可|允许|支持)叠加", text)
+        and not re.search(r"不可叠加|不能叠加", text)
+    )
+
+    shelter_counts: dict[str, int] = {}
+    for match in matches:
+        sid = match.group("sid")
+        shelter_counts[sid] = shelter_counts.get(sid, 0) + 1
+
     rows: list[dict[str, Any]] = []
+    explicit_ids: set[str] = set()
     for index, match in enumerate(matches):
-        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
-        cost = COMPOSITE_COST_RE.search(text[match.end():end])
+        seg_start, seg_end = splits[index], splits[index + 1]
+        prefix = text[max(seg_start, match.start() - 64):match.start()]
+        local_prefix = re.split(r"[，,；;。]", prefix)[-1]
+        tail = text[match.end():min(len(text), seg_end)]
+        context_seg = f"{local_prefix} {tail}"
+
+        cost = COMPOSITE_COST_RE.search(tail)
         if cost is None:
             # A capacity without an explicit cost is not a candidate contract.
             return []
+
         shelter_id = match.group("sid")
-        rows.append({
-            "option_id": f"RECOVERY_{shelter_id}",
+        explicit_id = _extract_explicit_option_id(local_prefix) or _extract_explicit_option_id(tail)
+        if explicit_id:
+            explicit_ids.add(explicit_id)
+
+        row: dict[str, Any] = {
+            "option_id": explicit_id,
             "shelter_id": shelter_id,
             "delta_capacity_persons": float(match.group("capacity")),
             "cost_units": float(cost.group(1)),
-        })
+        }
+        group_match = EXCLUSIVE_GROUP_RE.search(context_seg)
+        if group_match:
+            row["combination_policy"] = "exclusive_group"
+            row["exclusive_group"] = group_match.group(1)
+        elif re.search(r"不可叠加|不能叠加|独立方案|standalone", context_seg, re.I):
+            row["combination_policy"] = "standalone"
+        elif re.search(r"可叠加|允许叠加|支持叠加|stackable", context_seg, re.I) or global_stackable:
+            row["combination_policy"] = "stackable"
+        else:
+            row["combination_policy"] = "standalone"
+        rows.append(row)
+
+    used_ids = set(explicit_ids)
+    tier_counters: dict[str, int] = {}
+    for row in rows:
+        if row["option_id"]:
+            continue
+        sid = row["shelter_id"]
+        if shelter_counts[sid] == 1 and f"RECOVERY_{sid}" not in used_ids:
+            oid = f"RECOVERY_{sid}"
+        else:
+            tier = tier_counters.get(sid, 0) + 1
+            while f"RECOVERY_{sid}_T{tier}" in used_ids:
+                tier += 1
+            tier_counters[sid] = tier
+            oid = f"RECOVERY_{sid}_T{tier}"
+        row["option_id"] = oid
+        used_ids.add(oid)
     return rows
 
 
 def _composite_disabled_ids(text: str) -> list[str]:
-    rows: list[str] = []
+    text = text or ""
+    candidate_starts = {match.start("sid") for match in COMPOSITE_OPTION_RE.finditer(text)}
+    cleaned = COMPOSITE_NEGATED_DAMAGE_SPAN_RE.sub(lambda m: " " * len(m.group(0)), text)
+
+    found: list[tuple[int, str]] = []
     offset = 0
-    for clause in re.split(r"([\uFF0C,\uFF1B;\n])", text or ""):
-        if len(clause) == 1 and ord(clause) in {0xFF0C, ord(","), 0xFF1B, ord(";"), ord("\n")}:
-            offset += len(clause)
+    for sentence in re.split(r"([。；;\n])", cleaned):
+        if len(sentence) == 1 and sentence in "。；;\n":
+            offset += len(sentence)
             continue
-        if _has_explicit_damage(clause):
-            candidate_starts = {offset + match.start("sid") for match in COMPOSITE_OPTION_RE.finditer(clause)}
-            rows.extend(match.group(0) for match in COMPOSITE_ID_RE.finditer(clause)
-                        if offset + match.start() not in candidate_starts)
-        offset += len(clause)
-    return list(dict.fromkeys(rows))
+        sentence_hits: list[tuple[int, str]] = []
+        for pattern in (COMPOSITE_DAMAGE_AFTER_RE, COMPOSITE_DAMAGE_BEFORE_RE):
+            for match in pattern.finditer(sentence):
+                ids_start = offset + match.start("ids")
+                for id_match in COMPOSITE_ID_RE.finditer(match.group("ids")):
+                    abs_pos = ids_start + id_match.start()
+                    if abs_pos not in candidate_starts:
+                        sentence_hits.append((abs_pos, id_match.group(0)))
+        if sentence_hits:
+            found.extend(sentence_hits)
+        elif _has_explicit_damage(sentence):
+            clause_offset = offset
+            for clause in re.split(r"([，,])", sentence):
+                if len(clause) == 1 and clause in "，,":
+                    clause_offset += len(clause)
+                    continue
+                if _has_explicit_damage(clause):
+                    for id_match in COMPOSITE_ID_RE.finditer(clause):
+                        abs_pos = clause_offset + id_match.start()
+                        if abs_pos not in candidate_starts:
+                            found.append((abs_pos, id_match.group(0)))
+                clause_offset += len(clause)
+        offset += len(sentence)
+
+    found.sort(key=lambda pair: pair[0])
+    return list(dict.fromkeys(sid for _pos, sid in found))
 
 def _composite_explicit_ops(text: str) -> list[ParamOp]:
     ops: list[ParamOp] = []
