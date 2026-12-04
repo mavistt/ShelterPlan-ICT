@@ -274,9 +274,22 @@ body {
   color: var(--dx-ink-3);
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   white-space: nowrap;
   transition: color 180ms var(--dx-ease), background 180ms var(--dx-ease), box-shadow 180ms var(--dx-ease);
+}
+
+.dx-tab-num {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  opacity: 0.72;
+  display: inline-flex;
+  align-items: center;
+}
+
+.dx-tabs button.active .dx-tab-num {
+  opacity: 0.88;
 }
 
 .dx-tabs button:hover:not(.active) {
@@ -824,9 +837,15 @@ body {
 /* Collapsible candidate list */
 .dx-collapse {
   border-radius: var(--dx-radius-md);
-  background: rgba(255, 255, 255, 0.58);
-  border: 1px solid var(--dx-line);
+  background: var(--dx-surface-well);
+  border: 1px solid rgba(15, 23, 42, 0.05);
   overflow: hidden;
+  transition: background 180ms var(--dx-ease), border-color 180ms var(--dx-ease);
+}
+
+.dx-collapse.is-open {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: var(--dx-line);
 }
 
 .dx-collapse-toggle {
@@ -1052,6 +1071,7 @@ body {
 
 .dx-kpi-card:hover {
   transform: translateY(-1px);
+  box-shadow: var(--dx-specular), var(--dx-glass-rim), 0 2px 4px rgba(0, 0, 0, 0.06), 0 16px 36px rgba(15, 23, 42, 0.13);
 }
 
 .dx-kpi-card.tone-damage {
@@ -1123,6 +1143,14 @@ body {
   font-size: 11.5px;
   font-weight: 600;
   color: var(--dx-ink-3);
+}
+
+.dx-kpi-card strong em.is-pct {
+  font-family: var(--dx-font-num);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--dx-ink-2);
+  margin-left: -1px;
 }
 
 .dx-kpi-card.tone-damage strong {
@@ -1228,16 +1256,16 @@ body {
   display: block;
   height: 100%;
   border-radius: var(--dx-radius-pill);
-  background: var(--dx-pine);
+  background: linear-gradient(90deg, #14B8A6, #2DD4BF);
   transition: width 360ms var(--dx-ease), background 240ms var(--dx-ease);
 }
 
 .dx-demo-chyron.tone-blue .dx-demo-progress i {
-  background: var(--dx-blue);
+  background: linear-gradient(90deg, #3B82F6, #60A5FA);
 }
 
 .dx-demo-chyron.tone-vermilion .dx-demo-progress i {
-  background: var(--dx-vermilion);
+  background: linear-gradient(90deg, #EF4444, #F87171);
 }
 
 .dx-demo-row {
@@ -1264,16 +1292,19 @@ body {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--dx-pine);
+  background: #2DD4BF;
+  box-shadow: 0 0 8px rgba(45, 212, 191, 0.45);
   animation: dx-status-pulse 1.8s ease-in-out infinite;
 }
 
 .dx-demo-chyron.tone-blue .dx-demo-pulse {
-  background: var(--dx-blue);
+  background: #60A5FA;
+  box-shadow: 0 0 8px rgba(96, 165, 250, 0.45);
 }
 
 .dx-demo-chyron.tone-vermilion .dx-demo-pulse {
-  background: var(--dx-vermilion);
+  background: #F87171;
+  box-shadow: 0 0 8px rgba(248, 113, 113, 0.45);
 }
 
 .dx-demo-text {

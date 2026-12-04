@@ -316,7 +316,7 @@ function FloatingKpiCards({
           覆盖率
         </span>
         <strong className={`num ${animCov === null ? 'is-empty' : ''}`}>
-          {animCov !== null ? `${animCov.toFixed(1)}%` : '—'}
+          {animCov !== null ? <>{animCov.toFixed(1)}<em className="is-pct">%</em></> : '—'}
         </strong>
         <small>{coverage !== null ? `${stageLabel} · ${walkMin}分钟` : `${walkMin} 分钟步行`}</small>
       </div>
@@ -817,7 +817,7 @@ export default function App() {
             className={page === 'plan' ? 'active' : ''}
             onClick={() => setPage('plan')}
           >
-            ① 规划
+            <span className="dx-tab-num">①</span> 规划
           </button>
           <button
             type="button"
@@ -826,7 +826,7 @@ export default function App() {
             className={page === 'results' ? 'active' : ''}
             onClick={() => setPage('results')}
           >
-            ② 效果{hasResults && <i className="dx-tab-dot" aria-hidden="true" />}
+            <span className="dx-tab-num">②</span> 效果{hasResults && <i className="dx-tab-dot" aria-hidden="true" />}
           </button>
         </nav>
 
