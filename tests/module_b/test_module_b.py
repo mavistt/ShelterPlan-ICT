@@ -270,6 +270,27 @@ class PlannerAndVerifierTests(unittest.TestCase):
         self.assertFalse(campaign["false_positive_clean_case"])
         self.assertEqual(campaign["fault_detection_recall"], 1.0)
 
+    def test_capacity_check_uses_relative_tolerance_for_solver_rounding(self):
+        data, scenario, _ = load_fixture("tests/module_b/fixtures/toy_case.json")
+        clean = solve_assignment(data, scenario)
+        loads = {}
+        for row in clean.assignments:
+            loads[row["shelter_id"]] = loads.get(row["shelter_id"], 0.0) + float(row["persons"])
+        sid, load = max(loads.items(), key=lambda item: item[1])
+        self.assertGreater(load, 2.0)
+
+        def with_capacity(cap):
+            shelters = [s.model_copy(update={"capacity_persons": cap}) if s.shelter_id == sid else s for s in data.shelters]
+            return data.model_copy(update={"shelters": shelters})
+
+        # Overshoot of 5e-7 relative (> 1e-6 absolute) is solver rounding and must pass.
+        rounding = verify_assignment(with_capacity(load * (1 - 5e-7)), scenario, clean)
+        cap_check = [c for c in rounding.checks if c.check_id == "SHELTER_CAPACITY" and c.object_id == sid][0]
+        self.assertTrue(cap_check.passed)
+        # A real 0.1% overload must still fail.
+        overload = verify_assignment(with_capacity(load * (1 - 1e-3)), scenario, clean)
+        self.assertEqual(overload.verification_status, "FAIL")
+
     def test_verified_mode_is_blocked_for_synthetic_fixture(self):
         with self.assertRaises(ScenarioError):
             execute_task(TaskRequest(task_type="assess", fixture_id="toy_case", analysis_mode="verified"))

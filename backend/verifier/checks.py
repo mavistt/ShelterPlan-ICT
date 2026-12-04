@@ -74,7 +74,9 @@ def verify_assignment(data: PlanningInput, scenario: PlanningScenario, result: A
         valid = valid and conservation
     for sid, amount in loads.items():
         cap = 0.0 if sid in disabled or sid in inactive else shelter[sid] + capacity_deltas.get(sid, 0.0)
-        within = amount <= cap + TOL
+        # Relative tolerance, consistent with the other numerical checks: LP solvers
+        # report loads that can exceed a large capacity by ~1e-8 relative after summation.
+        within = amount <= cap + max(TOL, TOL * abs(cap))
         add("SHELTER_CAPACITY", sid, within, amount, cap, f"shelter:{sid}/capacity", "Assigned load must fit the active shelter capacity.")
         valid = valid and within
     loads_match = all(isclose(loads[sid], float(result.shelter_loads.get(sid, float("nan"))), rel_tol=TOL, abs_tol=TOL) for sid in loads)
