@@ -457,7 +457,8 @@ export default function App() {
   const expandedShelterIds = useMemo(() => {
     if (!recoveryTurn || snapshotView !== 'recovered') return []
     const comp = recoveryTurn.composite?.comparison
-    return (comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []).map(stripOptionPrefix)
+    const raw = comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []
+    return Array.from(new Set(raw.map(stripOptionPrefix)))
   }, [recoveryTurn, snapshotView])
 
   // Real-data top-right KPI cards synchronized with active scenario / 3-state view

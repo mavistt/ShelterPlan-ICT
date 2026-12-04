@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertCircle, ArrowRight, ChevronDown, Crosshair, LoaderCircle, X,
+  AlertCircle, ArrowRight, Check, ChevronDown, Crosshair, LoaderCircle, Plus, Search, X,
 } from 'lucide-react'
 import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 import { WALK_MIN_OPTIONS, useWorkspace, type PlanTab } from '../state/workspace'
@@ -8,7 +8,8 @@ import { humanizeText } from './AgentCopilot'
 import {
   BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt, buildStressPrompt,
   intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num,
-  parsePromptConditions, pct, pickCandidates, pickMostLoadedShelter,
+  parsePromptConditions, pct, pickCandidates, pickClusteredHighLoadShelters,
+  pickMostLoadedShelter, pickTopLoadedShelters, rankSheltersByLoad,
 } from '../utils/plan'
 
 type Props = {
@@ -51,6 +52,7 @@ export function PlanPanel({
   const stressedShelterIds = useWorkspace((s) => s.stressedShelterIds)
   const toggleStressedShelter = useWorkspace((s) => s.toggleStressedShelter)
   const setStressedShelterIds = useWorkspace((s) => s.setStressedShelterIds)
+  const setSelectedShelterId = useWorkspace((s) => s.setSelectedShelterId)
   const setRecoveryPlan = useWorkspace((s) => s.setRecoveryPlan)
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
   const setPage = useWorkspace((s) => s.setPage)
@@ -68,9 +70,21 @@ export function PlanPanel({
   const setCandidatesExpanded = useWorkspace((s) => s.setCandidatesExpanded)
 
   const [pendingAction, setPendingAction] = useState<'assess' | 'damage' | 'recover' | 'pick' | null>(null)
+  const [pickMode, setPickMode] = useState<'single' | 'dual' | 'cluster' | null>(null)
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerQuery, setPickerQuery] = useState('')
 
   const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
+  const loadById = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const r of resultRows) {
+      if (typeof r.load_persons === 'number' && Number.isFinite(r.load_persons)) {
+        m.set(r.shelter_id, r.load_persons)
+      }
+    }
+    return m
+  }, [resultRows])
 
   const assessTurn = latestTurn(messages, isAssessTurn)
   const stressTurn = latestTurn(messages, isStressTurn)
@@ -78,8 +92,39 @@ export function PlanPanel({
   const lastTurn = latestTurn(messages, () => true)
   const running = submitting || Boolean(busyLabel) || lastTurn?.status === 'RUNNING'
 
-  const budget = BUDGET_PRESETS.find((b) => b.id === budgetId)?.value ?? 6
+  const budget = BUDGET_PRESETS.find((b) => b.id === budgetId)?.value ?? BUDGET_PRESETS[1]?.value ?? 6
   const candidates = useMemo(() => pickCandidates(shelters, stressedShelterIds), [shelters, stressedShelterIds])
+
+  const candidateGroups = useMemo(() => {
+    const groups: Array<{ shelterId: string; name: string; items: typeof candidates }> = []
+    const byId = new Map<string, { shelterId: string; name: string; items: typeof candidates }>()
+    for (const c of candidates) {
+      let g = byId.get(c.shelterId)
+      if (!g) {
+        g = { shelterId: c.shelterId, name: shelterById.get(c.shelterId)?.name ?? c.shelterId, items: [] }
+        byId.set(c.shelterId, g)
+        groups.push(g)
+      }
+      g.items.push(c)
+    }
+    return groups
+  }, [candidates, shelterById])
+
+  const selectedDamagedCap = useMemo(
+    () => stressedShelterIds.reduce((sum, id) => sum + (shelterById.get(id)?.capacity ?? 0), 0),
+    [shelterById, stressedShelterIds],
+  )
+
+  const rankedShelters = useMemo(() => rankSheltersByLoad(shelters, resultRows), [resultRows, shelters])
+  const filteredShelters = useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase()
+    if (!q) return rankedShelters
+    return rankedShelters.filter((s) =>
+      s.name.toLowerCase().includes(q)
+      || s.community.toLowerCase().includes(q)
+      || s.address.toLowerCase().includes(q),
+    )
+  }, [pickerQuery, rankedShelters])
 
   // Assess metrics
   const assessServed = num(assessTurn?.metrics?.served_demand)
@@ -147,25 +192,50 @@ export function PlanPanel({
     flyTo(target.lon, target.lat, target.shelter_id, 14.4, is3D ? { pitch: 52, bearing: -22, duration: 900 } : undefined)
   }
 
-  const pickMostLoaded = async () => {
+  const focusShelters = (targets: ShelterRecord[]) => {
+    if (!targets.length) return
+    if (targets.length === 1) {
+      focusShelter(targets[0])
+      return
+    }
+    const avgLon = targets.reduce((sum, s) => sum + s.lon, 0) / targets.length
+    const avgLat = targets.reduce((sum, s) => sum + s.lat, 0) / targets.length
+    const minLon = Math.min(...targets.map((s) => s.lon))
+    const maxLon = Math.max(...targets.map((s) => s.lon))
+    const minLat = Math.min(...targets.map((s) => s.lat))
+    const maxLat = Math.max(...targets.map((s) => s.lat))
+    const span = Math.max(maxLon - minLon, maxLat - minLat)
+    const zoom = span < 0.014 ? 14.15 : span < 0.028 ? 13.7 : 13.2
+    setSelectedShelterId(null)
+    flyTo(avgLon, avgLat, undefined, zoom, is3D ? { pitch: 52, bearing: -18, duration: 950 } : undefined)
+  }
+
+  const pickPreset = async (mode: 'single' | 'dual' | 'cluster') => {
     if (!shelters.length || demoRunning || running) return
+    const selectFrom = (rows: AssignmentRow[]) => {
+      if (mode === 'single') return pickTopLoadedShelters(shelters, rows, 1)
+      if (mode === 'dual') return pickTopLoadedShelters(shelters, rows, 2)
+      return pickClusteredHighLoadShelters(shelters, rows, 3)
+    }
     if (resultRows.length > 0 || !ready) {
-      const target = pickMostLoadedShelter(shelters, resultRows)
-      if (!target) return
-      setStressedShelterIds([target.shelter_id])
-      focusShelter(target)
+      const targets = selectFrom(resultRows)
+      if (!targets.length) return
+      setStressedShelterIds(targets.map((s) => s.shelter_id))
+      focusShelters(targets)
       return
     }
     setPendingAction('pick')
+    setPickMode(mode)
     setBusyLabel('正在识别高负载场所…')
     try {
       const { rows } = await computeBaselineIfMissing()
-      const target = pickMostLoadedShelter(shelters, rows)
-      if (!target) return
-      setStressedShelterIds([target.shelter_id])
-      focusShelter(target)
+      const targets = selectFrom(rows)
+      if (!targets.length) return
+      setStressedShelterIds(targets.map((s) => s.shelter_id))
+      focusShelters(targets)
     } finally {
       setBusyLabel(null)
+      setPickMode(null)
     }
   }
 
@@ -245,35 +315,88 @@ export function PlanPanel({
   const renderDamagePicker = () => (
     <div className="dx-field">
       <div className="dx-field-head">
-        <span>受灾停用场所</span>
+        <div className="dx-field-title-group">
+          <span>受灾停用场所</span>
+          {stressedShelterIds.length > 0 && (
+            <span className="dx-damage-summary num">
+              已选 {stressedShelterIds.length} 处 · {intFmt.format(selectedDamagedCap)} 人
+            </span>
+          )}
+        </div>
+        {stressedShelterIds.length > 0 && (
+          <button
+            type="button"
+            className="dx-clear-btn"
+            disabled={demoRunning || running}
+            onClick={() => setStressedShelterIds([])}
+          >
+            清空
+          </button>
+        )}
+      </div>
+
+      <div className="dx-hazard-chips" role="group" aria-label="快捷灾情组合">
         <button
           type="button"
-          className="dx-inline-pick"
+          className="dx-hazard-chip"
           disabled={!shelters.length || demoRunning || running}
-          onClick={() => void pickMostLoaded()}
+          onClick={() => void pickPreset('single')}
         >
-          {pendingAction === 'pick' && running
-            ? <><LoaderCircle size={12} className="spin" /> 识别中…</>
-            : <><Crosshair size={12} /> 选负载最高的一处</>}
+          {pendingAction === 'pick' && pickMode === 'single' && running
+            ? <LoaderCircle size={11} className="spin" />
+            : <Crosshair size={11} />}
+          <span>选负载最高 1处</span>
+        </button>
+        <button
+          type="button"
+          className="dx-hazard-chip"
+          disabled={shelters.length < 2 || demoRunning || running}
+          onClick={() => void pickPreset('dual')}
+        >
+          {pendingAction === 'pick' && pickMode === 'dual' && running && <LoaderCircle size={11} className="spin" />}
+          <span>双核并发 2处</span>
+        </button>
+        <button
+          type="button"
+          className="dx-hazard-chip"
+          disabled={shelters.length < 3 || demoRunning || running}
+          onClick={() => void pickPreset('cluster')}
+        >
+          {pendingAction === 'pick' && pickMode === 'cluster' && running && <LoaderCircle size={11} className="spin" />}
+          <span>片区连片 3处</span>
         </button>
       </div>
+
       {stressedShelterIds.length > 0 ? (
-        <ul className="dx-damage-list">
+        <ul className={`dx-damage-list ${stressedShelterIds.length >= 3 ? 'is-compact' : ''}`}>
           {stressedShelterIds.map((id) => {
             const s = shelterById.get(id)
+            const liveLoad = loadById.get(id)
             return (
               <li key={id}>
-                <div className="dx-damage-copy">
-                  <span>{s?.name ?? id}</span>
-                  {s && <small className="num">容量 {intFmt.format(s.capacity)} 人</small>}
-                </div>
                 <button
                   type="button"
-                  aria-label="移除"
+                  className="dx-damage-copy"
+                  onClick={() => { if (s) focusShelter(s) }}
+                  title="在地图定位该场所"
+                >
+                  <span>{s?.name ?? id}</span>
+                  {s && (
+                    <small className="num">
+                      {liveLoad !== undefined
+                        ? `负载 ${intFmt.format(Math.round(liveLoad))} / 容量 ${intFmt.format(s.capacity)} 人`
+                        : `容量 ${intFmt.format(s.capacity)} 人`}
+                    </small>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="dx-damage-remove"
+                  aria-label={`移除 ${s?.name ?? id}`}
                   disabled={demoRunning || running}
                   onClick={() => toggleStressedShelter(id)}
                 >
-                  <X size={13} />
+                  <X size={12} />
                 </button>
               </li>
             )
@@ -281,9 +404,95 @@ export function PlanPanel({
         </ul>
       ) : (
         <p className="dx-picker-empty">
-          在地图点选停用场所，或直接运行自动选取最高负载点。
+          在地图点选（或 Shift+点击多选）场所，或点选上方快捷组合。
         </p>
       )}
+
+      <div className={`dx-multi-picker ${pickerOpen ? 'is-open' : ''}`}>
+        <button
+          type="button"
+          className="dx-multi-trigger"
+          aria-expanded={pickerOpen}
+          disabled={!shelters.length || demoRunning || running}
+          onClick={() => setPickerOpen((v) => !v)}
+        >
+          <span className="dx-multi-trigger-label">
+            <Plus size={12} /> 多选添加场所
+          </span>
+          <span className="dx-collapse-meta num">
+            共 {shelters.length} 处
+            <ChevronDown size={13} className="dx-collapse-chev" />
+          </span>
+        </button>
+
+        {pickerOpen && (
+          <div className="dx-multi-body">
+            <div className="dx-multi-search">
+              <Search size={12} aria-hidden="true" />
+              <input
+                type="text"
+                value={pickerQuery}
+                onChange={(e) => setPickerQuery(e.target.value)}
+                placeholder="按场所名称或社区筛选…"
+                aria-label="筛选避难场所"
+              />
+              {pickerQuery && (
+                <button
+                  type="button"
+                  className="dx-multi-search-clear"
+                  aria-label="清空筛选"
+                  onClick={() => setPickerQuery('')}
+                >
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+
+            <div className="dx-multi-list" role="group" aria-label="避难场所多选清单">
+              {filteredShelters.length > 0 ? filteredShelters.map((s) => {
+                const checked = stressedShelterIds.includes(s.shelter_id)
+                const liveLoad = loadById.get(s.shelter_id)
+                return (
+                  <button
+                    key={s.shelter_id}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={checked}
+                    className={`dx-multi-item ${checked ? 'is-checked' : ''}`}
+                    onClick={() => toggleStressedShelter(s.shelter_id)}
+                  >
+                    <span className="dx-multi-check" aria-hidden="true">
+                      {checked && <Check size={10} strokeWidth={3} />}
+                    </span>
+                    <span className="dx-multi-info">
+                      <strong>{s.name}</strong>
+                      <small className="num">
+                        {s.community ? `${s.community} · ` : ''}容量 {intFmt.format(s.capacity)} 人
+                        {liveLoad !== undefined ? ` · 负载 ${intFmt.format(Math.round(liveLoad))}` : ''}
+                      </small>
+                    </span>
+                  </button>
+                )
+              }) : (
+                <p className="dx-multi-empty">未找到匹配的避难场所</p>
+              )}
+            </div>
+
+            <div className="dx-multi-foot">
+              <span className="num">
+                已选 {stressedShelterIds.length} 处 · {intFmt.format(selectedDamagedCap)} 人
+              </span>
+              <button
+                type="button"
+                className="dx-multi-done"
+                onClick={() => setPickerOpen(false)}
+              >
+                完成
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 
@@ -435,7 +644,12 @@ export function PlanPanel({
                 <span>恢复预算</span>
                 <b className="num">{budget} 单位</b>
               </div>
-              <div className="dx-segment" role="radiogroup" aria-label="恢复预算">
+              <div
+                className="dx-segment"
+                role="radiogroup"
+                aria-label="恢复预算"
+                style={{ gridTemplateColumns: `repeat(${BUDGET_PRESETS.length}, 1fr)` }}
+              >
                 {BUDGET_PRESETS.map((b) => (
                   <button
                     key={b.id}
@@ -460,23 +674,50 @@ export function PlanPanel({
                 aria-expanded={candsOpen}
                 onClick={() => setCandidatesExpanded(!candsOpen)}
               >
-                <span>查看候选场所</span>
+                <span>查看候选扩容方案</span>
                 <span className="dx-collapse-meta num">
-                  {candidates.length ? `${candidates.length} 处` : '自动匹配'}
+                  {candidates.length
+                    ? `${candidates.length} 项方案 · ${candidateGroups.length} 处`
+                    : '自动匹配'}
                   <ChevronDown size={13} className="dx-collapse-chev" />
                 </span>
               </button>
               {candsOpen && (
                 <div className="dx-collapse-body">
-                  {candidates.length > 0 ? (
-                    candidates.map((c) => (
-                      <div key={c.shelterId} className="dx-cand-row">
-                        <span>{shelterById.get(c.shelterId)?.name ?? c.shelterId}</span>
-                        <em className="num">+{c.capacity} 人 · 成本 {c.cost}</em>
-                      </div>
-                    ))
+                  {candidateGroups.length > 0 ? (
+                    candidateGroups.map((group) => {
+                      const shelter = shelterById.get(group.shelterId)
+                      return (
+                        <div key={group.shelterId} className="dx-cand-group">
+                          <div className="dx-cand-group-head">
+                            <button
+                              type="button"
+                              className="dx-cand-site"
+                              onClick={() => { if (shelter) focusShelter(shelter) }}
+                              title="在地图定位该候选场所"
+                            >
+                              {group.name}
+                            </button>
+                            {group.items.length > 1 && (
+                              <span className="dx-cand-excl">二选一互斥</span>
+                            )}
+                          </div>
+                          <div className="dx-cand-tiers">
+                            {group.items.map((c, idx) => (
+                              <div key={c.optionId ?? `${c.shelterId}-${idx}`} className="dx-cand-tier-chip num">
+                                {c.tierLabel && (
+                                  <i className={`dx-tier-badge tier-${c.tier ?? 1}`}>{c.tierLabel}</i>
+                                )}
+                                <span>+{intFmt.format(c.capacity)} 人</span>
+                                <em>成本 {c.cost}</em>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    })
                   ) : (
-                    <p className="dx-hint">选定受灾场所后，自动匹配最近 3 处可扩容点。</p>
+                    <p className="dx-hint">选定受灾场所后，自动按周边片区匹配多档位可扩容方案。</p>
                   )}
                 </div>
               )}

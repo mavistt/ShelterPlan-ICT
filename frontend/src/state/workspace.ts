@@ -11,14 +11,25 @@ export type WorkspaceMessage = {
 
 export type AppPage = 'plan' | 'results'
 export type PlanTab = 'assess' | 'damage' | 'recover'
-export type BudgetId = 'low' | 'mid' | 'high'
+export type BudgetId = 'low' | 'mid' | 'high' | 'max'
 export type WalkMin = 10 | 15 | 20 | 30
 
 export const WALK_MIN_OPTIONS: readonly WalkMin[] = [10, 15, 20, 30] as const
 export const DEFAULT_WALK_MIN: WalkMin = 15
 export const DEFAULT_DEMAND_RATIO = 0.2
 
-export type RecoveryCandidate = { shelterId: string; capacity: number; cost: number }
+export type CandidatePolicy = 'standalone' | 'stackable' | 'exclusive_group'
+
+export type RecoveryCandidate = {
+  optionId?: string
+  shelterId: string
+  capacity: number
+  cost: number
+  tier?: 1 | 2
+  tierLabel?: string
+  policy?: CandidatePolicy
+  exclusiveGroup?: string
+}
 
 export type RecoveryPlan = {
   budget: number

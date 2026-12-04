@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { useWorkspace } from './state/workspace'
+import { parseOptionTier, stripOptionPrefix } from './utils/plan'
 
 vi.mock('./components/MapView', () => ({
   MapView: ({ region, shelters }: { region: { town: string }; shelters: Array<{ name: string }> }) => (
@@ -214,13 +215,13 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     renderApp()
 
     fireEvent.click(await screen.findByRole('tab', { name: '恢复规划' }))
-    const pickBtn = screen.getByRole('button', { name: /选负载最高的一处/ })
+    const pickBtn = screen.getByRole('button', { name: /选负载最高/ })
     await waitFor(() => expect(pickBtn).not.toBeDisabled())
     fireEvent.click(pickBtn)
     expect(await screen.findByText('中山市实验小学')).toBeInTheDocument()
 
     // Candidates stay collapsed until expanded
-    const candToggle = screen.getByRole('button', { name: /查看候选场所/ })
+    const candToggle = screen.getByRole('button', { name: /查看候选扩容方案/ })
     expect(candToggle).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(candToggle)
     expect(candToggle).toHaveAttribute('aria-expanded', 'true')
@@ -458,5 +459,41 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(await screen.findByText(/部分避难场所与步行路网偏差超 200 米/)).toBeInTheDocument()
     expect(screen.queryByText(/EXCLUDED_GEO_DRIFT/)).not.toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalledWith('/api/c/v1/sessions', expect.anything())
+  })
+
+  it('supports multi-select damaged shelters via preset chips and inline searchable checklist', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const result = mockFetch(String(input), init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+    renderApp()
+
+    fireEvent.click(await screen.findByRole('tab', { name: '受灾模拟' }))
+    const multiToggle = await screen.findByRole('button', { name: /多选添加场所/ })
+    await waitFor(() => expect(multiToggle).not.toBeDisabled())
+    fireEvent.click(multiToggle)
+
+    const searchInput = screen.getByRole('textbox', { name: '筛选避难场所' })
+    fireEvent.change(searchInput, { target: { value: '华侨' } })
+    const huaqiaoCheck = screen.getByRole('checkbox', { name: /中山市华侨中学高中部/ })
+    fireEvent.click(huaqiaoCheck)
+    expect(huaqiaoCheck).toHaveAttribute('aria-checked', 'true')
+
+    fireEvent.change(searchInput, { target: { value: '' } })
+    const shiyanCheck = screen.getByRole('checkbox', { name: /中山市实验小学/ })
+    fireEvent.click(shiyanCheck)
+
+    expect(useWorkspace.getState().stressedShelterIds).toEqual(['zs_ba9e4c3236', 'zs_7c10257791'])
+    expect(screen.getAllByText(/已选 2 处/).length).toBeGreaterThanOrEqual(1)
+
+    fireEvent.click(screen.getByRole('button', { name: '清空' }))
+    expect(useWorkspace.getState().stressedShelterIds).toEqual([])
+
+    // Verify multi-tier option ID helpers
+    expect(stripOptionPrefix('RECOVERY_zs_7c10257791_T1')).toBe('zs_7c10257791')
+    expect(stripOptionPrefix('OPT_zs_ba9e4c3236_T2')).toBe('zs_ba9e4c3236')
+    expect(parseOptionTier('RECOVERY_zs_7c10257791_T1')).toBe('Ⅰ档')
+    expect(parseOptionTier('RECOVERY_zs_7c10257791_T2')).toBe('Ⅱ档')
+    expect(parseOptionTier('RECOVERY_zs_7c10257791')).toBeNull()
   })
 })

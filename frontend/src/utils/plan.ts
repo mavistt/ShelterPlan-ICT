@@ -1,7 +1,10 @@
 import type { AssignmentRow, ShelterRecord, TurnEnvelope } from '../api/types'
-import { DEFAULT_DEMAND_RATIO, DEFAULT_WALK_MIN, type BudgetId, type RecoveryCandidate, type WorkspaceMessage } from '../state/workspace'
+import {
+  DEFAULT_DEMAND_RATIO, DEFAULT_WALK_MIN,
+  type BudgetId, type CandidatePolicy, type RecoveryCandidate, type WorkspaceMessage,
+} from '../state/workspace'
 
-export type { BudgetId, RecoveryCandidate }
+export type { BudgetId, CandidatePolicy, RecoveryCandidate }
 
 export const intFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 
@@ -86,14 +89,70 @@ export function pickCandidates(shelters: ShelterRecord[], damagedIds: string[]):
     .map(({ s }, i) => ({ shelterId: s.shelter_id, ...CANDIDATE_SIZES[i] }))
 }
 
+/** Rank shelters by live load (descending), falling back to effective capacity. */
+export function rankSheltersByLoad(shelters: ShelterRecord[], resultRows: AssignmentRow[]): ShelterRecord[] {
+  const loadMap = new Map<string, number>()
+  for (const r of resultRows) {
+    if (typeof r.load_persons === 'number' && Number.isFinite(r.load_persons)) {
+      loadMap.set(r.shelter_id, r.load_persons)
+    }
+  }
+  return [...shelters].sort((a, b) => {
+    const la = loadMap.get(a.shelter_id)
+    const lb = loadMap.get(b.shelter_id)
+    if (la !== undefined && lb !== undefined && Math.abs(lb - la) > 0.5) return lb - la
+    if (la !== undefined && lb === undefined) return -1
+    if (la === undefined && lb !== undefined) return 1
+    return b.capacity - a.capacity
+  })
+}
+
 /** Pick the highest-load shelter from assessment results (fallback: highest capacity). */
 export function pickMostLoadedShelter(shelters: ShelterRecord[], resultRows: AssignmentRow[]): ShelterRecord | null {
-  const shelterById = new Map(shelters.map((s) => [s.shelter_id, s]))
-  const byLoad = [...resultRows]
-    .filter((r) => typeof r.load_persons === 'number' && shelterById.has(r.shelter_id))
-    .sort((a, b) => (b.load_persons ?? 0) - (a.load_persons ?? 0))[0]
-  if (byLoad) return shelterById.get(byLoad.shelter_id) ?? null
-  return [...shelters].sort((a, b) => b.capacity - a.capacity)[0] ?? null
+  return rankSheltersByLoad(shelters, resultRows)[0] ?? null
+}
+
+/** Pick top N highest-load shelters (for multi-hub compound disasters like 双核并发). */
+export function pickTopLoadedShelters(
+  shelters: ShelterRecord[],
+  resultRows: AssignmentRow[],
+  count: number,
+): ShelterRecord[] {
+  if (count <= 0) return []
+  return rankSheltersByLoad(shelters, resultRows).slice(0, count)
+}
+
+/** Pick a contiguous high-load neighborhood cluster of N shelters (for 片区连片受灾). */
+export function pickClusteredHighLoadShelters(
+  shelters: ShelterRecord[],
+  resultRows: AssignmentRow[],
+  count: number,
+): ShelterRecord[] {
+  if (count <= 0) return []
+  const ranked = rankSheltersByLoad(shelters, resultRows)
+  const anchor = ranked[0]
+  if (!anchor || count === 1) return anchor ? [anchor] : []
+  const cosLat = Math.cos((anchor.lat * Math.PI) / 180)
+  const loadMap = new Map<string, number>()
+  for (const r of resultRows) {
+    if (typeof r.load_persons === 'number' && Number.isFinite(r.load_persons)) {
+      loadMap.set(r.shelter_id, r.load_persons)
+    }
+  }
+  // Prefer high-load hubs within the anchor's surrounding neighborhood
+  const neighbors = ranked
+    .slice(1)
+    .map((s) => {
+      const distDeg = Math.hypot((s.lon - anchor.lon) * cosLat, s.lat - anchor.lat)
+      const load = loadMap.get(s.shelter_id) ?? s.capacity
+      // Normalize distance (~0.015 deg ≈ 1.6 km) vs capacity/load prominence
+      const score = load / (1 + distDeg * 110)
+      return { s, score }
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, count - 1)
+    .map((x) => x.s)
+  return [anchor, ...neighbors]
 }
 
 export function buildAssessPrompt(
@@ -126,5 +185,24 @@ export function buildRecoveryPrompt(
 }
 
 export function stripOptionPrefix(optionId: string): string {
-  return optionId.replace(/^RECOVERY_/i, '').replace(/^OPT_/i, '')
+  return optionId
+    .replace(/^RECOVERY_/i, '')
+    .replace(/^OPT_/i, '')
+    .replace(/_(?:T|TIER)\d+$/i, '')
+}
+
+export function parseOptionTierNum(optionId: string): 1 | 2 | null {
+  const match = optionId.match(/_(?:T|TIER)(\d+)$/i)
+  if (!match) return null
+  const n = Number(match[1])
+  if (n === 1) return 1
+  if (n === 2) return 2
+  return null
+}
+
+export function parseOptionTier(optionId: string): 'Ⅰ档' | 'Ⅱ档' | null {
+  const tier = parseOptionTierNum(optionId)
+  if (tier === 1) return 'Ⅰ档'
+  if (tier === 2) return 'Ⅱ档'
+  return null
 }
