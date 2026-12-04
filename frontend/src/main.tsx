@@ -6,9 +6,11 @@ import App from './App'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './styles.css'
 import './defense.css'
+import './evidence.css'
 import './map.css'
 import './report.css'
 import './agent.css'
+import './demo.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

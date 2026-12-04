@@ -8,21 +8,13 @@ import { PlanPanel } from './components/PlanPanel'
 import { ResultsPage } from './components/ResultsPage'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
 import { AgentDock } from './components/AgentDock'
+import { DemoDirectorBar, useDemoDirector } from './components/DemoDirector'
 import { useWorkspace, type WorkspaceMessage } from './state/workspace'
 import {
-  BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt, buildStressPrompt,
-  intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num, pct,
-  pickCandidates, pickMostLoadedShelter, stripOptionPrefix,
+  intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num, stripOptionPrefix,
 } from './utils/plan'
 
 const BASE_LAYERS = ['boundary', 'population_heatmap', 'shelter_capacity']
-
-type DemoBanner = {
-  step: number
-  total: number
-  caption: string
-  tone: 'blue' | 'vermilion' | 'pine'
-}
 
 function waitWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false)
@@ -365,51 +357,23 @@ export default function App() {
   const messages = useWorkspace((s) => s.messages)
   const page = useWorkspace((s) => s.page)
   const setPage = useWorkspace((s) => s.setPage)
-  const setPlanTab = useWorkspace((s) => s.setPlanTab)
   const walkMin = useWorkspace((s) => s.walkMin)
-  const setIs3D = useWorkspace((s) => s.setIs3D)
   const evidenceOpen = useWorkspace((s) => s.evidenceOpen)
   const setEvidenceOpen = useWorkspace((s) => s.setEvidenceOpen)
   const clearSessionMessages = useWorkspace((s) => s.clearSessionMessages)
   const setStressedShelterIds = useWorkspace((s) => s.setStressedShelterIds)
   const setSelectedShelterId = useWorkspace((s) => s.setSelectedShelterId)
-  const setBudgetId = useWorkspace((s) => s.setBudgetId)
-  const setRecoveryPlan = useWorkspace((s) => s.setRecoveryPlan)
-  const flyTo = useWorkspace((s) => s.flyTo)
-  const flyToOverview = useWorkspace((s) => s.flyToOverview)
 
   const [activeLayers, setActiveLayers] = useState<string[]>(BASE_LAYERS)
   const [regionMenuOpen, setRegionMenuOpen] = useState(false)
   const [evidenceResultId, setEvidenceResultId] = useState<string | null>(null)
   const [snapshotView, setSnapshotView] = useState<'baseline' | 'damaged' | 'recovered'>('recovered')
-  const [demoBanner, setDemoBanner] = useState<DemoBanner | null>(null)
 
-  const demoAbortRef = useRef<AbortController | null>(null)
   const regionMenuRef = useRef<HTMLDivElement>(null)
-
-  const stopDemo = useCallback(() => {
-    if (demoAbortRef.current) {
-      demoAbortRef.current.abort()
-      demoAbortRef.current = null
-    }
-    setDemoBanner(null)
-  }, [])
 
   useEffect(() => {
     setActiveLayers(BASE_LAYERS)
-    stopDemo()
-  }, [regionId, stopDemo])
-
-  useEffect(() => () => { stopDemo() }, [stopDemo])
-
-  useEffect(() => {
-    if (!demoBanner) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') stopDemo()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [demoBanner, stopDemo])
+  }, [regionId])
 
   useEffect(() => {
     if (!regionMenuOpen) return
@@ -590,156 +554,19 @@ export default function App() {
   const online = health.data?.status === 'ok'
   const ready = Boolean(online && sessionId && region?.enabled !== false)
   const hasResults = Boolean(recoveryTurn)
-  const demoRunning = Boolean(demoBanner)
 
-  const toggleDemo = useCallback(async () => {
-    if (demoAbortRef.current) {
-      stopDemo()
-      return
-    }
-    if (!region || !sessionId || !ready || !shelters.length || flow.submitting) return
-    const controller = new AbortController()
-    demoAbortRef.current = controller
-    const { signal } = controller
-
-    try {
-      const { walkMin: wm, demandRatio: dr } = useWorkspace.getState()
-      setPage('plan')
-      setPlanTab('assess')
-      setIs3D(true)
-      setSelectedShelterId(null)
-      setStressedShelterIds([])
-      clearSessionMessages()
-      flyToOverview({ pitch: 50, bearing: -18, duration: 950 })
-      setDemoBanner({
-        step: 1,
-        total: 4,
-        caption: `现状评估：3D 全景计算 ${wm} 分钟步行可达（${Math.round(dr * 100)}% 需求）…`,
-        tone: 'blue',
-      })
-      if (!await waitWithAbort(500, signal)) return
-
-      const aTurn = await flow.run(buildAssessPrompt(region.town, wm, dr), { fresh: true, signal })
-      if (signal.aborted || !aTurn || aTurn.status !== 'SUCCEEDED') return
-
-      const assessRows = aTurn.result_id ? await fetchResultRows(aTurn.result_id) : []
-      if (signal.aborted) return
-
-      const cov = num(aTurn.metrics?.coverage_ratio)
-      const srv = num(aTurn.metrics?.served_demand)
-      setDemoBanner({
-        step: 1,
-        total: 4,
-        caption: cov !== null && srv !== null
-          ? `现状评估完成：覆盖率 ${pct(cov)}，已服务 ${intFmt.format(srv)} 人`
-          : '现状评估完成：已标注全区避难场所负载',
-        tone: 'blue',
-      })
-      if (!await waitWithAbort(1400, signal)) return
-
-      // Step 2: 受灾模拟 — smooth 3D angled glide to highest-load shelter
-      setPlanTab('damage')
-      const target = pickMostLoadedShelter(shelters, assessRows)
-      if (!target) return
-      setStressedShelterIds([target.shelter_id])
-      flyTo(target.lon, target.lat, target.shelter_id, 14.6, { pitch: 54, bearing: -28, duration: 1100 })
-      setDemoBanner({
-        step: 2,
-        total: 4,
-        caption: `受灾模拟：停用负载最高的「${target.name}」…`,
-        tone: 'vermilion',
-      })
-      if (!await waitWithAbort(1000, signal)) return
-
-      const sTurn = await flow.run(buildStressPrompt(region.town, [target.shelter_id], wm, dr), { fresh: true, signal })
-      if (signal.aborted || !sTurn || sTurn.status !== 'SUCCEEDED') return
-
-      if (sTurn.result_id) await fetchResultRows(sTurn.result_id)
-      if (signal.aborted) return
-
-      const stressSrv = num(sTurn.metrics?.served_demand)
-      const loss = srv !== null && stressSrv !== null ? Math.max(0, srv - stressSrv) : null
-      setDemoBanner({
-        step: 2,
-        total: 4,
-        caption: loss !== null
-          ? `受灾模拟完成：停用后减少服务 ${intFmt.format(loss)} 人`
-          : `受灾模拟完成：已模拟「${target.name}」停用影响`,
-        tone: 'vermilion',
-      })
-      if (!await waitWithAbort(1600, signal)) return
-
-      // Step 3: 恢复规划 — frame damaged + expanded shelters in 3D
-      setPlanTab('recover')
-      const midPreset = BUDGET_PRESETS.find((b) => b.id === 'mid') ?? BUDGET_PRESETS[1]
-      const candidates = pickCandidates(shelters, [target.shelter_id])
-      if (!candidates.length) return
-      setBudgetId('mid')
-      setRecoveryPlan({
-        budget: midPreset.value,
-        damagedIds: [target.shelter_id],
-        candidates,
-        walkMin: wm,
-        demandRatio: dr,
-      })
-      setDemoBanner({
-        step: 3,
-        total: 4,
-        caption: `恢复规划：适中预算（${midPreset.value} 单位）求解全局最优扩容…`,
-        tone: 'pine',
-      })
-      const rTurn = await flow.run(
-        buildRecoveryPrompt(region.town, [target.shelter_id], midPreset.value, candidates, wm, dr),
-        { fresh: true, signal },
-      )
-      if (signal.aborted || !rTurn || rTurn.status !== 'SUCCEEDED') return
-
-      if (rTurn.result_id) await fetchResultRows(rTurn.result_id)
-      if (signal.aborted) return
-
-      setSelectedShelterId(null)
-      const comp = rTurn.composite?.comparison
-      const expIds = (comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []).map(stripOptionPrefix)
-      const focusPts = shelters.filter((s) => s.shelter_id === target.shelter_id || expIds.includes(s.shelter_id))
-      if (focusPts.length) {
-        const avgLon = focusPts.reduce((sum, s) => sum + s.lon, 0) / focusPts.length
-        const avgLat = focusPts.reduce((sum, s) => sum + s.lat, 0) / focusPts.length
-        flyTo(avgLon, avgLat, undefined, 13.9, { pitch: 50, bearing: 14, duration: 1100 })
-      }
-
-      const recGain = comp
-        ? (num(comp.recovered?.optimized_served_demand) ?? 0) - (num(comp.damaged?.served_demand) ?? 0)
-        : null
-      setDemoBanner({
-        step: 3,
-        total: 4,
-        caption: recGain !== null
-          ? `恢复规划完成：恢复后多安置 +${intFmt.format(recGain)} 人`
-          : '恢复规划完成：地图已高亮扩容场所',
-        tone: 'pine',
-      })
-      if (!await waitWithAbort(2200, signal)) return
-
-      // Step 4: 效果页
-      setPage('results')
-      setDemoBanner({
-        step: 4,
-        total: 4,
-        caption: '效果简报：查看灾前 / 受灾后 / 恢复后对比与扩容方案',
-        tone: 'pine',
-      })
-      await waitWithAbort(2200, signal)
-    } finally {
-      if (demoAbortRef.current === controller) {
-        demoAbortRef.current = null
-        setDemoBanner(null)
-      }
-    }
-  }, [
-    clearSessionMessages, fetchResultRows, flow, flyTo, flyToOverview, ready, region,
-    sessionId, setBudgetId, setIs3D, setPage, setPlanTab, setRecoveryPlan,
-    setSelectedShelterId, setStressedShelterIds, shelters, stopDemo,
-  ])
+  const director = useDemoDirector({
+    region,
+    shelters,
+    sessionId,
+    ready,
+    submitting: flow.submitting,
+    onRun: flow.run,
+    onFetchResultRows: fetchResultRows,
+    setActiveLayers,
+    setSnapshotView,
+    setEvidenceResultId,
+  })
 
   const resetSession = useCallback(() => {
     const sid = useWorkspace.getState().sessionId ?? sessionId
@@ -834,12 +661,12 @@ export default function App() {
 
         <button
           type="button"
-          className={`dx-demo-btn ${demoRunning ? 'is-active' : ''}`}
-          disabled={!demoRunning && (!ready || !shelters.length || flow.submitting)}
-          onClick={() => void toggleDemo()}
-          aria-pressed={demoRunning}
+          className={`dx-demo-btn ${director.active ? 'is-active' : ''}`}
+          disabled={!director.active && (!ready || !shelters.length || flow.submitting)}
+          onClick={director.toggle}
+          aria-pressed={director.active}
         >
-          {demoRunning ? <><Square size={10} fill="currentColor" /> 停止演示</> : <><Play size={10} fill="currentColor" /> 演示模式</>}
+          {director.active ? <><Square size={10} fill="currentColor" /> 停止演示</> : <><Play size={10} fill="currentColor" /> 演示模式</>}
         </button>
 
         <div className={`dx-status ${online ? 'ok' : 'off'}`} title={online ? '规划服务在线' : '规划服务未连接'}>
@@ -867,7 +694,7 @@ export default function App() {
               ready={ready}
               sessionError={sessionError}
               submitting={flow.submitting}
-              demoRunning={demoRunning}
+              demoRunning={director.demoRunning}
               localError={flow.localError}
               resultRows={resultRows}
               onRun={(prompt, options) => flow.run(prompt, options)}
@@ -908,28 +735,12 @@ export default function App() {
           />
         )}
 
-        {demoBanner && (
-          <div className={`dx-demo-chyron ${page === 'results' ? 'on-results' : ''} tone-${demoBanner.tone}`} role="status" aria-live="polite">
-            <div className="dx-demo-row">
-              <span className="dx-demo-step num">
-                <i className="dx-demo-pulse" aria-hidden="true" />
-                0{demoBanner.step} / 0{demoBanner.total}
-              </span>
-              <p className="dx-demo-text">{demoBanner.caption}</p>
-              <button type="button" className="dx-demo-stop" onClick={stopDemo}>ESC 停止</button>
-            </div>
-            <div className="dx-demo-progress">
-              <i style={{ width: `${(demoBanner.step / demoBanner.total) * 100}%` }} />
-            </div>
-          </div>
-        )}
-
         <AgentDock
           region={region}
           shelters={shelters}
           ready={ready}
           submitting={flow.submitting}
-          demoRunning={demoRunning}
+          demoRunning={director.demoRunning}
           localError={flow.localError}
           onRun={(prompt, options) => flow.run(prompt, options)}
           onCancel={flow.cancel}
@@ -951,6 +762,8 @@ export default function App() {
           onClose={() => setEvidenceOpen(false)}
         />
       )}
+
+      <DemoDirectorBar controller={director} hasThreeState={hasThreeState} />
     </div>
   )
 }
