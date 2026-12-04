@@ -362,6 +362,18 @@
   font-size: 20px;
 }
 
+.vz-donut-center.is-compact-dual {
+  padding: 0 22%;
+}
+
+.vz-donut-center.is-compact-dual strong {
+  font-size: 18px;
+}
+
+.vz-donut-center.is-compact-dual span {
+  font-size: 9.5px;
+}
+
 /* Tier Breakdown Legend (Chart B) */
 .vz-tier-legend {
   display: flex;
@@ -644,13 +656,19 @@
   overflow: hidden;
 }
 
+.vz-slot-track.is-dense .vz-slot-block {
+  padding: 0 3px;
+  font-size: 9.5px;
+  letter-spacing: -0.015em;
+}
+
 .vz-slot-block {
   height: 100%;
   border-radius: 4px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0 5px;
+  padding: 0 4px;
   font-size: 10px;
   font-weight: 700;
   white-space: nowrap;
@@ -674,8 +692,19 @@
   color: #FFFFFF;
 }
 
-.vz-slot-block.is-greedy {
+.vz-slot-block.is-mip-2 {
+  background: #0B6856;
+  color: #FFFFFF;
+}
+
+.vz-slot-block.is-greedy,
+.vz-slot-block.is-greedy-0 {
   background: #64748B;
+  color: #FFFFFF;
+}
+
+.vz-slot-block.is-greedy-1 {
+  background: #7B8BA1;
   color: #FFFFFF;
 }
 
@@ -732,6 +761,13 @@
   margin: 0 2px;
 }
 
+.vz-walk-save {
+  font-style: normal;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--dx-pine-deep, #0A5E4D);
+}
+
 .vz-strategy-conclusion span {
   display: block;
   margin-top: 2px;
@@ -740,24 +776,44 @@
   color: var(--dx-ink-3, #5A6474);
 }
 
-/* ==================== 4. ShelterSystemStructureChart ==================== */
-.vz-structure-foot {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
+/* ==================== 4. ShelterSystemStructureChart (Round 5 Dual Split) ==================== */
+.vz-structure-split {
+  display: grid;
+  grid-template-columns: 158px minmax(0, 1fr);
+  gap: 12px;
+  align-items: stretch;
+  flex: 1;
+  min-width: 0;
 }
 
-.vz-comp-row {
+.vz-structure-left {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.vz-struct-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: var(--dx-radius-sm, 8px);
+  background: rgba(15, 23, 42, 0.028);
+  border: 1px solid rgba(15, 23, 42, 0.055);
+}
+
+.vz-struct-leg-item {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  font-size: 11.5px;
+  gap: 6px;
+  font-size: 11px;
   color: var(--dx-ink-2, #334155);
 }
 
-.vz-comp-row span {
+.vz-struct-leg-item span {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -765,16 +821,69 @@
   white-space: nowrap;
 }
 
-.vz-comp-row i {
-  width: 8px;
-  height: 8px;
-  border-radius: 2.5px;
+.vz-struct-leg-item i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
   flex: none;
 }
 
-.vz-comp-row b {
+.vz-struct-leg-item b {
   font-weight: 700;
   color: var(--dx-ink, #111827);
+  white-space: nowrap;
+}
+
+.vz-structure-right {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 8px 10px 4px;
+  border-radius: var(--dx-radius-md, 12px);
+  background: rgba(15, 23, 42, 0.028);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  min-width: 0;
+}
+
+.vz-impact-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.vz-impact-head strong {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--dx-ink-2, #334155);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vz-impact-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--dx-ink-3, #5A6474);
+}
+
+.vz-impact-dots span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.vz-impact-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: none;
 }
 
 /* ==================== 5. ExpansionLeapChart ==================== */
@@ -804,6 +913,37 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.vz-jump-chips.is-multi {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.vz-jump-chips.is-multi .vz-jump-chip {
+  padding: 5px 7px;
+  gap: 5px;
+  font-size: 11.5px;
+}
+
+.vz-tier-badge {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(14, 122, 101, 0.11);
+  border: 1px solid rgba(14, 122, 101, 0.22);
+  color: var(--dx-pine-deep, #0A5E4D);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.vz-tier-badge.is-tier2 {
+  background: rgba(47, 107, 255, 0.11);
+  border-color: rgba(47, 107, 255, 0.24);
+  color: var(--dx-blue-deep, #1E54DB);
 }
 
 .vz-jump-chip {
@@ -912,6 +1052,13 @@
   }
   .vz-donut-center.is-tight strong {
     font-size: 21px;
+  }
+  .vz-structure-split {
+    grid-template-columns: 172px minmax(0, 1fr);
+    gap: 14px;
+  }
+  .vz-donut-center.is-compact-dual strong {
+    font-size: 19.5px;
   }
 }
 

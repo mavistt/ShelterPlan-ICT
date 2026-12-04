@@ -80,9 +80,11 @@ export type DiagnosticVisualDashboardProps = {
 }
 
 export type StrategyOptionCost = {
+  optionId?: string
   name: string
   cost: number
   gain: number
+  tierLabel?: string | null
 }
 
 export type StrategyMechanismChartProps = {
@@ -96,6 +98,8 @@ export type StrategyMechanismChartProps = {
   greedySelectedNames: string[]
   mipOptionCosts?: StrategyOptionCost[]
   greedyOptionCosts?: StrategyOptionCost[]
+  mipWalkMin?: number | null
+  greedyWalkMin?: number | null
 }
 
 export type ShelterSystemStructureChartProps = {
@@ -107,14 +111,19 @@ export type ShelterSystemStructureChartProps = {
   shelters: ShelterRecord[]
   damagedIds: string[]
   expandedIds: string[]
+  onLocateShelter?: (id: string) => void
 }
 
 export type ExpansionLeapItem = {
+  optionId?: string
   id: string
   name: string
   baseCap: number
   addedCap: number
   cost: number
+  tier?: 1 | 2
+  tierLabel?: string | null
+  policy?: 'standalone' | 'stackable' | 'exclusive_group'
   shelter?: ShelterRecord
 }
 
@@ -146,7 +155,7 @@ export function compactLabel(name: string, maxLen = 7): string {
     .replace(/^广东省/, '')
     .replace(/^中山市/, '')
     .replace(/^石岐街道|^石岐区|^东区街道|^东区|^小榄镇/, '')
-    .replace(/室内应急避护场所$|应急避难场所$|应急避护场所$|避护中心$/, '')
+    .replace(/(?:室内)?应急避[难护](?:场所|中心)$|避护中心$/, '')
     .replace(/华侨中学初中部/, '华侨初中')
     .replace(/华侨中学高中部/, '华侨高中')
     .replace(/孙中山纪念堂前广场/, '纪念堂广场')
@@ -1435,6 +1444,55 @@ export function DiagnosticVisualDashboard({
   )
 }
 
+function formatTierShort(tierLabel?: string | null, tier?: 1 | 2): string {
+  if (tierLabel) {
+    const cleaned = tierLabel.replace(/档$/, '').trim()
+    if (cleaned) return cleaned
+  }
+  if (tier === 1) return 'Ⅰ'
+  if (tier === 2) return 'Ⅱ'
+  return ''
+}
+
+function shortSlotName(name: string, chars: number): string {
+  const clean = compactLabel(name, 12)
+    .replace(/…$/, '')
+    .replace(/^石岐实验小学$/, chars <= 5 ? '石岐实小' : '石岐实验小学')
+  return clean.slice(0, chars)
+}
+
+function formatSlotLabel(
+  opt: StrategyOptionCost,
+  sharePct: number,
+  totalSegments: number,
+): string {
+  const tierShort = formatTierShort(opt.tierLabel)
+  if (totalSegments <= 2 && sharePct >= 36) {
+    const nm = shortSlotName(opt.name, 5)
+    return tierShort ? `${nm}·${tierShort}·${opt.cost}` : `${nm} · ${opt.cost}`
+  }
+  if (sharePct >= 28) {
+    const nm = shortSlotName(opt.name, 3)
+    return `${nm}${tierShort}·${opt.cost}`
+  }
+  if (sharePct >= 21) {
+    const nm = shortSlotName(opt.name, 2)
+    return tierShort ? `${nm}${tierShort}·${opt.cost}` : `${nm}·${opt.cost}`
+  }
+  if (sharePct >= 14) {
+    const nm = shortSlotName(opt.name, 2)
+    return tierShort ? `${nm}${tierShort}` : `${nm}·${opt.cost}`
+  }
+  return tierShort ? `${tierShort}·${opt.cost}` : String(opt.cost)
+}
+
+function formatIdleLabel(idle: number, budget: number): string {
+  const pctShare = budget > 0 ? (idle / budget) * 100 : 0
+  if (pctShare >= 22) return `闲置 ${idle}`
+  if (pctShare >= 10) return `闲${idle}`
+  return String(idle)
+}
+
 /* ==================== 3. StrategyMechanismChart ==================== */
 export function StrategyMechanismChart({
   mipGain,
@@ -1447,13 +1505,15 @@ export function StrategyMechanismChart({
   greedySelectedNames,
   mipOptionCosts,
   greedyOptionCosts,
+  mipWalkMin,
+  greedyWalkMin,
 }: StrategyMechanismChartProps) {
   const mGain = Math.max(0, Math.round(mipGain))
   const gGain = Math.max(0, Math.round(greedyGain))
   const delta = mGain - gGain
 
-  const mipSlotKey = (mipOptionCosts ?? []).map((o) => `${o.name}:${o.cost}:${o.gain}`).join('|')
-  const greedySlotKey = (greedyOptionCosts ?? []).map((o) => `${o.name}:${o.cost}:${o.gain}`).join('|')
+  const mipSlotKey = (mipOptionCosts ?? []).map((o) => `${o.optionId ?? ''}:${o.name}:${o.cost}:${o.gain}:${o.tierLabel ?? ''}`).join('|')
+  const greedySlotKey = (greedyOptionCosts ?? []).map((o) => `${o.optionId ?? ''}:${o.name}:${o.cost}:${o.gain}:${o.tierLabel ?? ''}`).join('|')
 
   const barOption = useMemo(() => {
     const maxVal = Math.max(mGain, gGain, 1)
@@ -1468,12 +1528,22 @@ export function StrategyMechanismChart({
         formatter: (params: Array<{ name: string; value: number }>) => {
           const p = params[0]
           if (!p) return ''
-          const names = p.name === '全局优化' ? mipSelectedNames : greedySelectedNames
-          const picked = names.length > 0 ? `<br/>方案：${escapeHtml(names.map((n) => compactLabel(n, 8)).join(' + '))}` : ''
-          return `<strong>${p.name}</strong><br/>新增安置：<b style="font-family:${NUM_FONT}">+${intFmt.format(p.value)}</b> 人${picked}`
+          const isMip = p.name === '全局优化'
+          const opts = isMip ? mipOptionCosts : greedyOptionCosts
+          const names = isMip ? mipSelectedNames : greedySelectedNames
+          const picked = opts && opts.length > 0
+            ? `<br/>方案：${escapeHtml(opts.map((o) => `${compactLabel(o.name, 7)}${o.tierLabel ? `(${o.tierLabel})` : ''}`).join(' + '))}`
+            : names.length > 0
+              ? `<br/>方案：${escapeHtml(names.map((n) => compactLabel(n, 8)).join(' + '))}`
+              : ''
+          const walk = isMip ? mipWalkMin : greedyWalkMin
+          const walkLine = walk !== null && walk !== undefined && Number.isFinite(walk)
+            ? `<br/>加权步行：<b style="font-family:${NUM_FONT}">${walk.toFixed(1)}</b> 分钟`
+            : ''
+          return `<strong>${p.name}</strong><br/>新增安置：<b style="font-family:${NUM_FONT}">+${intFmt.format(p.value)}</b> 人${picked}${walkLine}`
         },
       },
-      grid: { left: 4, right: 74, top: 6, bottom: 2, containLabel: true },
+      grid: { left: 4, right: 68, top: 4, bottom: 2, containLabel: true },
       xAxis: {
         type: 'value',
         min: 0,
@@ -1503,7 +1573,7 @@ export function StrategyMechanismChart({
       },
       series: [{
         type: 'bar',
-        barWidth: 18,
+        barWidth: 17,
         data: [
           {
             value: gGain,
@@ -1526,7 +1596,7 @@ export function StrategyMechanismChart({
               position: 'right',
               distance: 7,
               color: INK_2,
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: 700,
               fontFamily: NUM_FONT,
               formatter: () => `+${intFmt.format(gGain)} 人`,
@@ -1553,7 +1623,7 @@ export function StrategyMechanismChart({
               position: 'right',
               distance: 7,
               color: PINE_DEEP,
-              fontSize: 13,
+              fontSize: 12.5,
               fontWeight: 700,
               fontFamily: NUM_FONT,
               formatter: () => `+${intFmt.format(mGain)} 人`,
@@ -1563,7 +1633,7 @@ export function StrategyMechanismChart({
       }],
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mGain, gGain, mipSlotKey, greedySlotKey, mipSelectedNames.join('|'), greedySelectedNames.join('|')])
+  }, [mGain, gGain, mipSlotKey, greedySlotKey, mipSelectedNames.join('|'), greedySelectedNames.join('|'), mipWalkMin ?? -1, greedyWalkMin ?? -1])
 
   const effectiveBudget = budget !== null && budget > 0 ? budget : null
   const resolvedMipCost = mipCost ?? (mipOptionCosts?.length
@@ -1578,29 +1648,40 @@ export function StrategyMechanismChart({
     && greedyAvailable
     && (resolvedGreedyCost !== null || (greedyOptionCosts?.length ?? 0) > 0)
 
-  const mipSegments: Array<{ label: string; cost: number; shade: number }> = (() => {
-    if (mipOptionCosts && mipOptionCosts.length > 0) {
-      return mipOptionCosts.map((o, idx) => ({
-        label: `${compactLabel(o.name, 6)} · ${o.cost}`,
-        cost: o.cost,
-        shade: idx % 2,
-      }))
+  const mipSegments: Array<{ key: string; label: string; title: string; cost: number; shade: number }> = (() => {
+    if (mipOptionCosts && mipOptionCosts.length > 0 && effectiveBudget !== null) {
+      return mipOptionCosts.map((o, idx) => {
+        const sharePct = (o.cost / effectiveBudget) * 100
+        return {
+          key: o.optionId ?? `${o.name}-${idx}`,
+          label: formatSlotLabel(o, sharePct, mipOptionCosts.length),
+          title: `${o.name}${o.tierLabel ? `（${o.tierLabel}）` : ''} · 扩容 +${intFmt.format(o.gain)} 人 · 成本 ${o.cost} 单位`,
+          cost: o.cost,
+          shade: idx % 3,
+        }
+      })
     }
     if (resolvedMipCost !== null && resolvedMipCost > 0) {
-      return [{ label: `已用 ${resolvedMipCost}`, cost: resolvedMipCost, shade: 0 }]
+      return [{ key: 'mip-total', label: `已用 ${resolvedMipCost}`, title: `全局优化已用 ${resolvedMipCost} 单位`, cost: resolvedMipCost, shade: 0 }]
     }
     return []
   })()
 
-  const greedySegments: Array<{ label: string; cost: number }> = (() => {
-    if (greedyOptionCosts && greedyOptionCosts.length > 0) {
-      return greedyOptionCosts.map((o) => ({
-        label: `${compactLabel(o.name, 6)} · ${o.cost}`,
-        cost: o.cost,
-      }))
+  const greedySegments: Array<{ key: string; label: string; title: string; cost: number; shade: number }> = (() => {
+    if (greedyOptionCosts && greedyOptionCosts.length > 0 && effectiveBudget !== null) {
+      return greedyOptionCosts.map((o, idx) => {
+        const sharePct = (o.cost / effectiveBudget) * 100
+        return {
+          key: o.optionId ?? `${o.name}-${idx}`,
+          label: formatSlotLabel(o, sharePct, greedyOptionCosts.length),
+          title: `${o.name}${o.tierLabel ? `（${o.tierLabel}）` : ''} · 扩容 +${intFmt.format(o.gain)} 人 · 成本 ${o.cost} 单位`,
+          cost: o.cost,
+          shade: idx % 2,
+        }
+      })
     }
     if (resolvedGreedyCost !== null && resolvedGreedyCost > 0) {
-      return [{ label: `已用 ${resolvedGreedyCost}`, cost: resolvedGreedyCost }]
+      return [{ key: 'greedy-total', label: `已用 ${resolvedGreedyCost}`, title: `逐个挑选已用 ${resolvedGreedyCost} 单位`, cost: resolvedGreedyCost, shade: 0 }]
     }
     return []
   })()
@@ -1618,13 +1699,24 @@ export function StrategyMechanismChart({
     ? Math.min(100, Math.round((resolvedGreedyCost / effectiveBudget) * 100))
     : null
 
+  const hasMultiTier = Boolean(
+    mipOptionCosts?.some((o) => Boolean(o.tierLabel))
+    || greedyOptionCosts?.some((o) => Boolean(o.tierLabel)),
+  )
+
+  const walkSaved = mipWalkMin !== null && mipWalkMin !== undefined
+    && greedyWalkMin !== null && greedyWalkMin !== undefined
+    && Number.isFinite(mipWalkMin) && Number.isFinite(greedyWalkMin)
+    ? greedyWalkMin - mipWalkMin
+    : null
+
   return (
     <section className="rp-card vz-card vz-strategy-card" aria-label="全局优化与逐个挑选策略对比">
       <div>
         <div className="vz-card-head">
           <div>
             <h3>全局优化 vs 逐个挑选</h3>
-            <p>同预算下组合寻优与单点贪心的增益差距</p>
+            <p>{hasMultiTier ? '同预算多档位组合寻优 vs 单点贪心' : '同预算下组合寻优与单点贪心的增益差距'}</p>
           </div>
           {greedyAvailable && delta > 0 ? (
             <span className="rp-pill tone-pine num">多安置 +{intFmt.format(delta)} 人</span>
@@ -1634,7 +1726,7 @@ export function StrategyMechanismChart({
         </div>
 
         {greedyAvailable ? (
-          <ResponsiveEChart option={barOption} height={92} />
+          <ResponsiveEChart option={barOption} height={88} />
         ) : (
           <div className="vz-empty-chart-box is-compact">
             <p>本次结果未返回贪心对照数据。</p>
@@ -1651,13 +1743,13 @@ export function StrategyMechanismChart({
 
             <div className="vz-slot-row">
               <span className="vz-slot-tag is-mip">全局</span>
-              <div className="vz-slot-track">
-                {mipSegments.map((seg, idx) => (
+              <div className={`vz-slot-track ${mipSegments.length >= 3 ? 'is-dense' : ''}`}>
+                {mipSegments.map((seg) => (
                   <div
-                    key={`${seg.label}-${idx}`}
+                    key={seg.key}
                     className={`vz-slot-block is-mip-${seg.shade}`}
                     style={{ width: `${Math.min(100, (seg.cost / effectiveBudget) * 100)}%` }}
-                    title={`${seg.label}（成本 ${seg.cost} 单位）`}
+                    title={seg.title}
                   >
                     <span>{seg.label}</span>
                   </div>
@@ -1668,7 +1760,7 @@ export function StrategyMechanismChart({
                     style={{ width: `${(mipIdle / effectiveBudget) * 100}%` }}
                     title={`剩余 ${mipIdle} 单位`}
                   >
-                    <span>余{mipIdle}</span>
+                    <span>{formatIdleLabel(mipIdle, effectiveBudget).replace(/^闲置 /, '余').replace(/^闲/, '余')}</span>
                   </div>
                 )}
               </div>
@@ -1681,13 +1773,13 @@ export function StrategyMechanismChart({
             {showGreedySlots && (
               <div className="vz-slot-row">
                 <span className="vz-slot-tag is-greedy">贪心</span>
-                <div className="vz-slot-track">
-                  {greedySegments.map((seg, idx) => (
+                <div className={`vz-slot-track ${greedySegments.length >= 3 ? 'is-dense' : ''}`}>
+                  {greedySegments.map((seg) => (
                     <div
-                      key={`${seg.label}-${idx}`}
-                      className="vz-slot-block is-greedy"
+                      key={seg.key}
+                      className={`vz-slot-block is-greedy-${seg.shade}`}
                       style={{ width: `${Math.min(100, (seg.cost / effectiveBudget) * 100)}%` }}
-                      title={`${seg.label}（成本 ${seg.cost} 单位）`}
+                      title={seg.title}
                     >
                       <span>{seg.label}</span>
                     </div>
@@ -1698,7 +1790,7 @@ export function StrategyMechanismChart({
                       style={{ width: `${(greedyIdle / effectiveBudget) * 100}%` }}
                       title={`预算闲置 ${greedyIdle} 单位`}
                     >
-                      <span>闲置 {greedyIdle}</span>
+                      <span>{formatIdleLabel(greedyIdle, effectiveBudget)}</span>
                     </div>
                   )}
                 </div>
@@ -1717,10 +1809,15 @@ export function StrategyMechanismChart({
           {delta > 0 ? (
             <>
               全局优化多服务 <b className="num">+{intFmt.format(delta)}</b> 人
+              {walkSaved !== null && walkSaved >= 0.05 && (
+                <em className="vz-walk-save num"> · 步行快 {walkSaved.toFixed(1)}分</em>
+              )}
               <span>
                 {showGreedySlots && greedyIdle > mipIdle
-                  ? `全局协同满额利用预算，避免贪心法遗留 ${greedyIdle} 单位闲置预算`
-                  : '统筹预算余量与周边覆盖关系，求得全局最优组合'}
+                  ? `协同满额组合释放 ${greedyIdle - mipIdle} 单位闲置预算，避开单点贪心陷阱`
+                  : hasMultiTier
+                    ? '统筹多点档位互斥与路网互补，求得全局最优组合'
+                    : '统筹预算余量与周边覆盖关系，求得全局最优组合'}
               </span>
             </>
           ) : (
@@ -1741,6 +1838,15 @@ export function StrategyMechanismChart({
 }
 
 /* ==================== 4. ShelterSystemStructureChart ==================== */
+type SiteImpactRow = {
+  id: string | null
+  fullName: string
+  shortName: string
+  magnitude: number
+  kind: 'loss' | 'gain'
+  detail: string
+}
+
 export function ShelterSystemStructureChart({
   baselineServed,
   damagedServed,
@@ -1750,9 +1856,14 @@ export function ShelterSystemStructureChart({
   shelters,
   damagedIds,
   expandedIds,
+  onLocateShelter,
 }: ShelterSystemStructureChartProps) {
   const damagedSet = useMemo(() => new Set(damagedIds), [damagedIds])
   const expandedSet = useMemo(() => new Set(expandedIds), [expandedIds])
+  const shelterById = useMemo(
+    () => new Map(shelters.map((s) => [s.shelter_id, s])),
+    [shelters],
+  )
 
   const keptVal = Math.max(0, Math.round(Math.min(damagedServed, recoveredServed)))
   const gainVal = Math.max(0, Math.round(recoveredServed - damagedServed))
@@ -1765,6 +1876,14 @@ export function ShelterSystemStructureChart({
       ? (exactGain / lossVal) * 100
       : null
 
+  const baselineRows = useMemo(
+    () => pickUtilizationRows(layers, ['shelter_utilization_baseline']),
+    [layers],
+  )
+  const damagedRows = useMemo(
+    () => pickUtilizationRows(layers, ['shelter_utilization_damaged']),
+    [layers],
+  )
   const recoveredRows = useMemo(
     () => pickUtilizationRows(layers, ['shelter_utilization_recovered', 'shelter_utilization']),
     [layers],
@@ -1778,7 +1897,6 @@ export function ShelterSystemStructureChart({
       ...damagedIds,
       ...expandedIds,
     ])
-    const shelterById = new Map(shelters.map((s) => [s.shelter_id, s]))
 
     let expanded = 0
     let full = 0
@@ -1824,7 +1942,109 @@ export function ShelterSystemStructureChart({
       spare,
       disabled,
     }
-  }, [damagedIds, damagedSet, expandedIds, expandedSet, recoveredRows, shelters])
+  }, [damagedIds, damagedSet, expandedIds, expandedSet, recoveredRows, shelterById, shelters])
+
+  // Real multi-site impact & absorption breakdown from baseline / damaged / recovered utilization layers
+  const impactAnalysis = useMemo<{ isSiteLevel: boolean; rows: SiteImpactRow[] }>(() => {
+    const baseMap = new Map(baselineRows.map((r) => [r.shelter_id, r]))
+    const dmgMap = new Map(damagedRows.map((r) => [r.shelter_id, r]))
+    const recMap = new Map(recoveredRows.map((r) => [r.shelter_id, r]))
+
+    const hasTriLayers = baselineRows.length > 0 && damagedRows.length > 0 && recoveredRows.length > 0
+    if (hasTriLayers) {
+      const lossRows: SiteImpactRow[] = []
+      const seenLoss = new Set<string>()
+      for (const id of damagedIds) {
+        if (seenLoss.has(id)) continue
+        seenLoss.add(id)
+        const bLoad = num(baseMap.get(id)?.load_persons) ?? 0
+        const dLoad = num(dmgMap.get(id)?.load_persons) ?? 0
+        const lost = Math.max(0, Math.round(bLoad - dLoad))
+        const fullName = shelterById.get(id)?.name ?? id
+        if (lost > 0) {
+          lossRows.push({
+            id,
+            fullName,
+            shortName: compactLabel(fullName, 6),
+            magnitude: lost,
+            kind: 'loss',
+            detail: `灾前承载 ${intFmt.format(Math.round(bLoad))} 人 → 停用归零`,
+          })
+        }
+      }
+      lossRows.sort((a, b) => b.magnitude - a.magnitude)
+      const topLosses = lossRows.slice(0, 3)
+
+      const gainRows: SiteImpactRow[] = []
+      const gainIds = new Set<string>([...expandedIds, ...recMap.keys()])
+      for (const id of gainIds) {
+        if (damagedSet.has(id)) continue
+        const dLoad = num(dmgMap.get(id)?.load_persons) ?? 0
+        const rLoad = num(recMap.get(id)?.load_persons) ?? 0
+        const deltaGain = Math.round(rLoad - dLoad)
+        if (deltaGain <= 0) continue
+        const fullName = shelterById.get(id)?.name ?? id
+        gainRows.push({
+          id,
+          fullName,
+          shortName: compactLabel(fullName, 6),
+          magnitude: deltaGain,
+          kind: 'gain',
+          detail: `受灾后 ${intFmt.format(Math.round(dLoad))} 人 → 恢复后 ${intFmt.format(Math.round(rLoad))} 人`,
+        })
+      }
+      gainRows.sort((a, b) => {
+        const aExp = a.id && expandedSet.has(a.id) ? 0 : 1
+        const bExp = b.id && expandedSet.has(b.id) ? 0 : 1
+        return (aExp - bExp) || (b.magnitude - a.magnitude)
+      })
+      const maxGains = Math.max(2, 6 - topLosses.length)
+      const topGains = gainRows.slice(0, maxGains)
+
+      const combined = [...topLosses, ...topGains]
+      if (combined.length > 0) {
+        return { isSiteLevel: true, rows: combined }
+      }
+    }
+
+    // Honest system-level summary fallback when per-shelter tri-state layers are absent
+    const fallbackRows: SiteImpactRow[] = []
+    if (lossVal > 0.5) {
+      fallbackRows.push({
+        id: null,
+        fullName: '受灾净减员',
+        shortName: '受灾净减员',
+        magnitude: Math.round(lossVal),
+        kind: 'loss',
+        detail: `灾前 ${intFmt.format(Math.round(baselineServed))} 人 → 受灾后 ${intFmt.format(Math.round(damagedServed))} 人`,
+      })
+    }
+    if (gainVal > 0) {
+      fallbackRows.push({
+        id: null,
+        fullName: '恢复净增量',
+        shortName: '恢复净增量',
+        magnitude: gainVal,
+        kind: 'gain',
+        detail: `受灾后 ${intFmt.format(Math.round(damagedServed))} 人 → 恢复后 ${intFmt.format(Math.round(recoveredServed))} 人`,
+      })
+    }
+    return { isSiteLevel: false, rows: fallbackRows }
+  }, [
+    baselineRows,
+    baselineServed,
+    damagedIds,
+    damagedRows,
+    damagedServed,
+    damagedSet,
+    expandedIds,
+    expandedSet,
+    gainVal,
+    lossVal,
+    recoveredRows,
+    recoveredServed,
+    shelterById,
+  ])
 
   const chartKey = [
     keptVal,
@@ -1852,7 +2072,7 @@ export function ShelterSystemStructureChart({
             itemStyle: {
               color: PINE,
               shadowColor: 'rgba(14, 122, 101, 0.34)',
-              shadowBlur: 10,
+              shadowBlur: 8,
             },
           }]
         : []),
@@ -1861,9 +2081,9 @@ export function ShelterSystemStructureChart({
             name: '受灾未挽回缺口',
             value: unrecoveredGap,
             itemStyle: {
-              color: 'rgba(217, 71, 43, 0.22)',
-              borderColor: 'rgba(217, 71, 43, 0.62)',
-              borderWidth: 1.4,
+              color: 'rgba(217, 71, 43, 0.18)',
+              borderColor: 'rgba(217, 71, 43, 0.56)',
+              borderWidth: 1.2,
             },
           }]
         : []),
@@ -1884,10 +2104,10 @@ export function ShelterSystemStructureChart({
       series.push({
         name: '场所状态',
         type: 'pie',
-        radius: ['48%', '59%'],
+        radius: ['50%', '61%'],
         center: ['50%', '50%'],
         avoidLabelOverlap: true,
-        itemStyle: { borderColor: '#FFFFFF', borderWidth: 1.8, borderRadius: 3 },
+        itemStyle: { borderColor: '#FFFFFF', borderWidth: 1.6, borderRadius: 2.5 },
         label: { show: false },
         labelLine: { show: false },
         data: innerData,
@@ -1896,10 +2116,10 @@ export function ShelterSystemStructureChart({
     series.push({
       name: '安置构成',
       type: 'pie',
-      radius: innerData.length > 0 ? ['67%', '85%'] : ['58%', '80%'],
+      radius: innerData.length > 0 ? ['69%', '88%'] : ['60%', '84%'],
       center: ['50%', '50%'],
       avoidLabelOverlap: true,
-      itemStyle: { borderColor: '#FFFFFF', borderWidth: 2, borderRadius: 5 },
+      itemStyle: { borderColor: '#FFFFFF', borderWidth: 1.8, borderRadius: 4 },
       label: { show: false },
       labelLine: { show: false },
       data: outerData,
@@ -1921,16 +2141,125 @@ export function ShelterSystemStructureChart({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chartKey])
 
+  const impactRowsRev = useMemo(() => [...impactAnalysis.rows].reverse(), [impactAnalysis.rows])
+  const impactKey = impactRowsRev.map((r) => `${r.id ?? r.shortName}:${r.kind}:${r.magnitude}`).join('|')
+
+  const impactOption = useMemo(() => {
+    const maxMag = Math.max(...impactRowsRev.map((r) => r.magnitude), 100)
+    const axis = niceAxisMax(maxMag, 3)
+    const barW = impactRowsRev.length >= 6 ? 10 : impactRowsRev.length === 5 ? 11 : impactRowsRev.length === 4 ? 13 : 15
+    return {
+      animationDuration: 480,
+      animationEasing: 'cubicOut',
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15, 23, 42, 0.04)' } },
+        formatter: (params: Array<{ dataIndex: number }>) => {
+          const idx = params[0]?.dataIndex
+          const item = idx !== undefined ? impactRowsRev[idx] : undefined
+          if (!item) return ''
+          const sign = item.kind === 'loss' ? '−' : '+'
+          const tone = item.kind === 'loss' ? VERMILION : PINE
+          const hint = item.id && onLocateShelter ? `<br/><span style="color:${INK_3};font-size:11px">点击柱条在 3D 地图定位</span>` : ''
+          return `<strong>${escapeHtml(item.fullName)}</strong><br/>负荷变化：<b style="font-family:${NUM_FONT};color:${tone}">${sign}${intFmt.format(item.magnitude)}</b> 人<br/>${escapeHtml(item.detail)}${hint}`
+        },
+      },
+      grid: { left: 4, right: 54, top: 4, bottom: 16, containLabel: true },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: axis.max,
+        interval: axis.interval,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10,
+          fontFamily: NUM_FONT,
+          formatter: (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : String(v)),
+        },
+      },
+      yAxis: {
+        type: 'category',
+        data: impactRowsRev.map((r) => r.shortName),
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: HAIRLINE } },
+        axisLabel: {
+          color: INK_2,
+          fontSize: 11,
+          fontWeight: 600,
+          fontFamily: UI_FONT,
+        },
+      },
+      series: [{
+        type: 'bar',
+        barWidth: barW,
+        cursor: onLocateShelter && impactAnalysis.isSiteLevel ? 'pointer' : 'default',
+        data: impactRowsRev.map((r) => ({
+          value: r.magnitude,
+          kind: r.kind,
+          itemStyle: {
+            color: r.kind === 'loss'
+              ? {
+                  type: 'linear',
+                  x: 0,
+                  y: 0,
+                  x2: 1,
+                  y2: 0,
+                  colorStops: [
+                    { offset: 0, color: VERMILION },
+                    { offset: 1, color: '#F06A4E' },
+                  ],
+                }
+              : {
+                  type: 'linear',
+                  x: 0,
+                  y: 0,
+                  x2: 1,
+                  y2: 0,
+                  colorStops: [
+                    { offset: 0, color: PINE },
+                    { offset: 1, color: PINE_LIGHT },
+                  ],
+                },
+            borderRadius: [0, 4, 4, 0],
+          },
+          label: {
+            show: true,
+            position: 'right',
+            distance: 6,
+            color: r.kind === 'loss' ? '#BD361D' : PINE_DEEP,
+            fontSize: 11,
+            fontWeight: 700,
+            fontFamily: NUM_FONT,
+            formatter: () => `${r.kind === 'loss' ? '−' : '+'}${intFmt.format(r.magnitude)}`,
+          },
+        })),
+      }],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [impactKey, impactAnalysis.isSiteLevel, Boolean(onLocateShelter)])
+
+  const handleImpactClick = useCallback(
+    (params: Record<string, unknown>) => {
+      if (!onLocateShelter) return
+      const idx = typeof params.dataIndex === 'number' ? params.dataIndex : -1
+      const item = impactRowsRev[idx]
+      if (item?.id) onLocateShelter(item.id)
+    },
+    [impactRowsRev, onLocateShelter],
+  )
+
   const centerMain = recoveryPct !== null
-    ? recoveryPct >= 100
-      ? '100%+'
-      : `${dec1Fmt.format(recoveryPct)}%`
+    ? `${dec1Fmt.format(recoveryPct)}%`
     : intFmt.format(Math.round(recoveredServed))
   const centerSub = recoveryPct !== null
     ? recoveryPct >= 100
       ? '完全挽回'
       : '挽回损失'
-    : '恢复安置(人)'
+    : '恢复安置'
 
   const statusDenom = Math.max(1, statusCounts.total)
 
@@ -1939,79 +2268,114 @@ export function ShelterSystemStructureChart({
       <div className="vz-card-head">
         <div>
           <h3>全区承载与恢复结构</h3>
-          <p>外环：安置构成 · {statusCounts.hasRows ? `内环：${statusCounts.total} 处运行态` : '全区承接规模'}</p>
+          <p>左侧：安置构成双环 · 右侧：{impactAnalysis.isSiteLevel ? '多点停用缺口 vs 扩容承接' : '受灾减员 vs 恢复增量'}</p>
         </div>
         <span className="rp-pill num">{statusCounts.total} 处场所</span>
       </div>
 
-      <div className="vz-donut-wrap">
-        <ResponsiveEChart option={donutOption} height={166} />
-        <div className="vz-donut-center is-tight" aria-hidden="true">
-          <strong className="num vz-tone-pine">{centerMain}</strong>
-          <span>{centerSub}</span>
+      {/* Left-Right Dual Visual eliminating horizontal whitespace */}
+      <div className="vz-structure-split">
+        <div className="vz-structure-left">
+          <div className="vz-donut-wrap">
+            <ResponsiveEChart option={donutOption} height={144} />
+            <div className="vz-donut-center is-compact-dual" aria-hidden="true">
+              <strong className="num vz-tone-pine">{centerMain}</strong>
+              <span>{centerSub}</span>
+            </div>
+          </div>
+
+          <div className="vz-struct-legend">
+            <div className="vz-struct-leg-item">
+              <span><i style={{ background: '#475569' }} />存量</span>
+              <b className="num">{intFmt.format(keptVal)}</b>
+            </div>
+            <div className="vz-struct-leg-item">
+              <span><i style={{ background: PINE }} />新增</span>
+              <b className="num vz-tone-pine">+{intFmt.format(gainVal)}</b>
+            </div>
+            {unrecoveredGap > 0 && (
+              <div className="vz-struct-leg-item">
+                <span><i style={{ background: VERMILION }} />缺口</span>
+                <b className="num vz-tone-damage">{intFmt.format(unrecoveredGap)}</b>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="vz-structure-right" aria-label="受灾停用缺口与扩容承接对比">
+          <div className="vz-impact-head">
+            <strong>{impactAnalysis.isSiteLevel ? '停用缺口 vs 扩容承接' : '受灾减员 vs 恢复净增'}</strong>
+            <div className="vz-impact-dots">
+              <span><i style={{ background: VERMILION }} />停用</span>
+              <span><i style={{ background: PINE }} />承接</span>
+            </div>
+          </div>
+
+          {impactRowsRev.length > 0 ? (
+            <ResponsiveEChart
+              option={impactOption}
+              height={164}
+              onClick={onLocateShelter && impactAnalysis.isSiteLevel ? handleImpactClick : undefined}
+            />
+          ) : (
+            <div className="vz-empty-chart-box is-compact">
+              <p>暂无站点负荷变化记录</p>
+            </div>
+          )}
         </div>
       </div>
 
-      <div className="vz-structure-foot">
-        <div className="vz-comp-row">
-          <span><i style={{ background: '#475569' }} />存量 <b className="num">{intFmt.format(keptVal)}</b></span>
-          <span><i style={{ background: PINE }} />新增 <b className="num vz-tone-pine">+{intFmt.format(gainVal)}</b></span>
-          {unrecoveredGap > 0 && (
-            <span><i style={{ background: VERMILION }} />缺口 <b className="num vz-tone-damage">{intFmt.format(unrecoveredGap)}</b></span>
+      {/* Bottom full-width 25-shelter operational status strip */}
+      <div className="vz-status-strip-block is-compact">
+        <div className="vz-stacked-bar" role="img" aria-label="全区场所运行状态比例">
+          {statusCounts.expanded > 0 && (
+            <span
+              style={{ width: `${(statusCounts.expanded / statusDenom) * 100}%`, background: PINE }}
+              title={`扩容运行：${statusCounts.expanded} 处`}
+            />
+          )}
+          {statusCounts.full > 0 && (
+            <span
+              style={{ width: `${(statusCounts.full / statusDenom) * 100}%`, background: SLATE_FULL }}
+              title={`存量满载：${statusCounts.full} 处`}
+            />
+          )}
+          {statusCounts.high > 0 && (
+            <span
+              style={{ width: `${(statusCounts.high / statusDenom) * 100}%`, background: OCHRE }}
+              title={`紧张：${statusCounts.high} 处`}
+            />
+          )}
+          {statusCounts.spare > 0 && (
+            <span
+              style={{ width: `${(statusCounts.spare / statusDenom) * 100}%`, background: TEAL }}
+              title={`有余量：${statusCounts.spare} 处`}
+            />
+          )}
+          {statusCounts.disabled > 0 && (
+            <span
+              style={{ width: `${(statusCounts.disabled / statusDenom) * 100}%`, background: VERMILION }}
+              title={`受灾停用：${statusCounts.disabled} 处`}
+            />
           )}
         </div>
 
-        <div className="vz-status-strip-block is-compact">
-          <div className="vz-stacked-bar" role="img" aria-label="全区场所运行状态比例">
-            {statusCounts.expanded > 0 && (
-              <span
-                style={{ width: `${(statusCounts.expanded / statusDenom) * 100}%`, background: PINE }}
-                title={`扩容运行：${statusCounts.expanded} 处`}
-              />
-            )}
-            {statusCounts.full > 0 && (
-              <span
-                style={{ width: `${(statusCounts.full / statusDenom) * 100}%`, background: SLATE_FULL }}
-                title={`存量满载：${statusCounts.full} 处`}
-              />
-            )}
-            {statusCounts.high > 0 && (
-              <span
-                style={{ width: `${(statusCounts.high / statusDenom) * 100}%`, background: OCHRE }}
-                title={`紧张：${statusCounts.high} 处`}
-              />
-            )}
-            {statusCounts.spare > 0 && (
-              <span
-                style={{ width: `${(statusCounts.spare / statusDenom) * 100}%`, background: TEAL }}
-                title={`有余量：${statusCounts.spare} 处`}
-              />
-            )}
-            {statusCounts.disabled > 0 && (
-              <span
-                style={{ width: `${(statusCounts.disabled / statusDenom) * 100}%`, background: VERMILION }}
-                title={`受灾停用：${statusCounts.disabled} 处`}
-              />
-            )}
-          </div>
-
-          <div className="vz-status-counts is-compact">
-            {statusCounts.expanded > 0 && (
-              <span><i style={{ background: PINE }} />扩容 <b className="num">{statusCounts.expanded}</b></span>
-            )}
-            {statusCounts.hasRows && statusCounts.full > 0 && (
-              <span><i style={{ background: SLATE_FULL }} />满载 <b className="num">{statusCounts.full}</b></span>
-            )}
-            {statusCounts.hasRows && statusCounts.high > 0 && (
-              <span><i style={{ background: OCHRE }} />紧张 <b className="num">{statusCounts.high}</b></span>
-            )}
-            {statusCounts.spare > 0 && (
-              <span><i style={{ background: TEAL }} />{statusCounts.hasRows ? '余量' : '开放'} <b className="num">{statusCounts.spare}</b></span>
-            )}
-            {statusCounts.disabled > 0 && (
-              <span><i style={{ background: VERMILION }} />停用 <b className="num">{statusCounts.disabled}</b></span>
-            )}
-          </div>
+        <div className="vz-status-counts is-compact">
+          {statusCounts.expanded > 0 && (
+            <span><i style={{ background: PINE }} />扩容 <b className="num">{statusCounts.expanded}</b></span>
+          )}
+          {statusCounts.hasRows && statusCounts.full > 0 && (
+            <span><i style={{ background: SLATE_FULL }} />满载 <b className="num">{statusCounts.full}</b></span>
+          )}
+          {statusCounts.hasRows && statusCounts.high > 0 && (
+            <span><i style={{ background: OCHRE }} />紧张 <b className="num">{statusCounts.high}</b></span>
+          )}
+          {statusCounts.spare > 0 && (
+            <span><i style={{ background: TEAL }} />{statusCounts.hasRows ? '余量' : '开放'} <b className="num">{statusCounts.spare}</b></span>
+          )}
+          {statusCounts.disabled > 0 && (
+            <span><i style={{ background: VERMILION }} />停用 <b className="num">{statusCounts.disabled}</b></span>
+          )}
         </div>
       </div>
     </section>
@@ -2026,18 +2390,28 @@ export function ExpansionLeapChart({
   budget,
   onLocateShelter,
 }: ExpansionLeapChartProps) {
-  const unselected = useMemo(
-    () => (unselectedCandidates ?? []).slice(0, 3),
-    [unselectedCandidates],
-  )
+  const displayedSelected = useMemo(() => selected.slice(0, 5), [selected])
+  const selectedShelterIds = useMemo(() => new Set(selected.map((s) => s.id)), [selected])
+
+  // Prioritize unselected candidates (showing alternative tiers on selected sites or highest-cap unselected) up to 6 total bars
+  const unselected = useMemo(() => {
+    const maxUnselected = Math.max(1, Math.min(2, 6 - displayedSelected.length))
+    return [...(unselectedCandidates ?? [])]
+      .sort((a, b) => {
+        const aAltTier = selectedShelterIds.has(a.id) ? 0 : 1
+        const bAltTier = selectedShelterIds.has(b.id) ? 0 : 1
+        return (b.addedCap - a.addedCap) || (aAltTier - bAltTier)
+      })
+      .slice(0, maxUnselected)
+  }, [displayedSelected.length, selectedShelterIds, unselectedCandidates])
 
   const combinedRows = useMemo(() => {
     const rows = [
-      ...selected.map((item) => ({ ...item, isSelected: true })),
+      ...displayedSelected.map((item) => ({ ...item, isSelected: true })),
       ...unselected.map((item) => ({ ...item, isSelected: false })),
     ]
     return rows.reverse() // top-down visual order in horizontal bar chart
-  }, [selected, unselected])
+  }, [displayedSelected, unselected])
 
   const totalAdded = useMemo(
     () => selected.reduce((sum, item) => sum + Math.max(0, item.addedCap), 0),
@@ -2048,14 +2422,19 @@ export function ExpansionLeapChart({
     [selected],
   )
   const displayCost = totalCost ?? (selected.length > 0 ? computedCost : null)
+  const hasTierLabels = useMemo(
+    () => combinedRows.some((r) => Boolean(r.tierLabel || r.tier)),
+    [combinedRows],
+  )
 
   const leapKey = combinedRows
-    .map((r) => `${r.id}:${r.baseCap}:${r.addedCap}:${r.cost}:${r.isSelected ? 1 : 0}`)
+    .map((r) => `${r.optionId ?? r.id}:${r.baseCap}:${r.addedCap}:${r.cost}:${r.tierLabel ?? r.tier ?? ''}:${r.isSelected ? 1 : 0}`)
     .join('|')
 
   const leapOption = useMemo(() => {
     const maxTotal = Math.max(...combinedRows.map((r) => r.baseCap + r.addedCap), 100)
     const axis = niceAxisMax(maxTotal, 3)
+    const barW = combinedRows.length >= 5 ? 11 : combinedRows.length === 4 ? 13 : 15
     return {
       animationDuration: 500,
       animationEasing: 'cubicOut',
@@ -2068,13 +2447,14 @@ export function ExpansionLeapChart({
           const item = idx !== undefined ? combinedRows[idx] : undefined
           if (!item) return ''
           const afterCap = item.baseCap + item.addedCap
+          const tierTag = item.tierLabel ? ` · ${item.tierLabel}` : item.tier ? ` · ${item.tier === 1 ? 'Ⅰ档' : 'Ⅱ档'}` : ''
           if (item.isSelected) {
-            return `<strong>${escapeHtml(item.name)}</strong> <span style="color:${PINE};font-weight:700">[已选扩容]</span><br/>原容量：<b style="font-family:${NUM_FONT}">${intFmt.format(item.baseCap)}</b> 人 → 恢复后：<b style="font-family:${NUM_FONT};color:${PINE}">${intFmt.format(afterCap)}</b> 人<br/>新增扩容：<b style="font-family:${NUM_FONT};color:${PINE}">+${intFmt.format(item.addedCap)}</b> 人 · 成本 <b style="font-family:${NUM_FONT}">${item.cost}</b> 单位`
+            return `<strong>${escapeHtml(item.name)}${escapeHtml(tierTag)}</strong> <span style="color:${PINE};font-weight:700">[已选扩容]</span><br/>原容量：<b style="font-family:${NUM_FONT}">${intFmt.format(item.baseCap)}</b> 人 → 恢复后：<b style="font-family:${NUM_FONT};color:${PINE}">${intFmt.format(afterCap)}</b> 人<br/>新增扩容：<b style="font-family:${NUM_FONT};color:${PINE}">+${intFmt.format(item.addedCap)}</b> 人 · 成本 <b style="font-family:${NUM_FONT}">${item.cost}</b> 单位`
           }
-          return `<strong>${escapeHtml(item.name)}</strong> <span style="color:${INK_3}">[候选未选]</span><br/>原容量：<b style="font-family:${NUM_FONT}">${intFmt.format(item.baseCap)}</b> 人 · 拟扩容 <b style="font-family:${NUM_FONT}">+${intFmt.format(item.addedCap)}</b> 人<br/>需成本：<b style="font-family:${NUM_FONT}">${item.cost}</b> 单位（组合寻优未纳入）`
+          return `<strong>${escapeHtml(item.name)}${escapeHtml(tierTag)}</strong> <span style="color:${INK_3}">[候选未选]</span><br/>原容量：<b style="font-family:${NUM_FONT}">${intFmt.format(item.baseCap)}</b> 人 · 拟扩容 <b style="font-family:${NUM_FONT}">+${intFmt.format(item.addedCap)}</b> 人<br/>需成本：<b style="font-family:${NUM_FONT}">${item.cost}</b> 单位（组合寻优未纳入）`
         },
       },
-      grid: { left: 4, right: 132, top: 6, bottom: 16, containLabel: true },
+      grid: { left: 4, right: 124, top: 4, bottom: 16, containLabel: true },
       xAxis: {
         type: 'value',
         min: 0,
@@ -2085,19 +2465,22 @@ export function ExpansionLeapChart({
         splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
         axisLabel: {
           color: INK_3,
-          fontSize: 10.5,
+          fontSize: 10,
           fontFamily: NUM_FONT,
           formatter: (v: number) => intFmt.format(v),
         },
       },
       yAxis: {
         type: 'category',
-        data: combinedRows.map((r) => compactLabel(r.name, 6)),
+        data: combinedRows.map((r) => {
+          const t = formatTierShort(r.tierLabel, r.tier)
+          return t ? `${shortSlotName(r.name, 5)}·${t}档` : compactLabel(r.name, 6)
+        }),
         axisTick: { show: false },
         axisLine: { lineStyle: { color: HAIRLINE } },
         axisLabel: {
           color: INK_2,
-          fontSize: 11.5,
+          fontSize: 11,
           fontWeight: 600,
           fontFamily: UI_FONT,
         },
@@ -2107,7 +2490,7 @@ export function ExpansionLeapChart({
           name: '原容量',
           type: 'bar',
           stack: 'cap',
-          barWidth: 16,
+          barWidth: barW,
           cursor: 'pointer',
           data: combinedRows.map((r) => ({
             value: Math.max(0, r.baseCap),
@@ -2121,7 +2504,7 @@ export function ExpansionLeapChart({
           name: '新增扩容',
           type: 'bar',
           stack: 'cap',
-          barWidth: 16,
+          barWidth: barW,
           cursor: 'pointer',
           data: combinedRows.map((r) => ({
             value: Math.max(0, r.addedCap),
@@ -2153,27 +2536,27 @@ export function ExpansionLeapChart({
             label: {
               show: true,
               position: 'right',
-              distance: 7,
+              distance: 6,
               formatter: () =>
                 r.isSelected
-                  ? `{tot|${intFmt.format(r.baseCap + r.addedCap)}人} {gain|(+${intFmt.format(r.addedCap)} · 成本${r.cost})}`
+                  ? `{tot|${intFmt.format(r.baseCap + r.addedCap)}人} {gain|(+${intFmt.format(r.addedCap)}·成本${r.cost})}`
                   : `{muted|未选 · 成本${r.cost}}`,
               rich: {
                 tot: {
                   color: INK,
-                  fontSize: 11.5,
+                  fontSize: 11,
                   fontWeight: 700,
                   fontFamily: NUM_FONT,
                 },
                 gain: {
                   color: PINE_DEEP,
-                  fontSize: 10.5,
+                  fontSize: 10,
                   fontWeight: 700,
                   fontFamily: NUM_FONT,
                 },
                 muted: {
                   color: INK_3,
-                  fontSize: 11,
+                  fontSize: 10.5,
                   fontWeight: 600,
                   fontFamily: NUM_FONT,
                 },
@@ -2195,13 +2578,20 @@ export function ExpansionLeapChart({
     [combinedRows, onLocateShelter],
   )
 
+  const isMultiChips = selected.length >= 3
+  const chartHeight = combinedRows.length >= 5 ? 150 : combinedRows.length === 4 ? 140 : 128
+
   return (
     <section className="rp-card vz-card vz-leap-card" aria-label="扩容容量跃升与候选清单">
       <div>
         <div className="vz-card-head">
           <div>
             <h3>扩容容量跃升</h3>
-            <p>原容量 + 新增扩容{unselected.length > 0 ? '（含未选候选对照）' : ''}</p>
+            <p>
+              {hasTierLabels
+                ? '多档位原容量 + 扩容跃升（含未选对照）'
+                : `原容量 + 新增扩容${unselected.length > 0 ? '（含未选候选对照）' : ''}`}
+            </p>
           </div>
           {displayCost !== null && (
             <span className="rp-pill tone-pine num">
@@ -2213,7 +2603,7 @@ export function ExpansionLeapChart({
         {combinedRows.length > 0 ? (
           <ResponsiveEChart
             option={leapOption}
-            height={combinedRows.length >= 4 ? 148 : 132}
+            height={chartHeight}
             onClick={handleLeapClick}
           />
         ) : (
@@ -2236,25 +2626,44 @@ export function ExpansionLeapChart({
             <strong className="num vz-tone-pine">合计 +{intFmt.format(totalAdded)} 人</strong>
           </div>
 
-          <div className="vz-jump-chips" aria-label="选中扩容场所快捷定位">
-            {selected.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="vz-jump-chip"
-                onClick={() => onLocateShelter(item.id)}
-                title={`在 3D 地图定位 ${item.name}`}
-              >
-                <MapPin size={12} className="vz-jump-pin" aria-hidden="true" />
-                <span className="vz-jump-name">{item.name}</span>
-                <span className="vz-jump-meta num">
-                  +{intFmt.format(item.addedCap)}人 · 成本{item.cost}
-                </span>
-                <span className="vz-jump-arrow-pill" aria-hidden="true">
-                  <ArrowUpRight size={11} />
-                </span>
-              </button>
-            ))}
+          <div
+            className={`vz-jump-chips ${isMultiChips ? 'is-multi' : ''}`}
+            aria-label="选中扩容场所快捷定位"
+          >
+            {selected.map((item) => {
+              const tierShort = formatTierShort(item.tierLabel, item.tier)
+              const isTier2 = tierShort === 'Ⅱ' || item.tier === 2
+              const chipKey = item.optionId ?? `${item.id}-${item.cost}-${item.addedCap}`
+              const visibleName = isMultiChips ? shortSlotName(item.name, 5) : item.name
+              return (
+                <button
+                  key={chipKey}
+                  type="button"
+                  className="vz-jump-chip"
+                  onClick={() => onLocateShelter(item.id)}
+                  title={`在 3D 地图定位 ${item.name}${tierShort ? `（${tierShort}档 · +${intFmt.format(item.addedCap)}人 · 成本${item.cost}）` : ''}`}
+                >
+                  <MapPin size={11} className="vz-jump-pin" aria-hidden="true" />
+                  <span className="vz-jump-name">{visibleName}</span>
+                  {isMultiChips && visibleName !== item.name && (
+                    <span className="rp-sr-only">{item.name}</span>
+                  )}
+                  {tierShort && (
+                    <span className={`vz-tier-badge ${isTier2 ? 'is-tier2' : ''}`}>
+                      {tierShort}档
+                    </span>
+                  )}
+                  <span className="vz-jump-meta num">
+                    {isMultiChips
+                      ? `+${intFmt.format(item.addedCap)}`
+                      : `+${intFmt.format(item.addedCap)}人 · 成本${item.cost}`}
+                  </span>
+                  <span className="vz-jump-arrow-pill" aria-hidden="true">
+                    <ArrowUpRight size={11} />
+                  </span>
+                </button>
+              )
+            })}
           </div>
         </div>
       )}
