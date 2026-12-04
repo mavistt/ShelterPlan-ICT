@@ -311,6 +311,13 @@ describe('DemoDirector 6-Act Roadshow Director', () => {
     expect(latestCtrl.active).toBe(true)
     expect(latestCtrl.demoRunning).toBe(false)
     expect(screen.getByRole('button', { name: '重播' })).toBeInTheDocument()
+
+    // Compact top-right capsule on Results page opens 6-chapter replay popover
+    const replayChaptersBtn = screen.getByRole('button', { name: /回看章节/ })
+    expect(replayChaptersBtn).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(replayChaptersBtn)
+    expect(replayChaptersBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('menuitem', { name: /04.*三态演进/ })).toBeInTheDocument()
   })
 
   it('supports Pause/Resume via button and Spacebar (ignoring inputs), and speed toggle 1× / 1.6×', async () => {

@@ -6,8 +6,8 @@
   --dd-border: rgba(255, 255, 255, 0.16);
   --dd-line: rgba(255, 255, 255, 0.13);
   --dd-ink: #F8FAFC;
-  --dd-ink-2: rgba(241, 245, 249, 0.78);
-  --dd-ink-3: rgba(203, 213, 225, 0.56);
+  --dd-ink-2: rgba(241, 245, 249, 0.88);
+  --dd-ink-3: rgba(226, 232, 240, 0.72);
 
   /* Luminous semantic accents crafted for dark obsidian glass */
   --dd-accent: #60A5FA;
@@ -77,32 +77,72 @@
 
 /* ---------- Collision-Free Adaptive Geometry (1440x900 & 1920x1080) ---------- */
 
-/* On Results page (no tri-state switcher or map legend below): dock neatly near bottom */
-.dd-hud.is-results {
-  bottom: 18px;
+/* On Results page during active briefing hold: clear AI reliability strip at both 900p and 1080p */
+.dd-hud.is-results:not(.is-completed):not(.is-evidence-open) {
+  bottom: 86px;
 }
 
-/* Completed replayable HUD: tight dynamic-island fit with zero hollow void */
+@media (min-height: 980px) {
+  .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) {
+    bottom: 8px;
+  }
+
+  .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-top-row {
+    padding: 6px 10px 4px;
+  }
+
+  .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-narration-row {
+    padding: 4px 12px 5px;
+  }
+
+  .dd-hud.is-results:not(.is-completed):not(.is-evidence-open) .dd-progress-track {
+    margin-bottom: 5px;
+  }
+}
+
+/* Completed replayable HUD on Plan page: tight dynamic-island fit */
 .dd-hud.is-completed {
   width: fit-content;
   min-width: 500px;
   max-width: min(620px, calc(100vw - 48px));
 }
 
+/* Completed replayable HUD on Results page: sleek top-right dark glass capsule in unobstructed header sky */
 .dd-hud.is-completed.is-results {
-  bottom: 14px;
+  top: 15px;
+  right: 20px;
+  bottom: auto;
+  left: auto;
+  transform: none;
+  z-index: 41;
+  height: 48px;
+  width: auto;
+  min-width: 0;
+  max-width: 344px;
+  border-radius: 999px;
+  overflow: visible;
+  display: inline-flex;
+  align-items: center;
+  animation: dd-top-capsule-in 240ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+@media (max-width: 1340px) {
+  .dd-hud.is-completed.is-results {
+    right: 12px;
+    max-width: 288px;
+  }
 }
 
 /* When AgentDock (400px right) is expanded: shift left & compact so we clear AgentDock cleanly */
 @media (max-width: 1720px) {
-  .dd-hud.is-agent-open {
+  .dd-hud.is-agent-open:not(.is-completed.is-results) {
     left: calc(50% - 70px);
     width: min(544px, calc(100vw - 468px));
   }
 }
 
 @media (max-width: 1360px) {
-  .dd-hud.is-agent-open {
+  .dd-hud.is-agent-open:not(.is-completed.is-results) {
     left: calc(50% - 96px);
     width: min(512px, calc(100vw - 468px));
   }
@@ -113,6 +153,12 @@
   z-index: 96;
   left: calc((100vw - 536px) / 2);
   width: min(596px, calc(100vw - 576px));
+  border-color: rgba(255, 255, 255, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.26),
+    0 4px 12px rgba(0, 0, 0, 0.22),
+    0 22px 52px rgba(15, 23, 42, 0.42);
 }
 
 .dd-hud.is-evidence-open.is-results {
@@ -178,7 +224,7 @@
 }
 
 .dd-chap.is-done {
-  color: var(--dd-ink-2);
+  color: rgba(241, 245, 249, 0.88);
 }
 
 .dd-chap-check {
@@ -501,11 +547,187 @@
   box-shadow: 0 0 8px rgba(251, 191, 36, 0.45);
 }
 
+/* ---------- Compact Top-Right Completed Capsule & Chapter Replay Popover ---------- */
+.dd-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.dd-compact-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px 0 13px;
+  height: 100%;
+  white-space: nowrap;
+}
+
+.dd-done-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: #F8FAFC;
+}
+
+.dd-done-badge strong {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.dd-chapters-trigger .dd-chev {
+  transition: transform 180ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.dd-chapters-trigger.is-open {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #FFFFFF;
+}
+
+.dd-chapters-trigger.is-open .dd-chev {
+  transform: rotate(180deg);
+}
+
+.dd-exit-icon-only {
+  width: 26px;
+  padding: 0;
+  justify-content: center;
+}
+
+.dd-chapters-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 316px;
+  padding: 10px;
+  border-radius: 18px;
+  isolation: isolate;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(26px) saturate(1.65);
+  -webkit-backdrop-filter: blur(26px) saturate(1.65);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 6px 18px rgba(0, 0, 0, 0.22),
+    0 22px 50px rgba(15, 23, 42, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  animation: dd-pop-in 180ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.dd-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 11px;
+  color: rgba(226, 232, 240, 0.78);
+}
+
+.dd-pop-telemetry {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #5EEAD4;
+  white-space: nowrap;
+}
+
+.dd-pop-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 5px;
+}
+
+.dd-pop-item {
+  height: 36px;
+  padding: 0 9px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.055);
+  color: #F8FAFC;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.dd-pop-item:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.24);
+  transform: translateY(-0.5px);
+}
+
+.dd-pop-code {
+  font-size: 11px;
+  font-weight: 700;
+  color: #93C5FD;
+  flex: none;
+}
+
+.dd-pop-item.tone-vermilion .dd-pop-code {
+  color: #FCA5A5;
+}
+
+.dd-pop-item.tone-pine .dd-pop-code {
+  color: #5EEAD4;
+}
+
+.dd-pop-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.dd-pop-copy strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #F8FAFC;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ---------- Focus Ring & Motion ---------- */
 .dd-chap:focus-visible,
-.dd-ctrl-btn:focus-visible {
+.dd-ctrl-btn:focus-visible,
+.dd-pop-item:focus-visible {
   outline: 2px solid var(--dd-accent);
   outline-offset: 1px;
+}
+
+@keyframes dd-top-capsule-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes dd-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 @keyframes dd-island-in {

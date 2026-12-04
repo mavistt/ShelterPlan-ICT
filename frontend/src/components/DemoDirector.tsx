@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   LoaderCircle,
   Pause,
   Play,
@@ -1308,11 +1309,31 @@ export function DemoDirectorBar({ controller, hasThreeState = false }: DemoDirec
   const page = useWorkspace((s) => s.page)
   const agentOpen = useWorkspace((s) => s.agentOpen)
   const evidenceOpen = useWorkspace((s) => s.evidenceOpen)
+  const [chaptersMenuOpen, setChaptersMenuOpen] = useState(false)
+  const menuWrapRef = useRef<HTMLDivElement>(null)
+
+  const isCompleted = controller.phase === 'completed'
+  const isResults = page === 'results'
+  const compactTopRight = isCompleted && isResults
+
+  useEffect(() => {
+    if (!compactTopRight) setChaptersMenuOpen(false)
+  }, [compactTopRight])
+
+  useEffect(() => {
+    if (!chaptersMenuOpen) return
+    const onPointerDown = (event: globalThis.MouseEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(event.target as Node)) {
+        setChaptersMenuOpen(false)
+      }
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    return () => window.removeEventListener('mousedown', onPointerDown)
+  }, [chaptersMenuOpen])
 
   if (!controller.active) return null
 
   const {
-    phase,
     act,
     completedActs,
     solving,
@@ -1331,9 +1352,6 @@ export function DemoDirectorBar({ controller, hasThreeState = false }: DemoDirec
     stop,
   } = controller
 
-  const isCompleted = phase === 'completed'
-  const isResults = page === 'results'
-
   const classes = [
     'dd-hud',
     `tone-${tone}`,
@@ -1344,6 +1362,99 @@ export function DemoDirectorBar({ controller, hasThreeState = false }: DemoDirec
     paused ? 'is-paused' : '',
     isCompleted ? 'is-completed' : '',
   ].filter(Boolean).join(' ')
+
+  if (compactTopRight) {
+    return (
+      <div
+        ref={menuWrapRef}
+        className={classes}
+        role="status"
+        aria-live="polite"
+        aria-label="路演导览控制台"
+      >
+        <div className="dd-compact-row">
+          <span className="dd-done-badge">
+            <CheckCircle2 size={14} className="dd-lead-icon is-done" aria-hidden="true" />
+            <strong>路演完成</strong>
+            <span className="dd-sr-only"> · 可点任意章节回看或自由探索</span>
+          </span>
+
+          <span className="dd-sep" aria-hidden="true" />
+
+          <button
+            type="button"
+            className={`dd-ctrl-btn dd-chapters-trigger ${chaptersMenuOpen ? 'is-open' : ''}`}
+            aria-expanded={chaptersMenuOpen}
+            aria-haspopup="menu"
+            onClick={(e) => {
+              blurOnPointerClick(e)
+              setChaptersMenuOpen((v) => !v)
+            }}
+          >
+            <span>回看章节</span>
+            <ChevronDown size={11} className="dd-chev" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            className="dd-ctrl-btn is-primary"
+            onClick={(e) => {
+              blurOnPointerClick(e)
+              setChaptersMenuOpen(false)
+              replay()
+            }}
+          >
+            <RotateCcw size={11} />
+            <span>重播</span>
+          </button>
+
+          <button
+            type="button"
+            className="dd-ctrl-btn dd-exit-btn dd-exit-icon-only"
+            aria-label="退出路演导览"
+            title="退出路演导览（ESC）"
+            onClick={(e) => {
+              blurOnPointerClick(e)
+              setChaptersMenuOpen(false)
+              stop()
+            }}
+          >
+            <X size={12} />
+          </button>
+        </div>
+
+        {chaptersMenuOpen && (
+          <div className="dd-chapters-popover" role="menu" aria-label="选择章节回看">
+            <div className="dd-pop-head">
+              <span>可点任意章节回看或自由探索</span>
+              {telemetry && <em className="dd-pop-telemetry num">{telemetry}</em>}
+            </div>
+            <div className="dd-pop-grid">
+              {DEMO_CHAPTERS.map((ch) => (
+                <button
+                  key={ch.act}
+                  type="button"
+                  role="menuitem"
+                  className={`dd-pop-item tone-${ch.tone}`}
+                  onClick={(e) => {
+                    blurOnPointerClick(e)
+                    setChaptersMenuOpen(false)
+                    jumpToAct(ch.act)
+                  }}
+                >
+                  <span className="dd-pop-code num">{ch.code}</span>
+                  <span className="dd-pop-copy">
+                    <strong>{ch.title}</strong>
+                  </span>
+                  <Check size={11} strokeWidth={2.6} className="dd-chap-check" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return (
     <div
