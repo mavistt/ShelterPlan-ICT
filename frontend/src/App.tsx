@@ -7,6 +7,7 @@ import { MapView } from './components/MapView'
 import { PlanPanel } from './components/PlanPanel'
 import { ResultsPage } from './components/ResultsPage'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
+import { AgentDock } from './components/AgentDock'
 import { useWorkspace, type WorkspaceMessage } from './state/workspace'
 import {
   BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt, buildStressPrompt,
@@ -208,7 +209,13 @@ function useWorkflow() {
   const setActive = useWorkspace((s) => s.setActive)
   const [submitting, setSubmitting] = useState(false)
   const submittingRef = useRef(false)
+  const activeTurnIdRef = useRef<string | null>(null)
   const [localError, setLocalError] = useState<string | null>(null)
+
+  const cancel = useCallback(() => {
+    const tid = activeTurnIdRef.current ?? useWorkspace.getState().activeTurnId
+    if (tid) void api.cancelTurn(tid).catch(() => {})
+  }, [])
 
   const run = useCallback(async (
     prompt: string,
@@ -225,6 +232,7 @@ function useWorkflow() {
       if (options?.fresh) await api.resetSession(sid)
       if (options?.signal?.aborted) return null
       const ack = await api.submitTurn(sid, text, crypto.randomUUID())
+      activeTurnIdRef.current = ack.turn_id
       const now = new Date().toISOString()
       addMessage({ id: `${ack.turn_id}-user`, role: 'user', text, createdAt: now })
       addMessage({ id: ack.turn_id, role: 'assistant', text: '', createdAt: now, turn: ack })
@@ -272,12 +280,13 @@ function useWorkflow() {
       setLocalError(msg)
       return null
     } finally {
+      activeTurnIdRef.current = null
       submittingRef.current = false
       setSubmitting(false)
     }
   }, [addMessage, queryClient, sessionId, setActive, updateTurn])
 
-  return { run, submitting, localError }
+  return { run, cancel, submitting, localError }
 }
 
 type FloatingKpisProps = {
@@ -302,16 +311,22 @@ function FloatingKpiCards({
   return (
     <section className="dx-kpi-strip" aria-label="关键规划指标">
       <div className="dx-kpi-card">
-        <span className="dx-kpi-label">覆盖率</span>
-        <strong className="num">
+        <span className="dx-kpi-label">
+          <i className={`dx-kpi-dot ${coverage !== null ? 'tone-blue' : 'tone-muted'}`} aria-hidden="true" />
+          覆盖率
+        </span>
+        <strong className={`num ${animCov === null ? 'is-empty' : ''}`}>
           {animCov !== null ? `${animCov.toFixed(1)}%` : '—'}
         </strong>
         <small>{coverage !== null ? `${stageLabel} · ${walkMin}分钟` : `${walkMin} 分钟步行`}</small>
       </div>
 
       <div className="dx-kpi-card">
-        <span className="dx-kpi-label">已服务人数</span>
-        <strong className="num">
+        <span className="dx-kpi-label">
+          <i className={`dx-kpi-dot ${served !== null ? 'tone-ink' : 'tone-muted'}`} aria-hidden="true" />
+          已服务人数
+        </span>
+        <strong className={`num ${animServed === null ? 'is-empty' : ''}`}>
           {animServed !== null ? intFmt.format(Math.round(animServed)) : '—'}
           {animServed !== null && <em>人</em>}
         </strong>
@@ -320,10 +335,10 @@ function FloatingKpiCards({
 
       <div className={`dx-kpi-card tone-${deltaTone}`}>
         <span className="dx-kpi-label">
-          {deltaTone !== 'neutral' && <i className={`dx-kpi-dot tone-${deltaTone}`} aria-hidden="true" />}
+          <i className={`dx-kpi-dot tone-${deltaTone === 'neutral' ? 'muted' : deltaTone}`} aria-hidden="true" />
           {deltaLabel}
         </span>
-        <strong className="num">
+        <strong className={`num ${animDelta === null ? 'is-empty' : ''}`}>
           {animDelta !== null
             ? `${animDelta > 0 ? '+' : animDelta < 0 ? '−' : ''}${intFmt.format(Math.round(Math.abs(animDelta)))}`
             : '—'}
@@ -726,6 +741,14 @@ export default function App() {
     setSelectedShelterId, setStressedShelterIds, shelters, stopDemo,
   ])
 
+  const resetSession = useCallback(() => {
+    const sid = useWorkspace.getState().sessionId ?? sessionId
+    if (sid) void api.resetSession(sid).catch(() => {})
+    clearSessionMessages()
+    setStressedShelterIds([])
+    setSelectedShelterId(null)
+  }, [clearSessionMessages, sessionId, setSelectedShelterId, setStressedShelterIds])
+
   if (localRegions.isLoading || !region) {
     return (
       <div className="boot-screen">
@@ -740,11 +763,11 @@ export default function App() {
       <header className="dx-topbar">
         <div className="dx-brand">
           <span className="dx-brand-mark" aria-hidden="true">
-            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-              <rect x="1.5" y="1.5" width="17" height="17" rx="5" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M10 4.5V15.5M4.5 10H15.5" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.3" strokeLinecap="round" />
-              <circle cx="10" cy="10" r="3" fill="currentColor" />
-              <circle cx="14.5" cy="5.5" r="2" fill="#2F6BFF" />
+            <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+              <rect width="26" height="26" rx="7" fill="#111827" />
+              <path d="M13 6V20M6 13H20" stroke="#FFFFFF" strokeWidth="1.4" strokeOpacity="0.42" strokeLinecap="round" />
+              <circle cx="13" cy="13" r="3.2" fill="#FFFFFF" />
+              <circle cx="18.5" cy="7.5" r="2.2" fill="#2F6BFF" />
             </svg>
           </span>
           <strong>ShelterPlan</strong>
@@ -887,16 +910,35 @@ export default function App() {
 
         {demoBanner && (
           <div className={`dx-demo-chyron ${page === 'results' ? 'on-results' : ''} tone-${demoBanner.tone}`} role="status" aria-live="polite">
-            <div className="dx-demo-progress">
-              <i style={{ width: `${(demoBanner.step / demoBanner.total) * 100}%` }} />
-            </div>
             <div className="dx-demo-row">
-              <span className="dx-demo-step num">0{demoBanner.step} / 0{demoBanner.total}</span>
+              <span className="dx-demo-step num">
+                <i className="dx-demo-pulse" aria-hidden="true" />
+                0{demoBanner.step} / 0{demoBanner.total}
+              </span>
               <p className="dx-demo-text">{demoBanner.caption}</p>
               <button type="button" className="dx-demo-stop" onClick={stopDemo}>ESC 停止</button>
             </div>
+            <div className="dx-demo-progress">
+              <i style={{ width: `${(demoBanner.step / demoBanner.total) * 100}%` }} />
+            </div>
           </div>
         )}
+
+        <AgentDock
+          region={region}
+          shelters={shelters}
+          ready={ready}
+          submitting={flow.submitting}
+          demoRunning={demoRunning}
+          localError={flow.localError}
+          onRun={(prompt, options) => flow.run(prompt, options)}
+          onCancel={flow.cancel}
+          onResetSession={resetSession}
+          onOpenEvidence={(rid) => {
+            setEvidenceResultId(rid ?? null)
+            setEvidenceOpen(true)
+          }}
+        />
       </div>
 
       {evidenceOpen && (

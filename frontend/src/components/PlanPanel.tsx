@@ -372,13 +372,15 @@ export function PlanPanel({
 
             <button
               type="button"
-              className={`dx-btn primary tone-assess ${running && pendingAction === 'assess' ? 'is-busy' : ''}`}
+              className={`dx-btn primary tone-assess ${running && pendingAction === 'assess' ? 'is-busy' : ''} ${demoRunning ? 'is-demo-active' : ''}`}
               disabled={disabled}
               onClick={() => void runAssess()}
             >
               {running && pendingAction === 'assess'
                 ? <><LoaderCircle size={15} className="spin" /> {busyLabel ?? '计算中…'}</>
-                : assessTurn ? '重新评估' : '开始评估'}
+                : demoRunning
+                  ? (submitting ? <><LoaderCircle size={15} className="spin" /> 演示评估中…</> : '自动演示中')
+                  : assessTurn ? '重新评估' : '开始评估'}
             </button>
 
             {assessTurn && assessServed !== null && (
@@ -399,13 +401,15 @@ export function PlanPanel({
 
             <button
               type="button"
-              className={`dx-btn primary tone-damage ${running && pendingAction === 'damage' ? 'is-busy' : ''}`}
+              className={`dx-btn primary tone-damage ${running && pendingAction === 'damage' ? 'is-busy' : ''} ${demoRunning ? 'is-demo-active' : ''}`}
               disabled={disabled || !shelters.length}
               onClick={() => void runStress()}
             >
               {running && pendingAction === 'damage'
                 ? <><LoaderCircle size={15} className="spin" /> {busyLabel ?? '模拟中…'}</>
-                : '开始受灾模拟'}
+                : demoRunning
+                  ? (submitting ? <><LoaderCircle size={15} className="spin" /> 演示推演中…</> : '自动演示中')
+                  : '开始受灾模拟'}
             </button>
 
             {stressTurn && stressServed !== null && (
@@ -479,13 +483,15 @@ export function PlanPanel({
 
             <button
               type="button"
-              className={`dx-btn primary tone-recover ${running && pendingAction === 'recover' ? 'is-busy' : ''}`}
+              className={`dx-btn primary tone-recover ${running && pendingAction === 'recover' ? 'is-busy' : ''} ${demoRunning ? 'is-demo-active' : ''}`}
               disabled={disabled || !shelters.length}
               onClick={() => void runRecovery()}
             >
               {running && pendingAction === 'recover'
                 ? <><LoaderCircle size={15} className="spin" /> {busyLabel ?? '正在生成方案…'}</>
-                : '生成恢复方案'}
+                : demoRunning
+                  ? (submitting ? <><LoaderCircle size={15} className="spin" /> 演示优化中…</> : '自动演示中')
+                  : '生成恢复方案'}
             </button>
 
             {recoveryTurn && recoveryGain !== null && (

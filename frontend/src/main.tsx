@@ -8,6 +8,7 @@ import './styles.css'
 import './defense.css'
 import './map.css'
 import './report.css'
+import './agent.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {
