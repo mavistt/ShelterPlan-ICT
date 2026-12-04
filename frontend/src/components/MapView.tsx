@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
-import type { FeatureCollection } from 'geojson'
+import type { Feature, FeatureCollection, Polygon } from 'geojson'
 import {
-  AlertTriangle, Check, Layers, LoaderCircle, LocateFixed, Minus, Plus, X,
+  AlertTriangle, Box, Check, Compass, Layers, LoaderCircle, LocateFixed, Minus, Plus, X,
 } from 'lucide-react'
 import { api } from '../api/client'
 import type { AssignmentRow, BasemapStyle, LayerInfo, RegionMetadata, ShelterRecord } from '../api/types'
@@ -23,7 +23,11 @@ type Props = {
 
 type StatusBucket = 'ok' | 'amber' | 'full' | 'damaged' | 'unsolved'
 
-const SHELTER_STACK_SUFFIXES = [
+const DEFAULT_3D_PITCH = 50
+const DEFAULT_3D_BEARING = -18
+const FIT_PADDING = { top: 96, bottom: 92, left: 404, right: 88 }
+
+const SHELTER_RING_SUFFIXES = [
   'pulse',
   'expanded-outer',
   'expanded-inner',
@@ -35,7 +39,9 @@ const SHELTER_STACK_SUFFIXES = [
 const VALID_WALK_MINS = new Set([10, 15, 20, 30])
 
 function dataAssetFor(layerId: string): string {
-  return layerId === 'population_grid' ? 'population_heatmap' : layerId
+  if (layerId === 'population_grid' || layerId === 'population_3d') return 'population_heatmap'
+  if (layerId === 'shelter_3d') return 'shelter_capacity'
+  return layerId
 }
 
 function baseShelterRadius(capacity: number): number {
@@ -44,6 +50,250 @@ function baseShelterRadius(capacity: number): number {
   if (c <= 1500) return 6.8 + ((c - 200) / 1300) * 2.4
   const clamped = Math.min(c, 8000)
   return 9.2 + ((clamped - 1500) / 6500) * 2.8
+}
+
+function cylinderRadiusMeters(capacity: number): number {
+  const c = Number.isFinite(capacity) ? Math.max(10, capacity) : 100
+  if (c <= 200) return 30 + ((c - 10) / 190) * 10
+  if (c <= 1500) return 40 + ((c - 200) / 1300) * 14
+  const clamped = Math.min(c, 8000)
+  return 54 + ((clamped - 1500) / 6500) * 18
+}
+
+function cylinderHeightMeters(capacity: number, boost: boolean): number {
+  const c = Number.isFinite(capacity) ? Math.max(10, capacity) : 100
+  let h: number
+  if (c <= 200) h = 230 + ((c - 10) / 190) * 90
+  else if (c <= 1500) h = 320 + ((c - 200) / 1300) * 140
+  else h = 460 + ((Math.min(c, 8000) - 1500) / 6500) * 170
+  return Math.round(boost ? h + 85 : h)
+}
+
+function makeCirclePolygon(lon: number, lat: number, radiusMeters: number, sides = 20): Polygon {
+  const latRad = (lat * Math.PI) / 180
+  const dLat = radiusMeters / 111320
+  const dLon = radiusMeters / (111320 * Math.max(0.25, Math.cos(latRad)))
+  const ring: [number, number][] = []
+  for (let i = 0; i < sides; i++) {
+    const a = (i / sides) * Math.PI * 2
+    ring.push([lon + Math.cos(a) * dLon, lat + Math.sin(a) * dLat])
+  }
+  ring.push(ring[0])
+  return { type: 'Polygon', coordinates: [ring] }
+}
+
+/**
+ * Converts WorldPop cells into sculpted, breathable 3D urban density prisms.
+ * Uses a 2x2 (200m) architectural block grid for Shiqi/East District and 3x3 for Xiaolan (>42k)
+ * with street-canyon gaps and a convex height curve so low-density areas stay airy & roads stay clear,
+ * while true residential density cores rise into sculpted sunlit peaks (20m–225m) below shelter beacons.
+ */
+function buildPopulationExtrusionGeoJson(source: FeatureCollection): FeatureCollection {
+  const srcFeatures = source.features
+  const n = srcFeatures.length
+  if (!n) return { type: 'FeatureCollection', features: [] }
+
+  const stride = n > 42000 ? 3 : 2
+  const cellStep = 0.0008333333 * stride
+  const rx = cellStep * 0.33
+  const ry = cellStep * 0.33
+
+  const out: Feature<Polygon>[] = []
+  const buckets = new Map<string, { sumLon: number; sumLat: number; count: number; sumPop: number }>()
+
+  for (let i = 0; i < n; i++) {
+    const f = srcFeatures[i]
+    if (!f.geometry || f.geometry.type !== 'Point') continue
+    const pop = Number(f.properties?.pop_est ?? 0)
+    if (!Number.isFinite(pop) || pop <= 0) continue
+    const [lon, lat] = f.geometry.coordinates as [number, number]
+    const r = typeof f.properties?.row === 'number' ? Math.floor(f.properties.row / stride) : Math.floor(lat / cellStep)
+    const c = typeof f.properties?.col === 'number' ? Math.floor(f.properties.col / stride) : Math.floor(lon / cellStep)
+    const key = `${r}:${c}`
+    const prev = buckets.get(key)
+    if (prev) {
+      prev.sumLon += lon
+      prev.sumLat += lat
+      prev.count += 1
+      prev.sumPop += pop
+    } else {
+      buckets.set(key, { sumLon: lon, sumLat: lat, count: 1, sumPop: pop })
+    }
+  }
+
+  const normArea = stride * stride
+  buckets.forEach((b) => {
+    const popDensity = b.sumPop / normArea
+    if (popDensity < 14) return
+    const lon = b.sumLon / b.count
+    const lat = b.sumLat / b.count
+    // Convex relief curve: gentle 14–65m urban fabric, rising to 140–225m at dense cores
+    const norm = Math.min(2.2, popDensity / 130)
+    const h = Math.round(Math.min(225, 12 + Math.pow(norm, 1.38) * 112))
+    out.push({
+      type: 'Feature',
+      properties: { __pop: Math.round(popDensity * 10) / 10, __h: h },
+      geometry: {
+        type: 'Polygon',
+        coordinates: [[
+          [lon - rx, lat - ry],
+          [lon + rx, lat - ry],
+          [lon + rx, lat + ry],
+          [lon - rx, lat + ry],
+          [lon - rx, lat - ry],
+        ]],
+      },
+    })
+  })
+
+  return { type: 'FeatureCollection', features: out }
+}
+
+function buildShelterExtrusionGeoJson(
+  sourceData: FeatureCollection,
+  resultByShelterId: Map<string, AssignmentRow>,
+  selectedShelterId: string | null,
+  stressedSet: Set<string>,
+  expandedSet: Set<string>,
+  visibleBuckets: Set<StatusBucket>,
+): FeatureCollection {
+  const features: Feature<Polygon>[] = []
+
+  for (const feature of sourceData.features) {
+    if (!feature.geometry || feature.geometry.type !== 'Point') continue
+    const sid = String(feature.properties?.shelter_id ?? '')
+    if (!sid) continue
+    const result = resultByShelterId.get(sid)
+    const isStressed = stressedSet.has(sid)
+    const isExpanded = expandedSet.has(sid)
+    const isSelected = sid === selectedShelterId
+    const util = typeof result?.utilization === 'number' ? result.utilization : null
+    const bucket: StatusBucket = isStressed
+      ? 'damaged'
+      : util !== null && util >= 0.995
+        ? 'full'
+        : util !== null && util >= 0.5
+          ? 'amber'
+          : util !== null
+            ? 'ok'
+            : 'unsolved'
+
+    const isVisible = bucket === 'unsolved' ? visibleBuckets.has('ok') : visibleBuckets.has(bucket)
+    if (!isVisible) continue
+
+    const origCap = Number(feature.properties?.capacity_persons_effective ?? feature.properties?.capacity_persons ?? 100)
+    const solvedCap = typeof result?.capacity_persons === 'number' && result.capacity_persons > 0
+      ? result.capacity_persons
+      : null
+    const capRaw = solvedCap ?? origCap
+    const [lon, lat] = feature.geometry.coordinates as [number, number]
+    const rm = cylinderRadiusMeters(capRaw)
+    const h = cylinderHeightMeters(capRaw, isStressed || isExpanded)
+
+    const shaftColor = bucket === 'damaged'
+      ? '#D9472B'
+      : bucket === 'ok'
+        ? '#0E7A65'
+        : bucket === 'amber'
+          ? '#C28222'
+          : bucket === 'full'
+            ? '#3A3F4A'
+            : '#5B6577'
+
+    // 3D foreshortened selection ring on ground plane
+    if (isSelected) {
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'sel-ring', __base: 0, __h: 10, __color: '#111827' },
+        geometry: makeCirclePolygon(lon, lat, rm + (isExpanded ? 66 : isStressed ? 58 : 30), 24),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'sel-gap', __base: 0, __h: 13, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + (isExpanded ? 56 : isStressed ? 48 : 20), 24),
+      })
+    }
+
+    // 3D stepped concentric double-ring pedestal for recovery-expanded shelters
+    if (isExpanded && !isStressed) {
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'exp-outer', __base: 0, __h: 16, __color: '#0E7A65' },
+        geometry: makeCirclePolygon(lon, lat, rm + 48, 24),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'exp-gap', __base: 0, __h: 20, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + 36, 24),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'exp-inner', __base: 0, __h: 25, __color: '#10B981' },
+        geometry: makeCirclePolygon(lon, lat, rm + 25, 24),
+      })
+    } else if (isStressed) {
+      // 3D stepped vermilion alert pedestal for damaged shelters
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'stress-outer', __base: 0, __h: 16, __color: '#FCA5A5' },
+        geometry: makeCirclePolygon(lon, lat, rm + 48, 24),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'stress-ring', __base: 0, __h: 22, __color: '#D9472B' },
+        geometry: makeCirclePolygon(lon, lat, rm + 30, 24),
+      })
+    }
+
+    // Crisp white architectural rim plinth (lifts every shelter cleanly off terrain)
+    const plinthTop = isExpanded || isStressed ? 30 : 22
+    features.push({
+      type: 'Feature',
+      properties: {
+        shelter_id: sid,
+        __kind: 'plinth',
+        __base: 0,
+        __h: plinthTop,
+        __color: '#FFFFFF',
+      },
+      geometry: makeCirclePolygon(lon, lat, rm + 13, 22),
+    })
+
+    if (isExpanded && !isStressed) {
+      // Stacked 3D expansion column: base load shaft + white collar + vivid pine expansion tier!
+      const splitH = Math.round(plinthTop + (h - plinthTop) * 0.56)
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'shaft', __base: plinthTop - 2, __h: splitH, __color: shaftColor },
+        geometry: makeCirclePolygon(lon, lat, rm, 22),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'band', __base: splitH, __h: splitH + 14, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + 2, 22),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'exp-cap', __base: splitH + 14, __h: h + 30, __color: '#0E7A65' },
+        geometry: makeCirclePolygon(lon, lat, rm + 3, 22),
+      })
+    } else {
+      // Main load-colored 3D shelter cylinder
+      features.push({
+        type: 'Feature',
+        properties: {
+          shelter_id: sid,
+          __kind: 'shaft',
+          __base: plinthTop - 2,
+          __h: isStressed ? h + 45 : h,
+          __color: shaftColor,
+        },
+        geometry: makeCirclePolygon(lon, lat, rm, 22),
+      })
+    }
+  }
+
+  return { type: 'FeatureCollection', features }
 }
 
 function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibregl.StyleSpecification {
@@ -71,9 +321,9 @@ function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibre
         },
       },
       layers: [
-        { id: 'background', type: 'background', paint: { 'background-color': '#F7F7F5' } },
-        { id: 'basemap-vec', type: 'raster', source: 'tdt-vec', paint: { 'raster-opacity': 0.98, 'raster-saturation': -0.22 } },
-        { id: 'basemap-cva', type: 'raster', source: 'tdt-cva', paint: { 'raster-opacity': 0.96, 'raster-saturation': -0.2 } },
+        { id: 'background', type: 'background', paint: { 'background-color': '#F4F6F9' } },
+        { id: 'basemap-vec', type: 'raster', source: 'tdt-vec', paint: { 'raster-opacity': 0.98, 'raster-saturation': -0.2 } },
+        { id: 'basemap-cva', type: 'raster', source: 'tdt-cva', paint: { 'raster-opacity': 0.96, 'raster-saturation': -0.18 } },
       ],
     }
   }
@@ -92,12 +342,12 @@ function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibre
         },
       },
       layers: [
-        { id: 'background', type: 'background', paint: { 'background-color': '#F7F7F5' } },
+        { id: 'background', type: 'background', paint: { 'background-color': '#F4F6F9' } },
         {
           id: 'basemap-arcgis-street',
           type: 'raster',
           source: 'arcgis-street',
-          paint: { 'raster-opacity': 0.98, 'raster-saturation': -0.24 },
+          paint: { 'raster-opacity': 0.98, 'raster-saturation': -0.22 },
         },
       ],
     }
@@ -120,16 +370,16 @@ function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibre
         },
       },
       layers: [
-        { id: 'background', type: 'background', paint: { 'background-color': '#F7F7F5' } },
+        { id: 'background', type: 'background', paint: { 'background-color': '#F4F6F9' } },
         {
           id: 'basemap-amap',
           type: 'raster',
           source: 'amap-standard',
           paint: {
             'raster-opacity': 0.99,
-            'raster-saturation': -0.26,
+            'raster-saturation': -0.25,
             'raster-contrast': 0.02,
-            'raster-brightness-min': 0.05,
+            'raster-brightness-min': 0.04,
             'raster-brightness-max': 1,
           },
         },
@@ -139,7 +389,7 @@ function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibre
   return {
     version: 8,
     sources: {},
-    layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#F7F7F5' } }],
+    layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#F4F6F9' } }],
   }
 }
 
@@ -160,7 +410,43 @@ function featureBounds(collection: FeatureCollection): [[number, number], [numbe
   return Number.isFinite(minX) ? [[minX, minY], [maxX, maxY]] : null
 }
 
-function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
+function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string, is3DMode: boolean) {
+  if (id === 'population_3d') {
+    return [{
+      id: `${sourceId}-extrusion`,
+      source: sourceId,
+      type: 'fill-extrusion' as const,
+      paint: {
+        'fill-extrusion-height': ['get', '__h'],
+        'fill-extrusion-base': 0,
+        'fill-extrusion-opacity': 0.68,
+        'fill-extrusion-vertical-gradient': true,
+        'fill-extrusion-color': [
+          'interpolate', ['linear'], ['get', '__pop'],
+          14, '#FEF9C3',
+          42, '#FDE68A',
+          85, '#FCD34D',
+          135, '#FBBF24',
+          200, '#F59E0B',
+          290, '#EA580C',
+        ],
+      },
+    }]
+  }
+  if (id === 'shelter_3d') {
+    return [{
+      id: `${sourceId}-extrusion`,
+      source: sourceId,
+      type: 'fill-extrusion' as const,
+      paint: {
+        'fill-extrusion-height': ['get', '__h'],
+        'fill-extrusion-base': ['get', '__base'],
+        'fill-extrusion-color': ['get', '__color'],
+        'fill-extrusion-opacity': 0.94,
+        'fill-extrusion-vertical-gradient': true,
+      },
+    }]
+  }
   if (id === 'population_heatmap') {
     return [{
       id: `${sourceId}-heat`,
@@ -203,7 +489,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
   }
   if (id === 'boundary') {
     return [
-      { id: `${sourceId}-line`, source: sourceId, type: 'line' as const, paint: { 'line-color': '#334155', 'line-width': 1.4, 'line-opacity': 0.62, 'line-dasharray': [5, 3] } },
+      { id: `${sourceId}-line`, source: sourceId, type: 'line' as const, paint: { 'line-color': '#334155', 'line-width': 1.45, 'line-opacity': 0.65, 'line-dasharray': [5, 3] } },
     ]
   }
   if (id === 'analysis_area' || id === 'network_buffer') {
@@ -219,7 +505,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
       paint: {
         'line-color': '#64748B',
         'line-width': ['interpolate', ['linear'], ['zoom'], 10, 0.45, 13, 0.9, 15, 1.4],
-        'line-opacity': 0.42,
+        'line-opacity': 0.44,
       },
     }]
   }
@@ -232,7 +518,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 13, 2.7, 15, 4.1],
         'circle-color': '#0E7A65',
-        'circle-opacity': 0.3,
+        'circle-opacity': 0.32,
       },
     }]
   }
@@ -250,8 +536,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
   }
   if (layer?.geometry_type?.toLowerCase().includes('polygon')) {
     return [
-      { id: `${sourceId}-fill`, source: sourceId, type: 'fill' as const, paint: { 'fill-color': '#6E685D', 'fill-opacity': 0.08 } },
-      { id: `${sourceId}-line`, source: sourceId, type: 'line' as const, paint: { 'line-color': '#57524A', 'line-width': 1.1, 'line-opacity': 0.5 } },
+      { id: `${sourceId}-line`, source: sourceId, type: 'line' as const, paint: { 'line-color': '#475569', 'line-width': 1.1, 'line-opacity': 0.5 } },
     ]
   }
   const isShelter = id === 'shelter_capacity' || id === 'shelters'
@@ -264,11 +549,11 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
         filter: ['==', ['get', '__is_stressed'], true],
         paint: {
           'circle-radius': ['get', '__pulse_r'],
-          'circle-color': 'rgba(217, 71, 43, 0.14)',
-          'circle-opacity': 0.85,
+          'circle-color': 'rgba(217, 71, 43, 0.16)',
+          'circle-opacity': 0.88,
           'circle-stroke-color': '#D9472B',
           'circle-stroke-width': 3.5,
-          'circle-stroke-opacity': 0.36,
+          'circle-stroke-opacity': 0.4,
         },
       },
       {
@@ -280,7 +565,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
           'circle-radius': ['get', '__exp_outer_r'],
           'circle-color': 'rgba(255, 255, 255, 0.94)',
           'circle-stroke-color': '#0E7A65',
-          'circle-stroke-width': 1.45,
+          'circle-stroke-width': 1.5,
           'circle-stroke-opacity': 0.92,
         },
       },
@@ -291,7 +576,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
         filter: ['==', ['get', '__is_expanded'], true],
         paint: {
           'circle-radius': ['get', '__exp_inner_r'],
-          'circle-color': 'rgba(14, 122, 101, 0.14)',
+          'circle-color': 'rgba(14, 122, 101, 0.15)',
           'circle-stroke-color': '#0E7A65',
           'circle-stroke-width': 1.9,
         },
@@ -305,7 +590,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
           'circle-radius': ['get', '__stress_r'],
           'circle-color': 'rgba(255, 255, 255, 0.9)',
           'circle-stroke-color': '#D9472B',
-          'circle-stroke-width': 2.0,
+          'circle-stroke-width': 2.1,
         },
       },
       {
@@ -315,9 +600,9 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
         filter: ['==', ['get', '__is_selected'], true],
         paint: {
           'circle-radius': ['get', '__sel_r'],
-          'circle-color': 'rgba(21, 23, 28, 0.05)',
-          'circle-stroke-color': '#15171C',
-          'circle-stroke-width': 2.2,
+          'circle-color': 'rgba(17, 24, 39, 0.06)',
+          'circle-stroke-color': '#111827',
+          'circle-stroke-width': 2.3,
         },
       },
       {
@@ -336,8 +621,8 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
             '#68707E',
           ],
           'circle-stroke-color': '#FFFFFF',
-          'circle-stroke-width': 2.2,
-          'circle-opacity': 0.94,
+          'circle-stroke-width': is3DMode ? 0 : 2.2,
+          'circle-opacity': is3DMode ? 0 : 0.95,
         },
       },
     ]
@@ -346,7 +631,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
     id: `${sourceId}-circle`,
     source: sourceId,
     type: 'circle' as const,
-    paint: { 'circle-radius': 2.5, 'circle-color': '#57524A', 'circle-opacity': 0.6 },
+    paint: { 'circle-radius': 2.5, 'circle-color': '#475569', 'circle-opacity': 0.6 },
   }]
 }
 
@@ -372,7 +657,7 @@ function enrichShelterFeatures(
           : null
         const capRaw = solvedCap ?? Number(feature.properties?.capacity_persons_effective ?? feature.properties?.capacity_persons ?? 100)
         const baseR = baseShelterRadius(capRaw)
-        const r = isStressed || isExpanded ? baseR + 1.0 : baseR
+        const r = isStressed || isExpanded ? baseR + 1.2 : baseR
         const util = typeof result?.utilization === 'number' ? result.utilization : null
         const bucket: StatusBucket = isStressed
           ? 'damaged'
@@ -383,7 +668,7 @@ function enrichShelterFeatures(
               : util !== null
                 ? 'ok'
                 : 'unsolved'
-        const selOffset = isExpanded ? 10.8 : isStressed ? 7.6 : 4.6
+        const selOffset = isExpanded ? 11.2 : isStressed ? 8.2 : 5.0
         return {
           ...feature,
           properties: {
@@ -394,10 +679,10 @@ function enrichShelterFeatures(
             __is_stressed: isStressed,
             __is_expanded: isExpanded,
             __r: r,
-            __stress_r: r + 4.2,
-            __pulse_r: r + 6.4,
-            __exp_inner_r: r + 3.8,
-            __exp_outer_r: r + 7.4,
+            __stress_r: r + 4.8,
+            __pulse_r: r + 7.6,
+            __exp_inner_r: r + 4.4,
+            __exp_outer_r: r + 8.4,
             __sel_r: r + selOffset,
           },
         }
@@ -427,6 +712,7 @@ export function MapView({
   const [loadingAssets, setLoadingAssets] = useState<string[]>([])
   const [tileFallbackNotice, setTileFallbackNotice] = useState(false)
   const [layerPanelOpen, setLayerPanelOpen] = useState(false)
+  const [pop3dEnabled, setPop3dEnabled] = useState(true)
   const [heatmapOpacity, setHeatmapOpacity] = useState(0.45)
   const [hiddenBuckets, setHiddenBuckets] = useState<Set<StatusBucket>>(() => new Set())
   const fittedRegionRef = useRef<string | null>(null)
@@ -452,6 +738,11 @@ export function MapView({
   const selectedShelterId = useWorkspace((s) => s.selectedShelterId)
   const setSelectedShelterId = useWorkspace((s) => s.setSelectedShelterId)
   const flyToTarget = useWorkspace((s) => s.flyToTarget)
+  const mapCamera = useWorkspace((s) => s.mapCamera)
+  const is3D = useWorkspace((s) => s.is3D ?? true)
+  const setIs3D = useWorkspace((s) => s.setIs3D)
+  const toggle3D = useWorkspace((s) => s.toggle3D)
+  const agentOpen = useWorkspace((s) => s.agentOpen ?? false)
   const stressedShelterIds = useWorkspace((s) => s.stressedShelterIds)
   const toggleStressedShelter = useWorkspace((s) => s.toggleStressedShelter)
   const rawWalkMin = useWorkspace((s) => s.walkMin ?? 15)
@@ -467,7 +758,7 @@ export function MapView({
   const coverageLayerId = `coverage_${walkMin}min`
   const gapsLayerId = `access_gaps_${walkMin}min`
 
-  // Keep active coverage / blind-spot layers synced whenever walkMin changes in workspace
+  // Keep active coverage / blind-spot layers synced whenever walkMin changes
   useEffect(() => {
     let changed = false
     const next: string[] = []
@@ -497,13 +788,20 @@ export function MapView({
     return () => window.removeEventListener('keydown', onKey)
   }, [layerPanelOpen])
 
+  const showPop3D = is3D && pop3dEnabled && availableLayerIds.has('population_heatmap')
+  const showShelter3D = is3D && (activeLayers.includes('shelter_capacity') || activeLayers.includes('shelters'))
+
+  const effectiveHeatOpacity = showPop3D ? Math.min(0.16, heatmapOpacity * 0.32) : heatmapOpacity
+
   const interactiveRef = useRef({
     resultByShelterId,
     selectedShelterId,
     stressedSet,
     expandedSet,
     visibleBucketSet,
+    effectiveHeatOpacity,
     heatmapOpacity,
+    is3D,
   })
   interactiveRef.current = {
     resultByShelterId,
@@ -511,7 +809,9 @@ export function MapView({
     stressedSet,
     expandedSet,
     visibleBucketSet,
+    effectiveHeatOpacity,
     heatmapOpacity,
+    is3D,
   }
 
   const effectiveLayers = useMemo(() => {
@@ -519,8 +819,14 @@ export function MapView({
     if (basemapStyle === 'local_vector' && !out.includes('road_edges') && availableLayerIds.has('road_edges')) {
       out.push('road_edges')
     }
+    if (showPop3D && !out.includes('population_3d')) {
+      out.push('population_3d')
+    }
+    if (showShelter3D && !out.includes('shelter_3d')) {
+      out.push('shelter_3d')
+    }
     return out
-  }, [activeLayers, availableLayerIds, basemapStyle])
+  }, [activeLayers, availableLayerIds, basemapStyle, showPop3D, showShelter3D])
 
   // Reset cached region layers on region change
   useEffect(() => {
@@ -536,11 +842,15 @@ export function MapView({
   // Initialize MapLibre once
   useEffect(() => {
     if (!container.current || mapRef.current) return
+    const init3D = useWorkspace.getState().is3D ?? true
     const map = new maplibregl.Map({
       container: container.current,
       style: buildBasemapStyle(basemapStyle, tiandituToken),
-      center: [113.38, 22.53],
-      zoom: 12.6,
+      center: [113.382, 22.532],
+      zoom: 12.85,
+      pitch: init3D ? DEFAULT_3D_PITCH : 0,
+      bearing: init3D ? DEFAULT_3D_BEARING : 0,
+      maxPitch: 68,
       attributionControl: false,
     })
     map.addControl(new maplibregl.ScaleControl({ maxWidth: 96, unit: 'metric' }), 'bottom-right')
@@ -577,8 +887,8 @@ export function MapView({
     })
     map.on('click', (event) => {
       const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
-        [event.point.x - 5, event.point.y - 5],
-        [event.point.x + 5, event.point.y + 5],
+        [event.point.x - 6, event.point.y - 6],
+        [event.point.x + 6, event.point.y + 6],
       ]
       const features = map.queryRenderedFeatures(bbox)
       const feature = features.find((item) => item.layer.id.includes('shelter') && Boolean(item.properties?.shelter_id))
@@ -616,20 +926,19 @@ export function MapView({
     })
   }, [basemapStyle, mapReady, tiandituToken])
 
-  // Smooth flyTo when triggered from panel or drawers
+  // Smooth pitch / bearing transition when toggling 3D <-> 2D
+  const prevIs3DRef = useRef(is3D)
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !mapReady || !flyToTarget) return
-    const [tx, ty] = basemapStyle === 'amap_light'
-      ? wgs84ToGcj02(flyToTarget.lon, flyToTarget.lat)
-      : [flyToTarget.lon, flyToTarget.lat]
-    map.flyTo({
-      center: [tx, ty],
-      zoom: Math.max(map.getZoom(), flyToTarget.zoom ?? 14.5),
-      duration: 650,
+    if (!map || !mapReady || prevIs3DRef.current === is3D) return
+    prevIs3DRef.current = is3D
+    map.easeTo({
+      pitch: is3D ? DEFAULT_3D_PITCH : 0,
+      bearing: is3D ? DEFAULT_3D_BEARING : 0,
+      duration: 680,
       essential: true,
     })
-  }, [basemapStyle, flyToTarget, mapReady])
+  }, [is3D, mapReady])
 
   // Fetch missing active GeoJSON assets on demand
   useEffect(() => {
@@ -667,6 +976,112 @@ export function MapView({
     }
     return out
   }, [layerData, useGcj])
+
+  // Memoize client-side 3D population extrusion polygons (auto-aggregated for >16k grids)
+  const population3DData = useMemo(() => {
+    const src = loadedRegionId === region.region_id ? projectedLayerData.population_heatmap : undefined
+    if (!src) return undefined
+    return buildPopulationExtrusionGeoJson(src)
+  }, [loadedRegionId, projectedLayerData.population_heatmap, region.region_id])
+
+  const fitRegionOverview = useCallback((opts?: { pitch?: number; bearing?: number; duration?: number }) => {
+    const map = mapRef.current
+    if (!map) return
+    const data = projectedLayerData.shelter_capacity ?? projectedLayerData.boundary
+    const bounds = data ? featureBounds(data) : null
+    if (!bounds) return
+    const cur3D = useWorkspace.getState().is3D ?? true
+    map.fitBounds(bounds, {
+      padding: FIT_PADDING,
+      maxZoom: 13.45,
+      pitch: opts?.pitch ?? (cur3D ? DEFAULT_3D_PITCH : 0),
+      bearing: opts?.bearing ?? (cur3D ? DEFAULT_3D_BEARING : 0),
+      duration: opts?.duration ?? 780,
+      essential: true,
+    })
+  }, [projectedLayerData.boundary, projectedLayerData.shelter_capacity])
+
+  // Unified camera choreography subscription (handles flyTo, flyToOverview, and setMapCamera)
+  const lastCamSeqRef = useRef<number>(0)
+  const lastFlySeqRef = useRef<number>(0)
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady) return
+
+    if (mapCamera && mapCamera.seq !== lastCamSeqRef.current) {
+      lastCamSeqRef.current = mapCamera.seq
+      if (flyToTarget) lastFlySeqRef.current = flyToTarget.seq
+      const cur3D = useWorkspace.getState().is3D ?? true
+
+      if (mapCamera.overview) {
+        fitRegionOverview({
+          pitch: mapCamera.pitch,
+          bearing: mapCamera.bearing,
+          duration: mapCamera.duration ?? 900,
+        })
+        return
+      }
+      if (mapCamera.bounds) {
+        const [sw, ne] = mapCamera.bounds
+        const pSw = useGcj ? wgs84ToGcj02(sw[0], sw[1]) : sw
+        const pNe = useGcj ? wgs84ToGcj02(ne[0], ne[1]) : ne
+        map.fitBounds([pSw, pNe], {
+          padding: FIT_PADDING,
+          maxZoom: mapCamera.zoom ?? 14.2,
+          pitch: mapCamera.pitch ?? (cur3D ? DEFAULT_3D_PITCH : 0),
+          bearing: mapCamera.bearing ?? (cur3D ? DEFAULT_3D_BEARING : 0),
+          duration: mapCamera.duration ?? 950,
+          essential: true,
+        })
+        return
+      }
+      if (mapCamera.center) {
+        const [lon, lat] = mapCamera.center
+        const [tx, ty] = useGcj ? wgs84ToGcj02(lon, lat) : [lon, lat]
+        map.flyTo({
+          center: [tx, ty],
+          zoom: mapCamera.zoom ?? Math.max(map.getZoom(), 14.4),
+          pitch: mapCamera.pitch ?? (cur3D ? 54 : 0),
+          bearing: mapCamera.bearing ?? (cur3D ? -16 : 0),
+          offset: [110, 0],
+          duration: mapCamera.duration ?? 850,
+          essential: true,
+        })
+        return
+      }
+      map.easeTo({
+        ...(mapCamera.zoom !== undefined ? { zoom: mapCamera.zoom } : {}),
+        ...(mapCamera.pitch !== undefined ? { pitch: mapCamera.pitch } : {}),
+        ...(mapCamera.bearing !== undefined ? { bearing: mapCamera.bearing } : {}),
+        duration: mapCamera.duration ?? 700,
+        essential: true,
+      })
+      return
+    }
+
+    if (flyToTarget && flyToTarget.seq !== lastFlySeqRef.current) {
+      lastFlySeqRef.current = flyToTarget.seq
+      const cur3D = useWorkspace.getState().is3D ?? true
+      if (flyToTarget.overview) {
+        fitRegionOverview({
+          pitch: flyToTarget.pitch,
+          bearing: flyToTarget.bearing,
+          duration: flyToTarget.duration ?? 850,
+        })
+        return
+      }
+      const [tx, ty] = useGcj ? wgs84ToGcj02(flyToTarget.lon, flyToTarget.lat) : [flyToTarget.lon, flyToTarget.lat]
+      map.flyTo({
+        center: [tx, ty],
+        zoom: flyToTarget.zoom ?? Math.max(map.getZoom(), 14.4),
+        pitch: flyToTarget.pitch ?? (cur3D ? 54 : 0),
+        bearing: flyToTarget.bearing ?? (cur3D ? -16 : 0),
+        offset: [110, 0],
+        duration: flyToTarget.duration ?? 780,
+        essential: true,
+      })
+    }
+  }, [fitRegionOverview, flyToTarget, mapCamera, mapReady, useGcj])
 
   // Effect A: Mount/unmount GeoJSON layers ONLY when layer set, data, region, or basemap style changes (NO flicker!)
   const mountedRegionRef = useRef<string | null>(null)
@@ -710,77 +1125,129 @@ export function MapView({
                   : id.startsWith('coverage_') ? 5
                     : id.startsWith('access_gaps_') ? 6
                       : id === 'shelter_capacity' || id === 'shelters' ? 7
-                        : 4
+                        : id === 'population_3d' ? 8
+                          : id === 'shelter_3d' ? 9
+                            : 4
       return rank(a) - rank(b)
     })
 
     let bounds: [[number, number], [number, number]] | null = null
     for (const id of order) {
       const assetId = dataAssetFor(id)
-      const sourceData = loadedRegionId === region.region_id ? projectedLayerData[assetId] : undefined
-      if (!sourceData) continue
+      const rawData = id === 'population_3d'
+        ? population3DData
+        : loadedRegionId === region.region_id
+          ? projectedLayerData[assetId]
+          : undefined
+      if (!rawData) continue
       const sourceId = `sp-source-${id}`
-      const isShelterLayer = id === 'shelter_capacity' || id === 'shelters'
+      const isShelterPts = id === 'shelter_capacity' || id === 'shelters'
       if (!map.getSource(sourceId)) {
-        const data = isShelterLayer
+        const data = isShelterPts
           ? enrichShelterFeatures(
-            sourceData,
+            rawData,
             interactiveRef.current.resultByShelterId,
             interactiveRef.current.selectedShelterId,
             interactiveRef.current.stressedSet,
             interactiveRef.current.expandedSet,
             interactiveRef.current.visibleBucketSet,
           )
-          : sourceData
+          : id === 'shelter_3d'
+            ? buildShelterExtrusionGeoJson(
+              rawData,
+              interactiveRef.current.resultByShelterId,
+              interactiveRef.current.selectedShelterId,
+              interactiveRef.current.stressedSet,
+              interactiveRef.current.expandedSet,
+              interactiveRef.current.visibleBucketSet,
+            )
+            : rawData
         map.addSource(sourceId, { type: 'geojson', data })
         const descriptor = layers.find((item) => item.layer_id === assetId)
-        paintFor(descriptor, id, sourceId).forEach((layer) => {
+        paintFor(descriptor, id, sourceId, interactiveRef.current.is3D).forEach((layer) => {
           const spec = { ...layer, id: `sp-layer-${layer.id}` } as maplibregl.LayerSpecification
           if (id === 'population_heatmap' && spec.type === 'heatmap' && spec.paint) {
-            spec.paint['heatmap-opacity'] = interactiveRef.current.heatmapOpacity
+            spec.paint['heatmap-opacity'] = interactiveRef.current.effectiveHeatOpacity
+          }
+          if (id === 'population_3d' && spec.type === 'fill-extrusion' && spec.paint) {
+            spec.paint['fill-extrusion-opacity'] = Math.min(0.86, Math.max(0.22, interactiveRef.current.heatmapOpacity * 1.5))
           }
           map.addLayer(spec)
         })
       }
 
       if (id === 'shelter_capacity' || (id === 'boundary' && !bounds)) {
-        const nextBounds = featureBounds(sourceData)
+        const nextBounds = featureBounds(rawData)
         if (nextBounds) bounds = nextBounds
       }
     }
 
-    // Keep all shelter marker rings & circles cleanly above newly toggled thematic layers
+    // Keep layer z-order crisp: ground shelter rings -> 3D population columns -> 3D shelter cylinders
     for (const shelterKey of ['shelter_capacity', 'shelters']) {
-      for (const suffix of SHELTER_STACK_SUFFIXES) {
+      for (const suffix of SHELTER_RING_SUFFIXES) {
         const lid = `sp-layer-sp-source-${shelterKey}-${suffix}`
         if (map.getLayer(lid)) map.moveLayer(lid)
       }
     }
+    if (map.getLayer('sp-layer-sp-source-population_3d-extrusion')) {
+      map.moveLayer('sp-layer-sp-source-population_3d-extrusion')
+    }
+    if (map.getLayer('sp-layer-sp-source-shelter_3d-extrusion')) {
+      map.moveLayer('sp-layer-sp-source-shelter_3d-extrusion')
+    }
 
     if (bounds && fittedRegionRef.current !== region.region_id) {
-      map.fitBounds(bounds, { padding: { top: 82, bottom: 72, left: 60, right: 60 }, maxZoom: 13.4, duration: 550 })
+      const cur3D = interactiveRef.current.is3D
+      map.fitBounds(bounds, {
+        padding: FIT_PADDING,
+        maxZoom: 13.45,
+        pitch: cur3D ? DEFAULT_3D_PITCH : 0,
+        bearing: cur3D ? DEFAULT_3D_BEARING : 0,
+        duration: 600,
+      })
       fittedRegionRef.current = region.region_id
       map.getContainer().dataset.didFit = 'yes'
     }
-  }, [effectiveLayers, layers, loadedRegionId, mapReady, projectedLayerData, region.region_id, styleRevision])
+  }, [effectiveLayers, layers, loadedRegionId, mapReady, population3DData, projectedLayerData, region.region_id, styleRevision])
+
+  // Sync 2D shelter circle visibility when toggling 3D <-> 2D
+  useEffect(() => {
+    const map = mapRef.current
+    const lid = 'sp-layer-sp-source-shelter_capacity-circle'
+    if (!map || !mapReady || !styleReadyRef.current || !map.getLayer(lid)) return
+    map.setPaintProperty(lid, 'circle-opacity', is3D ? 0 : 0.95)
+    map.setPaintProperty(lid, 'circle-stroke-width', is3D ? 0 : 2.2)
+  }, [is3D, mapReady, styleRevision])
 
   // Effect B: In-place shelter GeoJSON data update on selection/stress/optimization/result/filter changes (0 flicker!)
   useEffect(() => {
     const map = mapRef.current
     if (!map || !mapReady || !styleReadyRef.current) return
     const raw = loadedRegionId === region.region_id ? projectedLayerData.shelter_capacity : undefined
-    const src = map.getSource('sp-source-shelter_capacity') as GeoJSONSource | undefined
-    if (!raw || !src) return
-    src.setData(enrichShelterFeatures(raw, resultByShelterId, selectedShelterId, stressedSet, expandedSet, visibleBucketSet))
-  }, [expandedSet, loadedRegionId, mapReady, projectedLayerData.shelter_capacity, region.region_id, resultByShelterId, selectedShelterId, stressedSet, styleRevision, visibleBucketSet])
+    if (!raw) return
+    const src2d = map.getSource('sp-source-shelter_capacity') as GeoJSONSource | undefined
+    if (src2d) {
+      src2d.setData(enrichShelterFeatures(raw, resultByShelterId, selectedShelterId, stressedSet, expandedSet, visibleBucketSet))
+    }
+    const src3d = map.getSource('sp-source-shelter_3d') as GeoJSONSource | undefined
+    if (src3d) {
+      src3d.setData(buildShelterExtrusionGeoJson(raw, resultByShelterId, selectedShelterId, stressedSet, expandedSet, visibleBucketSet))
+    }
+  }, [expandedSet, is3D, loadedRegionId, mapReady, projectedLayerData.shelter_capacity, region.region_id, resultByShelterId, selectedShelterId, stressedSet, styleRevision, visibleBucketSet])
 
-  // Effect C: Live 60fps heatmap opacity adjustment
+  // Effect C: Live 60fps heatmap & 3D terrain opacity adjustment
   useEffect(() => {
     const map = mapRef.current
-    const layerId = 'sp-layer-sp-source-population_heatmap-heat'
-    if (!map || !mapReady || !styleReadyRef.current || !map.getLayer(layerId)) return
-    map.setPaintProperty(layerId, 'heatmap-opacity', heatmapOpacity)
-  }, [heatmapOpacity, mapReady, styleRevision])
+    if (!map || !mapReady || !styleReadyRef.current) return
+    const heatId = 'sp-layer-sp-source-population_heatmap-heat'
+    if (map.getLayer(heatId)) {
+      map.setPaintProperty(heatId, 'heatmap-opacity', effectiveHeatOpacity)
+    }
+    const pop3dId = 'sp-layer-sp-source-population_3d-extrusion'
+    if (map.getLayer(pop3dId)) {
+      map.setPaintProperty(pop3dId, 'fill-extrusion-opacity', Math.min(0.86, Math.max(0.22, heatmapOpacity * 1.5)))
+    }
+  }, [effectiveHeatOpacity, heatmapOpacity, mapReady, styleRevision])
 
   // Effect D: Subtle breathing halo for damaged (stressed) shelters only when present
   useEffect(() => {
@@ -796,7 +1263,7 @@ export function MapView({
       if (now - lastTick < 50) return
       lastTick = now
       if (!styleReadyRef.current || !map.getLayer(pulseLayerId)) return
-      const phase = (Math.sin(now / 520) + 1) * 0.5 // 0..1 calm ~3.3s cycle
+      const phase = (Math.sin(now / 520) + 1) * 0.5
       map.setPaintProperty(pulseLayerId, 'circle-stroke-width', 2 + phase * 5.5)
       map.setPaintProperty(pulseLayerId, 'circle-stroke-opacity', 0.48 - phase * 0.34)
       map.setPaintProperty(pulseLayerId, 'circle-opacity', 0.9 - phase * 0.42)
@@ -831,20 +1298,29 @@ export function MapView({
     }
   }
 
+  const handleTogglePop3D = () => {
+    if (!is3D) {
+      setIs3D(true)
+      setPop3dEnabled(true)
+      return
+    }
+    setPop3dEnabled((v) => !v)
+  }
+
   const heatmapOn = activeLayers.includes('population_heatmap')
   const popGridOn = activeLayers.includes('population_grid')
   const coverageOn = activeLayers.some((id) => id.startsWith('coverage_'))
   const gapsOn = activeLayers.some((id) => id.startsWith('access_gaps_'))
   const roadsOn = effectiveLayers.includes('road_edges')
 
-  const activeOverlayCount = [heatmapOn, popGridOn, coverageOn, gapsOn, roadsOn, boundaryOn].filter(Boolean).length
+  const activeOverlayCount = [showPop3D, heatmapOn, popGridOn, coverageOn, gapsOn, roadsOn, boundaryOn].filter(Boolean).length
 
-  const zoom = (delta: number) => mapRef.current?.easeTo({ zoom: mapRef.current.getZoom() + delta, duration: 180 })
-  const focusRegion = () => {
-    const data = projectedLayerData.shelter_capacity ?? projectedLayerData.boundary
-    const bounds = data ? featureBounds(data) : null
-    if (bounds) mapRef.current?.fitBounds(bounds, { padding: { top: 68, bottom: 72, left: 60, right: 60 }, maxZoom: 13.4, duration: 500 })
-  }
+  const zoom = (delta: number) => mapRef.current?.easeTo({ zoom: mapRef.current.getZoom() + delta, duration: 200 })
+  const resetBearing = () => mapRef.current?.easeTo({
+    bearing: is3D ? DEFAULT_3D_BEARING : 0,
+    pitch: is3D ? DEFAULT_3D_PITCH : 0,
+    duration: 420,
+  })
 
   const selectedShelter = selectedShelterId ? shelterById.get(selectedShelterId) : null
   const selectedResult = selectedShelterId ? resultByShelterId.get(selectedShelterId) : undefined
@@ -892,33 +1368,44 @@ export function MapView({
   const anyLoading = loadingAssets.length > 0
 
   return (
-    <section className="map-stage mp-stage" aria-label={`${region.town} 空间决策地图`}>
+    <section className={`map-stage mp-stage ${agentOpen ? 'is-agent-open' : ''}`} aria-label={`${region.town} 空间决策地图`}>
       <div className="map-canvas" ref={container} />
 
       {!mapReady && (
         <div className="mp-status-banner" role="status">
           <LoaderCircle size={14} className="spin" />
-          <span>正在载入空间沙盘…</span>
+          <span>正在载入空间地图…</span>
         </div>
       )}
 
       {tileFallbackNotice && (
         <div className="mp-status-banner is-notice" role="status">
-          <span>在线瓦片受限，已切换至纸质矢量路网底图</span>
+          <span>在线底图受限，已自动切换为极简路网底图</span>
           <button type="button" onClick={() => setTileFallbackNotice(false)} aria-label="关闭提示"><X size={13} /></button>
         </div>
       )}
 
-      {/* Top-right editorial zoom & extent stack */}
+      {/* Right floating glass camera & zoom stack (clears top-right KPI cards & bottom-right AgentDock) */}
       <div className="map-top-right mp-top-right">
-        <div className="mp-zoom-rail" role="group" aria-label="地图视角控制">
+        <div className="mp-zoom-rail" role="group" aria-label="地图视角与三维控制">
+          <button
+            type="button"
+            className={`mp-3d-rail-btn ${is3D ? 'is-active' : ''}`}
+            title={is3D ? '切换至 2D 平面视角' : '切换至 3D 城市地形视角'}
+            aria-label="切换 3D 视角"
+            aria-pressed={is3D}
+            onClick={toggle3D}
+          >
+            <span className="num">{is3D ? '3D' : '2D'}</span>
+          </button>
           <button type="button" title="放大" aria-label="放大" onClick={() => zoom(1)}><Plus size={15} /></button>
           <button type="button" title="缩小" aria-label="缩小" onClick={() => zoom(-1)}><Minus size={15} /></button>
-          <button type="button" title="回到全区视野" aria-label="回到全区视野" onClick={focusRegion}><LocateFixed size={14} /></button>
+          <button type="button" title="回到全区视野" aria-label="回到全区视野" onClick={() => fitRegionOverview()}><LocateFixed size={14} /></button>
+          <button type="button" title="重置视角朝向" aria-label="重置视角朝向" onClick={resetBearing}><Compass size={14} /></button>
         </div>
       </div>
 
-      {/* Top-left compact shelter card */}
+      {/* Floating visionOS glass Shelter Card (docked beside left PlanPanel) */}
       {selectedShelter && (
         <aside className={`mp-shelter-card tone-${shelterStatus.tone}`} role="dialog" aria-label="避难场所详情">
           <div className="mp-sc-topline">
@@ -977,7 +1464,7 @@ export function MapView({
                 width: isStressed
                   ? '100%'
                   : selectedUtilPct !== null
-                    ? `${Math.min(100, Math.max(2, selectedUtilPct))}%`
+                    ? `${Math.min(100, Math.max(3, selectedUtilPct))}%`
                     : '0%',
               }}
             />
@@ -994,226 +1481,232 @@ export function MapView({
         </aside>
       )}
 
-      {/* Bottom-left grouped layer popover + single slim hairline legend strip */}
-      <div className="map-bottom-left mp-bottom-left">
-        {layerPanelOpen && (
-          <div className="mp-layer-panel" role="dialog" aria-label="空间图层控制">
-            <div className="mp-lp-head">
-              <div>
-                <span className="mp-overline">MAP LAYERS</span>
-                <strong>空间图层与底图要素</strong>
-              </div>
-              <button
-                type="button"
-                className="mp-icon-close"
-                onClick={() => setLayerPanelOpen(false)}
-                aria-label="关闭图层面板"
-              >
-                <X size={14} />
-              </button>
+      {/* Floating glass Layer Control Popover (offset to clear left PlanPanel & bottom switcher) */}
+      {layerPanelOpen && (
+        <div className="mp-layer-panel" role="dialog" aria-label="空间图层控制">
+          <div className="mp-lp-head">
+            <div>
+              <span className="mp-overline">SPATIAL LAYERS · 3D</span>
+              <strong>空间图层与三维地形</strong>
             </div>
+            <button
+              type="button"
+              className="mp-icon-close"
+              onClick={() => setLayerPanelOpen(false)}
+              aria-label="关闭图层面板"
+            >
+              <X size={14} />
+            </button>
+          </div>
 
-            <div className="mp-lp-body">
-              {/* Group 1: Population */}
-              {availableLayerIds.has('population_heatmap') && (
-                <div className="mp-lp-group">
-                  <div className="mp-lp-group-title">
-                    <span>人口分布</span>
-                    <small>WorldPop 100m</small>
-                  </div>
-
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={heatmapOn}
-                    className={`mp-layer-item ${heatmapOn ? 'is-on' : ''}`}
-                    onClick={() => toggleExactLayer('population_heatmap')}
-                  >
-                    <span className="mp-swatch is-ramp" aria-hidden="true" />
-                    <span className="mp-layer-copy">
-                      <strong>人口热力</strong>
-                      <small>连续密度场（浅黄—亮橙色阶）</small>
-                    </span>
-                    <span className={`mp-check ${heatmapOn ? 'is-on' : ''}`}>
-                      {heatmapOn && <Check size={11} strokeWidth={2.6} />}
-                    </span>
-                  </button>
-
-                  <div className={`mp-opacity-row ${!heatmapOn ? 'is-dim' : ''}`}>
-                    <span>热力不透明度</span>
-                    <input
-                      type="range"
-                      min={0.1}
-                      max={0.9}
-                      step={0.04}
-                      value={heatmapOpacity}
-                      onChange={(e) => {
-                        const val = Number(e.target.value)
-                        setHeatmapOpacity(val)
-                        if (!heatmapOn && val > 0.1) toggleExactLayer('population_heatmap')
-                      }}
-                      aria-label="人口热力不透明度"
-                    />
-                    <b className="num">{Math.round((heatmapOn ? heatmapOpacity : 0) * 100)}%</b>
-                  </div>
-
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={popGridOn}
-                    className={`mp-layer-item ${popGridOn ? 'is-on' : ''}`}
-                    onClick={() => toggleExactLayer('population_grid')}
-                  >
-                    <span className="mp-swatch is-grid" aria-hidden="true" />
-                    <span className="mp-layer-copy">
-                      <strong>人口栅格点</strong>
-                      <small>100m 需求单元质心点阵</small>
-                    </span>
-                    <span className={`mp-check ${popGridOn ? 'is-on' : ''}`}>
-                      {popGridOn && <Check size={11} strokeWidth={2.6} />}
-                    </span>
-                  </button>
-                </div>
-              )}
-
-              {/* Group 2: Accessibility */}
-              {(availableLayerIds.has(coverageLayerId) || availableLayerIds.has(gapsLayerId)) && (
-                <div className="mp-lp-group">
-                  <div className="mp-lp-group-title">
-                    <span>可达性分析</span>
-                    <small className="mp-walk-sync">联动阈值 <b className="num">{walkMin}</b> 分钟</small>
-                  </div>
-
-                  {availableLayerIds.has(coverageLayerId) && (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={coverageOn}
-                      className={`mp-layer-item ${coverageOn ? 'is-on' : ''}`}
-                      onClick={() => togglePrefixLayer('coverage_', coverageLayerId)}
-                    >
-                      <span className="mp-swatch is-coverage" aria-hidden="true" />
-                      <span className="mp-layer-copy">
-                        <strong>步行可达圈</strong>
-                        <small><span className="num">{walkMin}</span> 分钟路网可达需求单元</small>
-                      </span>
-                      <span className={`mp-check ${coverageOn ? 'is-on' : ''}`}>
-                        {coverageOn && <Check size={11} strokeWidth={2.6} />}
-                      </span>
-                    </button>
-                  )}
-
-                  {availableLayerIds.has(gapsLayerId) && (
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={gapsOn}
-                      className={`mp-layer-item ${gapsOn ? 'is-on' : ''}`}
-                      onClick={() => togglePrefixLayer('access_gaps_', gapsLayerId)}
-                    >
-                      <span className="mp-swatch is-gap" aria-hidden="true" />
-                      <span className="mp-layer-copy">
-                        <strong>步行盲区</strong>
-                        <small>超出 <span className="num">{walkMin}</span> 分钟潜在服务缺口</small>
-                      </span>
-                      <span className={`mp-check ${gapsOn ? 'is-on' : ''}`}>
-                        {gapsOn && <Check size={11} strokeWidth={2.6} />}
-                      </span>
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {/* Group 3: Base elements */}
+          <div className="mp-lp-body">
+            {/* Group 1: Population & 3D Terrain */}
+            {availableLayerIds.has('population_heatmap') && (
               <div className="mp-lp-group">
                 <div className="mp-lp-group-title">
-                  <span>底图要素</span>
-                  <small>OSM · 空间边界</small>
+                  <span>人口与三维地形</span>
+                  <small>WorldPop 100m</small>
                 </div>
 
-                {availableLayerIds.has('road_edges') && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showPop3D}
+                  className={`mp-layer-item ${showPop3D ? 'is-on' : ''}`}
+                  onClick={handleTogglePop3D}
+                >
+                  <span className="mp-swatch is-extrusion" aria-hidden="true">
+                    <Box size={11} strokeWidth={2.3} />
+                  </span>
+                  <span className="mp-layer-copy">
+                    <strong>人口地形 3D</strong>
+                    <small>三维拉伸密度柱群（高度 ∝ 人口）</small>
+                  </span>
+                  <span className={`mp-check ${showPop3D ? 'is-on is-blue' : ''}`}>
+                    {showPop3D && <Check size={11} strokeWidth={2.6} />}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={heatmapOn}
+                  className={`mp-layer-item ${heatmapOn ? 'is-on' : ''}`}
+                  onClick={() => toggleExactLayer('population_heatmap')}
+                >
+                  <span className="mp-swatch is-ramp" aria-hidden="true" />
+                  <span className="mp-layer-copy">
+                    <strong>人口热力</strong>
+                    <small>地表连续密度场（浅黄—亮橙）</small>
+                  </span>
+                  <span className={`mp-check ${heatmapOn ? 'is-on' : ''}`}>
+                    {heatmapOn && <Check size={11} strokeWidth={2.6} />}
+                  </span>
+                </button>
+
+                <div className={`mp-opacity-row ${!heatmapOn && !showPop3D ? 'is-dim' : ''}`}>
+                  <span>密度不透明度</span>
+                  <input
+                    type="range"
+                    min={0.15}
+                    max={0.85}
+                    step={0.05}
+                    value={heatmapOpacity}
+                    onChange={(e) => {
+                      const val = Number(e.target.value)
+                      setHeatmapOpacity(val)
+                      if (!heatmapOn && !showPop3D && val > 0.15) toggleExactLayer('population_heatmap')
+                    }}
+                    aria-label="人口图层不透明度"
+                  />
+                  <b className="num">{Math.round(((heatmapOn || showPop3D) ? heatmapOpacity : 0) * 100)}%</b>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={popGridOn}
+                  className={`mp-layer-item ${popGridOn ? 'is-on' : ''}`}
+                  onClick={() => toggleExactLayer('population_grid')}
+                >
+                  <span className="mp-swatch is-grid" aria-hidden="true" />
+                  <span className="mp-layer-copy">
+                    <strong>人口栅格点</strong>
+                    <small>100m 需求单元质心点阵</small>
+                  </span>
+                  <span className={`mp-check ${popGridOn ? 'is-on' : ''}`}>
+                    {popGridOn && <Check size={11} strokeWidth={2.6} />}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* Group 2: Accessibility */}
+            {(availableLayerIds.has(coverageLayerId) || availableLayerIds.has(gapsLayerId)) && (
+              <div className="mp-lp-group">
+                <div className="mp-lp-group-title">
+                  <span>可达性分析</span>
+                  <small className="mp-walk-sync">联动阈值 <b className="num">{walkMin}</b> 分钟</small>
+                </div>
+
+                {availableLayerIds.has(coverageLayerId) && (
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={roadsOn}
-                    disabled={basemapStyle === 'local_vector'}
-                    className={`mp-layer-item ${roadsOn ? 'is-on' : ''}`}
-                    onClick={() => toggleExactLayer('road_edges')}
+                    aria-checked={coverageOn}
+                    className={`mp-layer-item ${coverageOn ? 'is-on' : ''}`}
+                    onClick={() => togglePrefixLayer('coverage_', coverageLayerId)}
                   >
-                    <span className="mp-swatch is-road" aria-hidden="true" />
+                    <span className="mp-swatch is-coverage" aria-hidden="true" />
                     <span className="mp-layer-copy">
-                      <strong>步行路网</strong>
-                      <small>{basemapStyle === 'local_vector' ? '矢量底图模式常驻开启' : '真实步行街道拓扑边'}</small>
+                      <strong>步行可达圈</strong>
+                      <small><span className="num">{walkMin}</span> 分钟路网可达需求单元</small>
                     </span>
-                    <span className={`mp-check ${roadsOn ? 'is-on' : ''}`}>
-                      {roadsOn && <Check size={11} strokeWidth={2.6} />}
+                    <span className={`mp-check ${coverageOn ? 'is-on' : ''}`}>
+                      {coverageOn && <Check size={11} strokeWidth={2.6} />}
                     </span>
                   </button>
                 )}
 
-                {(availableLayerIds.has('boundary') || availableLayerIds.has('analysis_area')) && (
+                {availableLayerIds.has(gapsLayerId) && (
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={boundaryOn}
-                    className={`mp-layer-item ${boundaryOn ? 'is-on' : ''}`}
-                    onClick={toggleBoundaryGroup}
+                    aria-checked={gapsOn}
+                    className={`mp-layer-item ${gapsOn ? 'is-on' : ''}`}
+                    onClick={() => togglePrefixLayer('access_gaps_', gapsLayerId)}
                   >
-                    <span className="mp-swatch is-boundary" aria-hidden="true" />
+                    <span className="mp-swatch is-gap" aria-hidden="true" />
                     <span className="mp-layer-copy">
-                      <strong>分析边界</strong>
-                      <small>核心评估区与外扩缓冲范围</small>
+                      <strong>步行盲区</strong>
+                      <small>超出 <span className="num">{walkMin}</span> 分钟潜在服务缺口</small>
                     </span>
-                    <span className={`mp-check ${boundaryOn ? 'is-on' : ''}`}>
-                      {boundaryOn && <Check size={11} strokeWidth={2.6} />}
+                    <span className={`mp-check ${gapsOn ? 'is-on' : ''}`}>
+                      {gapsOn && <Check size={11} strokeWidth={2.6} />}
                     </span>
                   </button>
                 )}
               </div>
-            </div>
+            )}
 
-            <div className="mp-lp-foot">
-              <span>底图样式</span>
-              <div className="mp-basemap-switch" role="group" aria-label="底图切换">
-                <button
-                  type="button"
-                  className={basemapStyle === 'amap_light' ? 'active' : ''}
-                  onClick={() => setBasemapStyle('amap_light')}
-                >
-                  高德亮色底图
-                </button>
-                <button
-                  type="button"
-                  className={basemapStyle === 'local_vector' ? 'active' : ''}
-                  onClick={() => setBasemapStyle('local_vector')}
-                >
-                  极简路网底图
-                </button>
+            {/* Group 3: Base elements */}
+            <div className="mp-lp-group">
+              <div className="mp-lp-group-title">
+                <span>底图要素</span>
+                <small>OSM · 空间边界</small>
               </div>
+
+              {availableLayerIds.has('road_edges') && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={roadsOn}
+                  disabled={basemapStyle === 'local_vector'}
+                  className={`mp-layer-item ${roadsOn ? 'is-on' : ''}`}
+                  onClick={() => toggleExactLayer('road_edges')}
+                >
+                  <span className="mp-swatch is-road" aria-hidden="true" />
+                  <span className="mp-layer-copy">
+                    <strong>步行路网</strong>
+                    <small>{basemapStyle === 'local_vector' ? '极简路网模式常驻开启' : '真实步行街道拓扑边'}</small>
+                  </span>
+                  <span className={`mp-check ${roadsOn ? 'is-on' : ''}`}>
+                    {roadsOn && <Check size={11} strokeWidth={2.6} />}
+                  </span>
+                </button>
+              )}
+
+              {(availableLayerIds.has('boundary') || availableLayerIds.has('analysis_area')) && (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={boundaryOn}
+                  className={`mp-layer-item ${boundaryOn ? 'is-on' : ''}`}
+                  onClick={toggleBoundaryGroup}
+                >
+                  <span className="mp-swatch is-boundary" aria-hidden="true" />
+                  <span className="mp-layer-copy">
+                    <strong>分析边界</strong>
+                    <small>核心评估区与外扩缓冲范围</small>
+                  </span>
+                  <span className={`mp-check ${boundaryOn ? 'is-on' : ''}`}>
+                    {boundaryOn && <Check size={11} strokeWidth={2.6} />}
+                  </span>
+                </button>
+              )}
             </div>
           </div>
-        )}
 
-        {/* Single slim hairline legend strip */}
+          <div className="mp-lp-foot">
+            <span>底图样式</span>
+            <div className="mp-basemap-switch" role="group" aria-label="底图切换">
+              <button
+                type="button"
+                className={basemapStyle === 'amap_light' ? 'active' : ''}
+                onClick={() => setBasemapStyle('amap_light')}
+              >
+                高德亮色底图
+              </button>
+              <button
+                type="button"
+                className={basemapStyle === 'local_vector' ? 'active' : ''}
+                onClick={() => setBasemapStyle('local_vector')}
+              >
+                极简路网底图
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-left single-line floating glass legend + 3D & Layer pills */}
+      <div className="map-bottom-left mp-bottom-left">
         <div className="mp-legend-strip">
-          <button
-            type="button"
-            className={`mp-layer-trigger ${layerPanelOpen ? 'is-open' : ''}`}
-            onClick={() => setLayerPanelOpen((v) => !v)}
-            aria-expanded={layerPanelOpen}
-          >
-            <Layers size={13} />
-            <span>图层</span>
-            <b className="num">{activeOverlayCount}</b>
-          </button>
-
-          <span className="mp-hairline-sep" aria-hidden="true" />
-
           {resultRows.length === 0 ? (
             <div className="mp-legend-summary" aria-label="避难场所概览">
               <span className="mp-lg-item">
                 <i className="mp-dot is-unsolved" />
-                <span>场所 <b className="num">{shelters.length}</b></span>
+                <span>避难场所 <b className="num">{shelters.length}</b></span>
               </span>
               {stressedShelterIds.length > 0 && (
                 <span className="mp-lg-item is-danger-txt">
@@ -1221,6 +1714,9 @@ export function MapView({
                   <span>受灾停用 <b className="num">{stressedShelterIds.length}</b></span>
                 </span>
               )}
+              <span className="mp-walk-caption">
+                · <b className="num">{walkMin}</b> 分钟可达
+              </span>
             </div>
           ) : (
             <div className="mp-legend-buckets" role="group" aria-label="场所承载状态图例">
@@ -1272,9 +1768,27 @@ export function MapView({
 
           <span className="mp-hairline-sep" aria-hidden="true" />
 
-          <span className="mp-walk-caption" title="当前步行可达时间阈值">
-            步行 <b className="num">{walkMin}</b> 分钟
-          </span>
+          <button
+            type="button"
+            className={`mp-pill-toggle ${is3D ? 'is-3d-on' : ''}`}
+            onClick={toggle3D}
+            aria-pressed={is3D}
+            title={is3D ? '当前 3D 地形视角（点击切换 2D）' : '当前 2D 平面视角（点击开启 3D）'}
+          >
+            <Box size={12} />
+            <span className="num">3D</span>
+          </button>
+
+          <button
+            type="button"
+            className={`mp-layer-trigger ${layerPanelOpen ? 'is-open' : ''}`}
+            onClick={() => setLayerPanelOpen((v) => !v)}
+            aria-expanded={layerPanelOpen}
+          >
+            <Layers size={12} />
+            <span>图层</span>
+            <b className="num">{activeOverlayCount}</b>
+          </button>
 
           {anyLoading && <LoaderCircle size={12} className="spin mp-inline-spin" aria-label="正在加载图层" />}
         </div>

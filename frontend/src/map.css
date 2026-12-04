@@ -1,93 +1,136 @@
-/* ==================== SHELTERPLAN CRISP BRIGHT MAP STAGE (map.css) ==================== */
-/* Aligned with Round 2 tokens: #FFFFFF surface, #F7F7F5 bg, #15171C ink, #D9472B vermilion, #0E7A65 pine */
+/* ==================== SHELTERPLAN ROUND 3: LIGHT APPLE MAPS / VISIONOS GLASS MAP ==================== */
+/* Aligned 1:1 with @shell's Round 3 --dx-* glass tokens (#47) and collision-free layout zones */
 
 .map-stage.mp-stage {
-  --mp-surface: #FFFFFF;
-  --mp-bg: #F7F7F5;
-  --mp-hover: #EFEFED;
-  --mp-ink: #15171C;
-  --mp-ink-2: #383D47;
-  --mp-ink-3: #5A5F6A;
-  --mp-rule: rgba(21, 23, 28, 0.12);
-  --mp-rule-soft: rgba(21, 23, 28, 0.08);
-  --mp-vermilion: #D9472B;
-  --mp-vermilion-deep: #BD361D;
-  --mp-vermilion-soft: rgba(217, 71, 43, 0.08);
-  --mp-pine: #0E7A65;
-  --mp-pine-soft: rgba(14, 122, 101, 0.08);
-  --mp-ochre: #C28222;
-  --mp-ochre-soft: rgba(194, 130, 34, 0.11);
-  --mp-full: #3A3F4A;
+  --mp-glass: var(--dx-surface, rgba(255, 255, 255, 0.88));
+  --mp-glass-strong: var(--dx-surface-strong, rgba(255, 255, 255, 0.93));
+  --mp-well: var(--dx-surface-well, rgba(15, 23, 42, 0.045));
+  --mp-hover: var(--dx-surface-hover, rgba(15, 23, 42, 0.075));
+  --mp-blur: var(--dx-blur, blur(24px) saturate(1.6));
+  --mp-border: var(--dx-glass-border, 1px solid rgba(255, 255, 255, 0.86));
+  --mp-shadow: var(
+    --dx-glass-shadow,
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    0 0 0 1px rgba(15, 23, 42, 0.07),
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    0 12px 32px rgba(15, 23, 42, 0.1)
+  );
+  --mp-ink: var(--dx-ink, #111827);
+  --mp-ink-2: var(--dx-ink-2, #334155);
+  --mp-ink-3: var(--dx-ink-3, #5A6474);
+  --mp-line: var(--dx-line, rgba(15, 23, 42, 0.09));
+  --mp-vermilion: var(--dx-vermilion, #D9472B);
+  --mp-vermilion-soft: rgba(217, 71, 43, 0.1);
+  --mp-pine: var(--dx-pine, #0E7A65);
+  --mp-pine-soft: rgba(14, 122, 101, 0.1);
+  --mp-blue: var(--dx-blue, #2F6BFF);
+  --mp-blue-soft: rgba(47, 107, 255, 0.11);
+  --mp-ochre: var(--dx-ochre, #C28222);
+  --mp-ochre-soft: rgba(194, 130, 34, 0.12);
+  --mp-full: var(--dx-slate-full, #3A3F4A);
   --mp-slate-gap: #3E547A;
+  --mp-ease: var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  --mp-dur: var(--dx-dur, 240ms);
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  background: var(--mp-bg);
+  background: var(--dx-bg, #F4F6F9);
   color: var(--mp-ink);
+  font-family: var(
+    --dx-font-sans,
+    -apple-system,
+    BlinkMacSystemFont,
+    'SF Pro Text',
+    'PingFang SC',
+    'HarmonyOS Sans SC',
+    'Microsoft YaHei UI',
+    sans-serif
+  );
 }
 
 .map-stage.mp-stage .num {
-  font-family: 'Bahnschrift', 'DIN Alternate', 'Inter', 'Segoe UI', sans-serif;
+  font-family: var(--dx-font-num, 'Bahnschrift', 'DIN Alternate', 'Segoe UI', sans-serif);
   font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
   letter-spacing: 0;
 }
 
-/* ---------- MapLibre Scale Bar (bottom-right, crisp white hairline) ---------- */
+@keyframes mp-glass-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---------- MapLibre Scale Bar (glides cleanly away from bottom-right AgentDock) ---------- */
 .dx-map .maplibregl-ctrl-bottom-right,
 .map-stage.mp-stage .maplibregl-ctrl-bottom-right {
-  right: 16px !important;
-  bottom: 16px !important;
+  right: 208px !important;
+  bottom: 22px !important;
   z-index: 18;
+  transition: right var(--mp-dur) var(--mp-ease);
+}
+
+.map-stage.mp-stage.is-agent-open .maplibregl-ctrl-bottom-right {
+  right: 432px !important;
 }
 
 .map-stage.mp-stage .maplibregl-ctrl-scale {
   margin: 0 !important;
-  padding: 1px 6px !important;
-  background: rgba(255, 255, 255, 0.94) !important;
-  border: 1px solid var(--mp-ink) !important;
+  padding: 2px 8px !important;
+  background: rgba(255, 255, 255, 0.82) !important;
+  backdrop-filter: blur(12px) saturate(1.3);
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
+  border: 1.5px solid rgba(17, 24, 39, 0.65) !important;
   border-top: 0 !important;
-  border-radius: 0 !important;
+  border-radius: 0 0 4px 4px !important;
   color: var(--mp-ink) !important;
-  font-family: 'Bahnschrift', 'DIN Alternate', 'Inter', sans-serif !important;
+  font-family: var(--dx-font-num, 'Bahnschrift', 'Segoe UI', sans-serif) !important;
   font-size: 10.5px !important;
   font-weight: 600 !important;
-  line-height: 1.25 !important;
-  letter-spacing: 0.02em;
-  box-shadow: none !important;
+  line-height: 1.2 !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06) !important;
 }
 
 /* ---------- Status & Fallback Banners ---------- */
 .mp-status-banner {
   position: absolute;
-  top: 56px;
+  top: 76px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 22;
+  z-index: 30;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 30px;
-  padding: 0 12px;
-  background: var(--mp-surface);
-  border: 1px solid var(--mp-rule);
-  border-radius: 3px;
+  height: 34px;
+  padding: 0 14px;
+  background: var(--mp-glass-strong);
+  backdrop-filter: var(--mp-blur);
+  -webkit-backdrop-filter: var(--mp-blur);
+  border: var(--mp-border);
+  border-radius: 999px;
   font-size: 12px;
+  font-weight: 500;
   color: var(--mp-ink-2);
-  box-shadow: 0 2px 10px rgba(21, 23, 28, 0.06);
+  box-shadow: var(--mp-shadow);
+  isolation: isolate;
 }
 
 .mp-status-banner.is-notice {
-  background: var(--mp-ink);
-  border-color: var(--mp-ink);
-  color: var(--mp-surface);
+  background: rgba(17, 24, 39, 0.9);
+  color: #FFFFFF;
 }
 
 .mp-status-banner button {
   border: 0;
   background: transparent;
   color: inherit;
-  opacity: 0.76;
+  opacity: 0.78;
   display: grid;
   place-items: center;
   padding: 2px;
@@ -97,39 +140,39 @@
   opacity: 1;
 }
 
-/* ---------- Top-Right Zoom Stack ---------- */
+/* ---------- Right Floating Glass Camera & Zoom Stack (clears KPI cards & AgentDock) ---------- */
 .map-stage.mp-stage .mp-top-right {
   position: absolute;
-  top: 16px;
+  top: calc(var(--dx-kpi-bottom, 160px) + 14px);
   right: 16px;
   left: auto;
-  z-index: 20;
+  z-index: 22;
 }
 
 .mp-zoom-rail {
   display: flex;
   flex-direction: column;
-  background: var(--mp-surface);
-  border: 1px solid var(--mp-rule);
-  border-radius: 3px;
-  box-shadow: 0 2px 8px rgba(21, 23, 28, 0.05);
-  overflow: hidden;
+  padding: 4px;
+  gap: 2px;
+  background: var(--mp-glass);
+  backdrop-filter: var(--mp-blur);
+  -webkit-backdrop-filter: var(--mp-blur);
+  border: var(--mp-border);
+  border-radius: 14px;
+  box-shadow: var(--mp-shadow);
+  isolation: isolate;
 }
 
 .mp-zoom-rail button {
   width: 32px;
   height: 32px;
   border: 0;
-  border-bottom: 1px solid var(--mp-rule-soft);
+  border-radius: 9px;
   background: transparent;
   color: var(--mp-ink-2);
   display: grid;
   place-items: center;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.mp-zoom-rail button:last-child {
-  border-bottom: 0;
+  transition: background 160ms var(--mp-ease), color 160ms var(--mp-ease), transform 120ms ease;
 }
 
 .mp-zoom-rail button:hover {
@@ -137,35 +180,40 @@
   color: var(--mp-ink);
 }
 
-/* ---------- Top-Left Compact Shelter Card ---------- */
+.mp-zoom-rail button:active {
+  transform: scale(0.95);
+}
+
+.mp-zoom-rail button.mp-3d-rail-btn {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border-bottom: 1px solid var(--mp-line);
+  border-radius: 9px 9px 6px 6px;
+  margin-bottom: 1px;
+}
+
+.mp-zoom-rail button.mp-3d-rail-btn.is-active {
+  background: var(--mp-blue-soft);
+  color: var(--mp-blue);
+}
+
+/* ---------- Floating Glass Shelter Card (beside left PlanPanel) ---------- */
 .mp-shelter-card {
   position: absolute;
-  top: 16px;
-  left: 16px;
+  top: 76px;
+  left: var(--dx-map-left-offset, 388px);
   z-index: 24;
-  width: 264px;
-  padding: 11px 12px 12px;
-  background: var(--mp-surface);
-  border: 1px solid var(--mp-rule);
-  border-top: 2.5px solid var(--mp-ink);
-  border-radius: 3px;
-  box-shadow: 0 4px 16px rgba(21, 23, 28, 0.08);
-}
-
-.mp-shelter-card.tone-danger {
-  border-top-color: var(--mp-vermilion);
-}
-
-.mp-shelter-card.tone-pine {
-  border-top-color: var(--mp-pine);
-}
-
-.mp-shelter-card.tone-ochre {
-  border-top-color: var(--mp-ochre);
-}
-
-.mp-shelter-card.tone-full {
-  border-top-color: var(--mp-full);
+  width: 272px;
+  padding: 13px 14px 14px;
+  background: var(--mp-glass-strong);
+  backdrop-filter: var(--mp-blur);
+  -webkit-backdrop-filter: var(--mp-blur);
+  border: var(--mp-border);
+  border-radius: var(--dx-radius-lg, 18px);
+  box-shadow: var(--mp-shadow);
+  isolation: isolate;
+  animation: mp-glass-in var(--mp-dur) var(--mp-ease);
 }
 
 .mp-sc-topline {
@@ -173,18 +221,18 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 
 .mp-sc-badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 2px 7px;
-  border-radius: 2px;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
-  background: var(--mp-bg);
+  background: var(--mp-well);
   color: var(--mp-ink-2);
 }
 
@@ -199,7 +247,7 @@
 
 .mp-sc-badge i.is-double {
   background: var(--mp-pine);
-  box-shadow: 0 0 0 1.5px var(--mp-surface), 0 0 0 2.8px var(--mp-pine);
+  box-shadow: 0 0 0 1.5px #FFFFFF, 0 0 0 2.8px var(--mp-pine);
 }
 
 .mp-sc-badge.tone-danger {
@@ -230,7 +278,7 @@
 }
 
 .mp-sc-badge.tone-full {
-  background: rgba(58, 63, 74, 0.09);
+  background: rgba(58, 63, 74, 0.1);
   color: var(--mp-full);
 }
 
@@ -239,15 +287,16 @@
 }
 
 .mp-icon-close {
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border: 0;
-  border-radius: 2px;
-  background: transparent;
+  border-radius: 999px;
+  background: var(--mp-well);
   color: var(--mp-ink-3);
   display: grid;
   place-items: center;
   flex: none;
+  transition: background 150ms ease, color 150ms ease;
 }
 
 .mp-icon-close:hover {
@@ -257,7 +306,7 @@
 
 .mp-sc-header strong {
   display: block;
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 700;
   line-height: 1.3;
   color: var(--mp-ink);
@@ -269,7 +318,7 @@
 .mp-sc-header small {
   display: block;
   margin-top: 2px;
-  font-size: 11px;
+  font-size: 11.5px;
   color: var(--mp-ink-3);
   white-space: nowrap;
   overflow: hidden;
@@ -281,9 +330,9 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 9px;
-  padding-top: 8px;
-  border-top: 1px solid var(--mp-rule-soft);
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--mp-line);
 }
 
 .mp-sc-compact-stats > div.is-right {
@@ -293,6 +342,7 @@
 .mp-sc-compact-stats span {
   display: block;
   font-size: 10.5px;
+  font-weight: 500;
   color: var(--mp-ink-3);
 }
 
@@ -300,9 +350,9 @@
   display: inline-flex;
   align-items: baseline;
   gap: 2px;
-  margin-top: 1px;
-  font-size: 15px;
-  font-weight: 600;
+  margin-top: 2px;
+  font-size: 15.5px;
+  font-weight: 700;
   color: var(--mp-ink);
 }
 
@@ -323,17 +373,18 @@
 }
 
 .mp-sc-track {
-  height: 4px;
-  margin-top: 7px;
-  background: var(--mp-hover);
-  border-radius: 1px;
+  height: 5px;
+  margin-top: 8px;
+  background: var(--mp-well);
+  border-radius: 999px;
   overflow: hidden;
 }
 
 .mp-sc-fill {
   height: 100%;
+  border-radius: 999px;
   background: var(--mp-ink-2);
-  transition: width 0.22s ease;
+  transition: width 260ms var(--mp-ease);
 }
 
 .mp-sc-fill.tone-pine {
@@ -354,126 +405,88 @@
 
 .mp-sc-action {
   width: 100%;
-  height: 31px;
-  margin-top: 10px;
-  border-radius: 2px;
-  border: 1px solid rgba(217, 71, 43, 0.38);
+  height: 34px;
+  margin-top: 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(217, 71, 43, 0.28);
   background: var(--mp-vermilion-soft);
   color: var(--mp-vermilion);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  gap: 6px;
+  transition: background 160ms var(--mp-ease), color 160ms var(--mp-ease), transform 120ms ease;
 }
 
 .mp-sc-action:hover {
-  background: rgba(217, 71, 43, 0.14);
-  border-color: var(--mp-vermilion);
+  background: rgba(217, 71, 43, 0.16);
+}
+
+.mp-sc-action:active {
+  transform: scale(0.985);
 }
 
 .mp-sc-action.is-active {
   background: var(--mp-vermilion);
   border-color: var(--mp-vermilion);
   color: #FFFFFF;
+  box-shadow: 0 4px 12px rgba(217, 71, 43, 0.26);
 }
 
 .mp-sc-action.is-active:hover {
-  background: var(--mp-vermilion-deep);
+  background: #BD361D;
 }
 
-/* ---------- Bottom-Left Single-Line Legend Strip & Layer Panel ---------- */
+/* ---------- Bottom-Left Floating Glass Legend Capsule ---------- */
 .map-stage.mp-stage .mp-bottom-left {
   position: absolute;
   left: 16px;
-  bottom: 16px;
-  z-index: 23;
+  bottom: 18px;
+  z-index: 22;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  align-items: center;
 }
 
 .mp-legend-strip {
   display: inline-flex;
   align-items: center;
-  height: 34px;
-  padding: 0 11px 0 4px;
-  gap: 9px;
-  background: var(--mp-surface);
-  border: 1px solid var(--mp-rule);
-  border-radius: 3px;
-  box-shadow: 0 2px 8px rgba(21, 23, 28, 0.06);
+  height: 40px;
+  padding: 0 6px 0 14px;
+  gap: 8px;
+  max-width: 540px;
+  background: var(--mp-glass);
+  backdrop-filter: var(--mp-blur);
+  -webkit-backdrop-filter: var(--mp-blur);
+  border: var(--mp-border);
+  border-radius: 999px;
+  box-shadow: var(--mp-shadow);
   font-size: 12px;
   color: var(--mp-ink-2);
-}
-
-.mp-layer-trigger {
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid transparent;
-  border-radius: 2px;
-  background: transparent;
-  color: var(--mp-ink);
-  font-size: 12px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.mp-layer-trigger b {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 0 4px;
-  border-radius: 2px;
-  background: var(--mp-bg);
-  color: var(--mp-ink-2);
-}
-
-.mp-layer-trigger:hover {
-  background: var(--mp-hover);
-}
-
-.mp-layer-trigger.is-open {
-  background: var(--mp-ink);
-  color: var(--mp-surface);
-}
-
-.mp-layer-trigger.is-open b {
-  background: rgba(255, 255, 255, 0.18);
-  color: var(--mp-surface);
-}
-
-.mp-hairline-sep {
-  width: 1px;
-  height: 15px;
-  background: var(--mp-rule);
-  flex: none;
+  isolation: isolate;
 }
 
 .mp-legend-summary,
 .mp-legend-buckets {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .mp-lg-item {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 500;
   color: var(--mp-ink-2);
   white-space: nowrap;
 }
 
 .mp-lg-item b,
 .mp-bucket-btn b {
-  font-weight: 600;
+  font-weight: 700;
   color: var(--mp-ink);
 }
 
@@ -497,18 +510,19 @@
 }
 
 .mp-bucket-btn {
-  height: 24px;
-  padding: 0 4px;
+  height: 26px;
+  padding: 0 5px;
   border: 0;
-  border-radius: 2px;
+  border-radius: 999px;
   background: transparent;
   color: var(--mp-ink-2);
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   white-space: nowrap;
-  transition: background 0.12s ease, opacity 0.12s ease;
+  transition: background 150ms ease, opacity 150ms ease;
 }
 
 .mp-bucket-btn:hover {
@@ -521,15 +535,15 @@
 }
 
 .mp-dot {
-  width: 8px;
-  height: 8px;
+  width: 7.5px;
+  height: 7.5px;
   border-radius: 50%;
   display: inline-block;
   flex: none;
 }
 
 .mp-dot.is-unsolved {
-  background: #68707E;
+  background: #64748B;
 }
 
 .mp-dot.is-pine {
@@ -550,14 +564,14 @@
 
 .mp-dot.is-stressed-ring {
   background: var(--mp-vermilion);
-  box-shadow: 0 0 0 1.5px var(--mp-surface), 0 0 0 2.8px var(--mp-vermilion);
+  box-shadow: 0 0 0 1.5px #FFFFFF, 0 0 0 2.7px var(--mp-vermilion);
 }
 
 .mp-dot.is-double-pine {
   width: 7px;
   height: 7px;
   background: var(--mp-pine);
-  box-shadow: 0 0 0 1.5px var(--mp-surface), 0 0 0 2.7px var(--mp-pine);
+  box-shadow: 0 0 0 1.5px #FFFFFF, 0 0 0 2.7px var(--mp-pine);
 }
 
 .mp-walk-caption {
@@ -568,22 +582,89 @@
 
 .mp-walk-caption b {
   color: var(--mp-ink);
+  font-weight: 700;
+}
+
+.mp-hairline-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--mp-line);
+  flex: none;
+}
+
+.mp-pill-toggle,
+.mp-layer-trigger {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--mp-well);
+  color: var(--mp-ink);
+  font-size: 12px;
   font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  transition: background 160ms var(--mp-ease), color 160ms var(--mp-ease), transform 120ms ease;
+}
+
+.mp-pill-toggle:hover,
+.mp-layer-trigger:hover {
+  background: var(--mp-hover);
+}
+
+.mp-pill-toggle.is-3d-on {
+  background: var(--mp-blue);
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(47, 107, 255, 0.28);
+}
+
+.mp-pill-toggle.is-3d-on:hover {
+  background: #225CE8;
+}
+
+.mp-layer-trigger b {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+  color: var(--mp-ink-2);
+}
+
+.mp-layer-trigger.is-open {
+  background: var(--mp-ink);
+  color: #FFFFFF;
+}
+
+.mp-layer-trigger.is-open b {
+  background: rgba(255, 255, 255, 0.2);
+  color: #FFFFFF;
 }
 
 .mp-inline-spin {
   color: var(--mp-ink-3);
+  margin-right: 4px;
   flex: none;
 }
 
-/* ---------- Grouped Layer Control Popover ---------- */
+/* ---------- Floating Glass Layer Control Popover (clears left panel & switcher) ---------- */
 .mp-layer-panel {
-  width: 288px;
-  background: var(--mp-surface);
-  border: 1px solid var(--mp-rule);
-  border-radius: 3px;
-  box-shadow: 0 8px 24px rgba(21, 23, 28, 0.1);
+  position: absolute;
+  left: var(--dx-map-left-offset, 388px);
+  bottom: 68px;
+  z-index: 28;
+  width: 298px;
+  background: var(--mp-glass-strong);
+  backdrop-filter: var(--mp-blur);
+  -webkit-backdrop-filter: var(--mp-blur);
+  border: var(--mp-border);
+  border-radius: var(--dx-radius-lg, 18px);
+  box-shadow: var(--mp-shadow);
   overflow: hidden;
+  isolation: isolate;
+  animation: mp-glass-in var(--mp-dur) var(--mp-ease);
 }
 
 .mp-lp-head {
@@ -591,22 +672,22 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px 9px;
-  border-bottom: 1px solid var(--mp-rule-soft);
+  padding: 12px 14px 10px;
+  border-bottom: 1px solid var(--mp-line);
 }
 
 .mp-overline {
   display: block;
   font-size: 9.5px;
   font-weight: 700;
-  letter-spacing: 0.12em;
-  color: var(--mp-ink-3);
+  letter-spacing: 0.11em;
+  color: var(--mp-blue);
 }
 
 .mp-lp-head strong {
   display: block;
-  margin-top: 1px;
-  font-size: 13px;
+  margin-top: 2px;
+  font-size: 13.5px;
   font-weight: 700;
   color: var(--mp-ink);
 }
@@ -614,16 +695,16 @@
 .mp-lp-body {
   display: flex;
   flex-direction: column;
-  max-height: min(440px, calc(100vh - 180px));
+  max-height: min(450px, calc(100vh - 190px));
   overflow-y: auto;
 }
 
 .mp-lp-group {
-  padding: 8px 10px 9px;
-  border-bottom: 1px solid var(--mp-rule-soft);
+  padding: 9px 10px 10px;
+  border-bottom: 1px solid var(--mp-line);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .mp-lp-group:last-child {
@@ -634,13 +715,13 @@
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  padding: 0 2px 3px;
+  padding: 0 4px 4px;
 }
 
 .mp-lp-group-title > span {
   font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.05em;
   color: var(--mp-ink-3);
 }
 
@@ -658,45 +739,61 @@
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 6px 6px;
+  gap: 10px;
+  padding: 6px 8px;
   border: 0;
-  border-radius: 2px;
+  border-radius: 10px;
   background: transparent;
   text-align: left;
-  transition: background 0.12s ease;
+  transition: background 150ms ease;
 }
 
 .mp-layer-item:hover:not(:disabled) {
-  background: var(--mp-bg);
+  background: var(--mp-well);
 }
 
 .mp-layer-item:disabled {
-  opacity: 0.65;
+  opacity: 0.62;
   cursor: default;
 }
 
 .mp-swatch {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   flex: none;
-  display: inline-block;
-  border-radius: 2px;
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+}
+
+.mp-swatch.is-extrusion {
+  background: linear-gradient(145deg, #FDE047 0%, #F97316 100%);
+  color: #111827;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
 .mp-swatch.is-ramp {
+  width: 15px;
+  height: 15px;
+  margin: 1.5px;
   background: linear-gradient(135deg, #FEF08A 0%, #FBBF24 52%, #EA580C 100%);
   border: 1px solid rgba(234, 88, 12, 0.28);
 }
 
 .mp-swatch.is-grid {
+  width: 15px;
+  height: 15px;
+  margin: 1.5px;
   background:
     radial-gradient(circle, #F59E0B 1.6px, transparent 1.8px) 2px 2px / 5px 5px,
-    var(--mp-surface);
+    #FFFFFF;
   border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
 .mp-swatch.is-coverage {
+  width: 15px;
+  height: 15px;
+  margin: 1.5px;
   border-radius: 50%;
   background: rgba(14, 122, 101, 0.24);
   border: 1.5px solid var(--mp-pine);
@@ -706,18 +803,22 @@
   border-radius: 50%;
   width: 10px;
   height: 10px;
-  margin: 2px;
+  margin: 4px;
   background: var(--mp-slate-gap);
 }
 
 .mp-swatch.is-road {
+  width: 15px;
   height: 2px;
-  margin: 6px 0;
+  margin: 8px 1.5px;
   background: #64748B;
   border-radius: 0;
 }
 
 .mp-swatch.is-boundary {
+  width: 15px;
+  height: 15px;
+  margin: 1.5px;
   background: rgba(51, 65, 85, 0.04);
   border: 1.5px dashed #334155;
 }
@@ -744,16 +845,16 @@
 }
 
 .mp-check {
-  width: 15px;
-  height: 15px;
-  border: 1px solid rgba(21, 23, 28, 0.26);
-  border-radius: 2px;
-  background: var(--mp-surface);
-  color: var(--mp-surface);
+  width: 17px;
+  height: 17px;
+  border: 1.5px solid rgba(15, 23, 42, 0.22);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.8);
+  color: #FFFFFF;
   display: grid;
   place-items: center;
   flex: none;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  transition: background 150ms ease, border-color 150ms ease;
 }
 
 .mp-check.is-on {
@@ -761,18 +862,23 @@
   border-color: var(--mp-ink);
 }
 
+.mp-check.is-on.is-blue {
+  background: var(--mp-blue);
+  border-color: var(--mp-blue);
+}
+
 .mp-opacity-row {
   display: grid;
   grid-template-columns: auto 1fr 34px;
   align-items: center;
   gap: 8px;
-  padding: 3px 6px 5px 29px;
+  padding: 4px 8px 6px 36px;
   font-size: 11px;
   color: var(--mp-ink-3);
 }
 
 .mp-opacity-row.is-dim {
-  opacity: 0.48;
+  opacity: 0.45;
 }
 
 .mp-opacity-row input[type='range'] {
@@ -786,7 +892,7 @@
 .mp-opacity-row b {
   text-align: right;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 700;
   color: var(--mp-ink-2);
 }
 
@@ -795,48 +901,43 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--mp-rule-soft);
-  background: var(--mp-bg);
-  font-size: 11px;
-  color: var(--mp-ink-3);
-}
-
-.mp-basemap-switch {
-  display: inline-flex;
-  border: 1px solid var(--mp-rule);
-  border-radius: 2px;
-  overflow: hidden;
-  background: var(--mp-surface);
-}
-
-.mp-basemap-switch button {
-  height: 23px;
-  padding: 0 8px;
-  border: 0;
-  border-right: 1px solid var(--mp-rule-soft);
-  background: transparent;
+  padding: 9px 14px;
+  border-top: 1px solid var(--mp-line);
+  background: rgba(244, 246, 249, 0.65);
   font-size: 11px;
   font-weight: 500;
   color: var(--mp-ink-3);
 }
 
-.mp-basemap-switch button:last-child {
-  border-right: 0;
+.mp-basemap-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--mp-well);
+}
+
+.mp-basemap-switch button {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--mp-ink-3);
+  transition: background 150ms ease, color 150ms ease;
 }
 
 .mp-basemap-switch button.active {
-  background: var(--mp-ink);
-  color: var(--mp-surface);
+  background: #FFFFFF;
+  color: var(--mp-ink);
   font-weight: 600;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
 }
 
-@media (max-width: 1100px) {
-  .mp-shelter-card {
-    width: 248px;
-  }
-  .mp-legend-strip {
-    gap: 6px;
-    padding-right: 8px;
+@media (max-width: 1200px) {
+  .mp-shelter-card,
+  .mp-layer-panel {
+    left: 376px;
   }
 }
