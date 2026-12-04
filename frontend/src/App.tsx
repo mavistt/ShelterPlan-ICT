@@ -11,7 +11,9 @@ import { AgentDock } from './components/AgentDock'
 import { DemoDirectorBar, useDemoDirector } from './components/DemoDirector'
 import { useWorkspace, type WorkspaceMessage } from './state/workspace'
 import {
-  intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num, stripOptionPrefix,
+  BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt,
+  intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num,
+  pickCandidates, pickMostLoadedShelter, stripOptionPrefix,
 } from './utils/plan'
 
 const BASE_LAYERS = ['boundary', 'population_heatmap', 'shelter_capacity']
@@ -579,6 +581,51 @@ export default function App() {
     setEvidenceResultId,
   })
 
+  const quickStartRecovery = useCallback(async () => {
+    if (!region || !ready || director.active || flow.submitting || !shelters.length) return
+    const targetRegionId = region.region_id
+    const ws = useWorkspace.getState()
+    const wm = ws.walkMin
+    const dr = ws.demandRatio
+    const budget = BUDGET_PRESETS.find((b) => b.id === ws.budgetId)?.value ?? 6
+
+    ws.setPage('plan')
+    ws.setPlanTab('recover')
+
+    let damagedIds = ws.stressedShelterIds
+    if (!damagedIds.length) {
+      let rows = resultRows
+      if (!rows.length) {
+        const baseTurn = await flow.run(buildAssessPrompt(region.town, wm, dr), { fresh: true })
+        if (!baseTurn || baseTurn.status !== 'SUCCEEDED' || useWorkspace.getState().regionId !== targetRegionId) return
+        if (baseTurn.result_id) rows = await fetchResultRows(baseTurn.result_id)
+      }
+      const target = pickMostLoadedShelter(shelters, rows)
+      if (!target || useWorkspace.getState().regionId !== targetRegionId) return
+      damagedIds = [target.shelter_id]
+      useWorkspace.getState().setStressedShelterIds(damagedIds)
+      useWorkspace.getState().flyTo(target.lon, target.lat, target.shelter_id, 14.5, { pitch: 52, bearing: -20, duration: 900 })
+    }
+
+    const candidates = pickCandidates(shelters, damagedIds)
+    if (!candidates.length || useWorkspace.getState().regionId !== targetRegionId) return
+    useWorkspace.getState().setRecoveryPlan({
+      budget,
+      damagedIds: [...damagedIds],
+      candidates,
+      walkMin: wm,
+      demandRatio: dr,
+    })
+    const rTurn = await flow.run(
+      buildRecoveryPrompt(region.town, damagedIds, budget, candidates, wm, dr),
+      { fresh: true },
+    )
+    if (rTurn?.status === 'SUCCEEDED' && useWorkspace.getState().regionId === targetRegionId) {
+      useWorkspace.getState().setSelectedShelterId(null)
+      useWorkspace.getState().setPage('results')
+    }
+  }, [director.active, fetchResultRows, flow, ready, region, resultRows, shelters])
+
   const resetSession = useCallback(() => {
     const sid = useWorkspace.getState().sessionId ?? sessionId
     if (sid) void api.resetSession(sid).catch(() => {})
@@ -737,12 +784,14 @@ export default function App() {
 
         {page === 'results' && (
           <ResultsPage
+            region={region}
             shelters={shelters}
             layers={resultLayersQuery.data?.layers}
             onOpenEvidence={(rid) => {
               setEvidenceResultId(rid)
               setEvidenceOpen(true)
             }}
+            onQuickStartRecovery={ready && !director.active ? () => void quickStartRecovery() : undefined}
           />
         )}
 
