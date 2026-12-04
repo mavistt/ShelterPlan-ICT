@@ -370,7 +370,7 @@ function build3DBarOption(
         axisTick: { show: false },
         axisLabel: {
           show: true,
-          margin: isDense ? 14 : 12,
+          margin: isDense ? 22 : 13,
           interval: 0,
           textStyle: { color: INK_2, fontSize: isDense ? 10.5 : 11.5, fontWeight: 600, fontFamily: UI_FONT },
         },
@@ -406,11 +406,11 @@ function build3DBarOption(
         splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
       },
       grid3D: {
-        boxWidth: isDense ? 146 : isMedium ? 132 : 114,
-        boxDepth: isDense ? 56 : 58,
+        boxWidth: isDense ? 144 : isMedium ? 132 : 114,
+        boxDepth: isDense ? 54 : 58,
         boxHeight: isDense ? 66 : 70,
         top: -26,
-        bottom: 16,
+        bottom: 18,
         left: 0,
         right: 0,
         environment: 'none',
@@ -425,10 +425,10 @@ function build3DBarOption(
         },
         viewControl: {
           projection: 'perspective',
-          alpha: isDense ? 24 : 22,
-          beta: isDense ? 23 : isMedium ? 27 : 30,
-          distance: isDense ? 182 : isMedium ? 164 : 158,
-          center: [0, isDense ? -1 : -2, 0],
+          alpha: isDense ? 25 : 22,
+          beta: isDense ? 28 : isMedium ? 27 : 30,
+          distance: isDense ? 188 : isMedium ? 164 : 158,
+          center: [0, isDense ? -3 : -2, 0],
           minAlpha: 8,
           maxAlpha: 52,
           damping: 0.86,
@@ -1160,7 +1160,13 @@ function RecoveryResults({
               <div className="rp-proof-pill is-ring-pill">
                 <RadialProgressRing percent={ringPct} />
                 <div className="rp-proof-text">
-                  <span className="rp-proof-label">{recoveryRatio !== null ? '挽回受灾损失' : '恢复后覆盖率'}</span>
+                  <span className="rp-proof-label">
+                    {recoveryRatio !== null
+                      ? recoveryRatio > 1 + 1e-6
+                        ? '超额挽回损失'
+                        : '挽回受灾损失'
+                      : '恢复后覆盖率'}
+                  </span>
                   <strong className="rp-proof-val tone-pine num">
                     {ringDisplay !== null ? (
                       <>
