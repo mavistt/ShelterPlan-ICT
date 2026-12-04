@@ -1,0 +1,907 @@
+/* ==================== ROUND 4: visionOS Executive Data Visualization Styles (viz.css) ==================== */
+
+/* Shared Chart Card Mechanics */
+.vz-card {
+  padding: 16px 20px 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+}
+
+.vz-card > div {
+  min-width: 0;
+  width: 100%;
+}
+
+.vz-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.vz-card-head h3 {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 700;
+  color: var(--dx-ink, #111827);
+  letter-spacing: -0.01em;
+}
+
+.vz-card-head p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--dx-ink-3, #5A6474);
+}
+
+.vz-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--dx-line, rgba(15, 23, 42, 0.08));
+  font-size: 11px;
+  color: var(--dx-ink-3, #5A6474);
+}
+
+.vz-chart-host {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.vz-chart-host.is-interactive {
+  cursor: pointer;
+}
+
+.vz-baseline .rp-pill.tone-pine,
+.vz-diag .rp-pill.tone-pine,
+.vz-card .rp-pill.tone-pine {
+  background: var(--dx-pine-soft, rgba(14, 122, 101, 0.10));
+  color: var(--dx-pine-deep, #0A5E4D);
+}
+
+.vz-baseline .vz-tone-pine,
+.vz-diag .vz-tone-pine,
+.vz-card .vz-tone-pine {
+  color: var(--dx-pine, #0E7A65);
+}
+
+.vz-baseline .vz-tone-damage,
+.vz-diag .vz-tone-damage,
+.vz-card .vz-tone-damage {
+  color: var(--dx-vermilion, #D9472B);
+}
+
+.vz-baseline .vz-tone-ochre,
+.vz-diag .vz-tone-ochre,
+.vz-card .vz-tone-ochre {
+  color: var(--dx-ochre, #C28222);
+}
+
+/* Swatches & Legend Dots */
+.vz-swatches {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vz-swatches span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dx-ink-2, #334155);
+}
+
+.vz-swatches i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  flex: none;
+}
+
+.vz-swatches i.is-ghost {
+  background: rgba(148, 163, 184, 0.18);
+  border: 1.2px dashed #94A3B8;
+}
+
+/* Empty Chart Fallback */
+.vz-empty-note {
+  margin: 24px 0;
+  font-size: 12.5px;
+  color: var(--dx-ink-3, #5A6474);
+  text-align: center;
+}
+
+.vz-empty-chart-box {
+  flex: 1;
+  min-height: 140px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: var(--dx-radius-md, 12px);
+  background: var(--dx-surface-well, rgba(15, 23, 42, 0.04));
+  border: 1px dashed var(--dx-line-strong, rgba(15, 23, 42, 0.14));
+  color: var(--dx-ink-3, #5A6474);
+  font-size: 12.5px;
+  padding: 14px;
+  text-align: center;
+}
+
+.vz-empty-chart-box.is-compact {
+  min-height: 92px;
+}
+
+.vz-empty-chart-box p {
+  margin: 0;
+}
+
+/* ==================== 1. RegionalBaselineDashboard ==================== */
+.vz-baseline {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vz-baseline-hero {
+  padding: 18px 22px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background:
+    radial-gradient(520px 220px at 0% 0%, rgba(47, 107, 255, 0.075), transparent 68%),
+    radial-gradient(480px 220px at 100% 0%, rgba(14, 122, 101, 0.075), transparent 68%),
+    var(--dx-surface-strong, rgba(255, 255, 255, 0.92));
+}
+
+.vz-hero-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.vz-hero-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.vz-primary-cta {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--dx-radius-pill, 999px);
+  background: var(--dx-pine, #0E7A65);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.25),
+    0 3px 10px rgba(14, 122, 101, 0.26);
+  transition: background 0.16s var(--dx-ease), transform 0.14s var(--dx-ease), box-shadow 0.16s var(--dx-ease);
+}
+
+.vz-primary-cta:hover {
+  background: var(--dx-pine-deep, #0A5E4D);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.30),
+    0 6px 16px rgba(14, 122, 101, 0.30);
+}
+
+.vz-primary-cta:active {
+  transform: scale(0.98);
+}
+
+.vz-audit-chip {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid rgba(47, 107, 255, 0.22);
+  border-radius: var(--dx-radius-pill, 999px);
+  background: var(--dx-blue-soft, rgba(47, 107, 255, 0.08));
+  color: var(--dx-blue, #2F6BFF);
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background 0.16s var(--dx-ease), color 0.16s var(--dx-ease);
+}
+
+.vz-audit-chip:hover {
+  background: var(--dx-blue, #2F6BFF);
+  color: #FFFFFF;
+}
+
+.vz-hero-headline-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.vz-hero-titles h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--dx-ink, #111827);
+}
+
+.vz-hero-titles p {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dx-ink-2, #334155);
+}
+
+/* Inline Architectural KPI Strip */
+.vz-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vz-kpi-tile {
+  padding: 10px 13px;
+  border-radius: var(--dx-radius-md, 12px);
+  background: rgba(15, 23, 42, 0.032);
+  border: 1px solid rgba(15, 23, 42, 0.065);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.vz-kpi-tile.is-accent-pine {
+  background: rgba(14, 122, 101, 0.055);
+  border-color: rgba(14, 122, 101, 0.14);
+}
+
+.vz-kpi-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dx-ink-3, #5A6474);
+}
+
+.vz-kpi-val {
+  font-size: 24px;
+  line-height: 1.08;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--dx-ink, #111827);
+  white-space: nowrap;
+}
+
+.vz-kpi-val em {
+  font-style: normal;
+  font-size: 13px;
+  font-weight: 600;
+  margin-left: 3px;
+  opacity: 0.72;
+}
+
+.vz-kpi-sub {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--dx-ink-3, #5A6474);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 3-Chart Baseline Grid */
+.vz-baseline-grid {
+  display: grid;
+  grid-template-columns: 1.14fr 0.93fr 0.93fr;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.vz-baseline-chart {
+  min-height: 318px;
+}
+
+/* Optical Donut Center Readout */
+.vz-donut-wrap {
+  position: relative;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.vz-donut-center {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 0 28%;
+}
+
+.vz-donut-center strong {
+  font-size: 21px;
+  line-height: 1.05;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--dx-ink, #111827);
+}
+
+.vz-donut-center span {
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--dx-ink-3, #5A6474);
+  white-space: nowrap;
+}
+
+.vz-donut-center.is-tight strong {
+  font-size: 20px;
+}
+
+/* Tier Breakdown Legend (Chart B) */
+.vz-tier-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid var(--dx-line, rgba(15, 23, 42, 0.08));
+}
+
+.vz-tier-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.vz-tier-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--dx-ink-2, #334155);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vz-tier-name i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  flex: none;
+}
+
+.vz-tier-meta {
+  color: var(--dx-ink-3, #5A6474);
+  white-space: nowrap;
+}
+
+.vz-tier-cap {
+  font-weight: 700;
+  color: var(--dx-ink, #111827);
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* Insight Footer Strip (Chart C) */
+.vz-insight-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--dx-radius-sm, 8px);
+  background: rgba(14, 122, 101, 0.055);
+  border: 1px solid rgba(14, 122, 101, 0.14);
+}
+
+.vz-insight-badge {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: var(--dx-radius-pill, 999px);
+  background: rgba(14, 122, 101, 0.12);
+  color: var(--dx-pine-deep, #0A5E4D);
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vz-insight-box p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--dx-ink-2, #334155);
+}
+
+.vz-insight-box b {
+  color: var(--dx-ink, #111827);
+  font-weight: 700;
+}
+
+/* ==================== 2. DiagnosticVisualDashboard ==================== */
+.vz-diag {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vz-diag-hero {
+  padding: 18px 22px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vz-diag-head-grid {
+  display: grid;
+  grid-template-columns: 0.92fr 1.08fr;
+  gap: 16px;
+  align-items: center;
+}
+
+.vz-diag-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vz-diag-grid {
+  display: grid;
+  grid-template-columns: 0.88fr 1.12fr;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.vz-mini-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dx-line, rgba(15, 23, 42, 0.08));
+}
+
+.vz-mini-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: var(--dx-radius-sm, 8px);
+  background: rgba(15, 23, 42, 0.032);
+}
+
+.vz-mini-metric span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dx-ink-3, #5A6474);
+  white-space: nowrap;
+}
+
+.vz-mini-metric i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.vz-mini-metric strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--dx-ink, #111827);
+  white-space: nowrap;
+}
+
+/* Proportional Stacked Status Bar (Shared by Diagnostic & Structure) */
+.vz-status-strip-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 11px;
+  border-radius: var(--dx-radius-sm, 8px);
+  background: rgba(15, 23, 42, 0.032);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.vz-status-strip-block.is-compact {
+  padding: 7px 9px;
+  gap: 5px;
+}
+
+.vz-stacked-bar {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  gap: 1.5px;
+  background: rgba(15, 23, 42, 0.07);
+}
+
+.vz-stacked-bar span {
+  display: block;
+  height: 100%;
+  min-width: 4px;
+  transition: width 0.38s var(--dx-ease);
+}
+
+.vz-status-counts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11px;
+  color: var(--dx-ink-2, #334155);
+}
+
+.vz-status-counts.is-compact {
+  justify-content: flex-start;
+  gap: 4px 9px;
+  font-size: 10.5px;
+}
+
+.vz-status-counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.vz-status-counts i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.vz-status-counts b {
+  color: var(--dx-ink, #111827);
+  font-weight: 700;
+}
+
+/* ==================== 3. StrategyMechanismChart ==================== */
+.vz-slots-well {
+  margin-top: 6px;
+  padding: 9px 11px;
+  border-radius: var(--dx-radius-md, 12px);
+  background: rgba(15, 23, 42, 0.032);
+  border: 1px solid rgba(15, 23, 42, 0.065);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vz-slots-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--dx-ink-3, #5A6474);
+}
+
+.vz-slots-head strong {
+  font-weight: 700;
+  color: var(--dx-ink-2, #334155);
+}
+
+.vz-slot-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 7px;
+}
+
+.vz-slot-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--dx-ink-2, #334155);
+}
+
+.vz-slot-tag.is-mip {
+  color: var(--dx-pine-deep, #0A5E4D);
+}
+
+.vz-slot-track {
+  height: 20px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.06);
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  overflow: hidden;
+}
+
+.vz-slot-block {
+  height: 100%;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  min-width: 0;
+  transition: width 0.35s var(--dx-ease);
+}
+
+.vz-slot-block span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vz-slot-block.is-mip-0 {
+  background: var(--dx-pine, #0E7A65);
+  color: #FFFFFF;
+}
+
+.vz-slot-block.is-mip-1 {
+  background: #16987E;
+  color: #FFFFFF;
+}
+
+.vz-slot-block.is-greedy {
+  background: #64748B;
+  color: #FFFFFF;
+}
+
+.vz-slot-block.is-idle-soft {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--dx-ink-3, #5A6474);
+}
+
+.vz-slot-block.is-stranded {
+  background: repeating-linear-gradient(
+    -45deg,
+    rgba(217, 71, 43, 0.18),
+    rgba(217, 71, 43, 0.18) 3px,
+    rgba(217, 71, 43, 0.06) 3px,
+    rgba(217, 71, 43, 0.06) 6px
+  );
+  border: 1px dashed rgba(217, 71, 43, 0.50);
+  color: var(--dx-vermilion, #D9472B);
+}
+
+.vz-slot-stat {
+  font-size: 11px;
+  font-weight: 700;
+  text-align: right;
+  white-space: nowrap;
+  color: var(--dx-ink-3, #5A6474);
+}
+
+.vz-slot-stat.is-mip {
+  color: var(--dx-pine-deep, #0A5E4D);
+}
+
+.vz-strategy-conclusion {
+  margin: 0;
+  padding: 8px 11px;
+  border-radius: var(--dx-radius-md, 12px);
+  background: rgba(14, 122, 101, 0.065);
+  border: 1px solid rgba(14, 122, 101, 0.16);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--dx-ink, #111827);
+  line-height: 1.4;
+}
+
+.vz-strategy-conclusion.is-tie {
+  background: var(--dx-surface-well, rgba(15, 23, 42, 0.045));
+  border-color: var(--dx-line, rgba(15, 23, 42, 0.09));
+}
+
+.vz-strategy-conclusion b {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--dx-pine, #0E7A65);
+  margin: 0 2px;
+}
+
+.vz-strategy-conclusion span {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dx-ink-3, #5A6474);
+}
+
+/* ==================== 4. ShelterSystemStructureChart ==================== */
+.vz-structure-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vz-comp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11.5px;
+  color: var(--dx-ink-2, #334155);
+}
+
+.vz-comp-row span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.vz-comp-row i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  flex: none;
+}
+
+.vz-comp-row b {
+  font-weight: 700;
+  color: var(--dx-ink, #111827);
+}
+
+/* ==================== 5. ExpansionLeapChart ==================== */
+.vz-leap-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--dx-line, rgba(15, 23, 42, 0.08));
+}
+
+.vz-leap-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.vz-leap-summary strong {
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vz-jump-chips {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vz-jump-chip {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid rgba(15, 23, 42, 0.085);
+  border-radius: var(--dx-radius-sm, 8px);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--dx-ink, #111827);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  transition: background 0.16s var(--dx-ease), border-color 0.16s var(--dx-ease), transform 0.14s var(--dx-ease);
+}
+
+.vz-jump-chip:hover {
+  background: var(--dx-blue-soft, rgba(47, 107, 255, 0.08));
+  border-color: rgba(47, 107, 255, 0.30);
+  transform: translateY(-0.5px);
+}
+
+.vz-jump-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+
+.vz-jump-meta {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--dx-pine-deep, #0A5E4D);
+  white-space: nowrap;
+}
+
+.vz-jump-arrow {
+  flex: none;
+  color: var(--dx-blue, #2F6BFF);
+  opacity: 0.72;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.vz-jump-chip:hover .vz-jump-arrow {
+  opacity: 1;
+  transform: translate(1px, -1px);
+}
+
+/* ==================== Widescreen 1920x1080 Scaling ==================== */
+@media (min-width: 1680px) {
+  .vz-baseline,
+  .vz-diag {
+    gap: 18px;
+  }
+  .vz-baseline-grid,
+  .vz-diag-grid {
+    gap: 18px;
+  }
+  .vz-baseline-hero,
+  .vz-diag-hero {
+    padding: 22px 26px 20px;
+    gap: 14px;
+  }
+  .vz-hero-titles h1 {
+    font-size: 27px;
+  }
+  .vz-hero-titles p {
+    font-size: 14px;
+  }
+  .vz-kpi-val {
+    font-size: 28px;
+  }
+  .vz-card {
+    padding: 18px 22px 16px;
+    gap: 12px;
+  }
+  .vz-card-head h3 {
+    font-size: 16px;
+  }
+  .vz-card-head p {
+    font-size: 12px;
+  }
+  .vz-donut-center strong {
+    font-size: 23px;
+  }
+  .vz-donut-center.is-tight strong {
+    font-size: 21px;
+  }
+}
+
+/* ==================== Responsive Narrow Fallback ==================== */
+@media (max-width: 1180px) {
+  .vz-baseline-grid,
+  .vz-diag-grid,
+  .vz-diag-head-grid {
+    grid-template-columns: 1fr;
+  }
+  .vz-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

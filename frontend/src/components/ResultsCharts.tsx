@@ -1,0 +1,2237 @@
+import { useCallback, useEffect, useMemo, useRef } from 'react'
+import ReactECharts from 'echarts-for-react'
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Compass,
+  Layers,
+  MapPin,
+  Play,
+  ShieldCheck,
+  TrendingUp,
+} from 'lucide-react'
+import type {
+  AssignmentRow,
+  CoverageStat,
+  RegionMetadata,
+  ResultLayer,
+  ShelterRecord,
+  TurnEnvelope,
+} from '../api/types'
+import { intFmt, num, pct } from '../utils/plan'
+
+/* ==================== Design Tokens (1:1 match with --dx-* visionOS glass) ==================== */
+const UI_FONT = "-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', sans-serif"
+const NUM_FONT = "'Bahnschrift', 'DIN Alternate', 'SF Pro Display', 'Segoe UI', sans-serif"
+
+const INK = '#111827'
+const INK_2 = '#334155'
+const INK_3 = '#5A6474'
+const PINE = '#0E7A65'
+const PINE_LIGHT = '#16A085'
+const PINE_DEEP = '#0A5E4D'
+const VERMILION = '#D9472B'
+const BLUE = '#2F6BFF'
+const BLUE_LIGHT = '#5B8CFF'
+const SLATE_FULL = '#3A3F4A'
+const SLATE_MID = '#64748B'
+const SLATE_LIGHT = '#94A3B8'
+const SLATE_TRACK = '#CBD5E1'
+const OCHRE = '#C28222'
+const TEAL = '#0D9488'
+const HAIRLINE = 'rgba(15, 23, 42, 0.14)'
+const GRIDLINE = 'rgba(15, 23, 42, 0.065)'
+
+const TOOLTIP_CHROME = {
+  backgroundColor: 'rgba(255, 255, 255, 0.96)',
+  borderColor: HAIRLINE,
+  borderWidth: 1,
+  padding: [9, 12],
+  extraCssText: 'box-shadow:0 10px 28px rgba(15,23,42,0.13);border-radius:12px;backdrop-filter:blur(12px);',
+  textStyle: { color: INK, fontSize: 12, fontFamily: UI_FONT, lineHeight: 19 },
+} as const
+
+const dec1Fmt = new Intl.NumberFormat('zh-CN', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+})
+
+/* ==================== Exported Types ==================== */
+export type RegionalBaselineDashboardProps = {
+  region: RegionMetadata
+  shelters: ShelterRecord[]
+  walkMin: number
+  demandRatio: number
+  onStartRecovery?: () => void
+  onGoPlan?: () => void
+  onLocateShelter?: (s: ShelterRecord) => void
+}
+
+export type DiagnosticVisualDashboardProps = {
+  turn: TurnEnvelope
+  isStress: boolean
+  shelters: ShelterRecord[]
+  layers?: ResultLayer[]
+  conditionsLabel: string
+  onOpenEvidence: (rid: string | null) => void
+  onStartRecovery?: () => void
+  onGoPlan?: () => void
+  onLocateShelter?: (s: ShelterRecord) => void
+}
+
+export type StrategyOptionCost = {
+  name: string
+  cost: number
+  gain: number
+}
+
+export type StrategyMechanismChartProps = {
+  mipGain: number
+  greedyGain: number
+  greedyAvailable?: boolean
+  budget: number | null
+  mipCost: number | null
+  greedyCost: number | null
+  mipSelectedNames: string[]
+  greedySelectedNames: string[]
+  mipOptionCosts?: StrategyOptionCost[]
+  greedyOptionCosts?: StrategyOptionCost[]
+}
+
+export type ShelterSystemStructureChartProps = {
+  baselineServed: number
+  damagedServed: number
+  recoveredServed: number
+  recoveryRatio?: number | null
+  layers?: ResultLayer[]
+  shelters: ShelterRecord[]
+  damagedIds: string[]
+  expandedIds: string[]
+}
+
+export type ExpansionLeapItem = {
+  id: string
+  name: string
+  baseCap: number
+  addedCap: number
+  cost: number
+  shelter?: ShelterRecord
+}
+
+export type ExpansionLeapChartProps = {
+  selected: ExpansionLeapItem[]
+  unselectedCandidates?: ExpansionLeapItem[]
+  totalCost: number | null
+  budget: number | null
+  onLocateShelter: (id: string) => void
+}
+
+/* ==================== Formatting & Label Helpers ==================== */
+function formatWanPeople(n: number): string {
+  if (!Number.isFinite(n)) return '—'
+  if (n >= 10_000) return `${dec1Fmt.format(n / 10_000)} 万`
+  return intFmt.format(Math.round(n))
+}
+
+export function compactLabel(name: string, maxLen = 7): string {
+  const raw = (name ?? '').trim()
+  if (!raw || /^zs_[a-z0-9]+$/i.test(raw)) return '避难场所'
+  const cleaned = raw
+    .replace(/^广东省/, '')
+    .replace(/^中山市/, '')
+    .replace(/^石岐街道|^石岐区|^东区街道|^东区|^小榄镇/, '')
+    .replace(/室内应急避护场所$|应急避难场所$|应急避护场所$|避护中心$/, '')
+    .replace(/华侨中学初中部/, '华侨初中')
+    .replace(/华侨中学高中部/, '华侨高中')
+    .replace(/孙中山纪念堂前广场/, '纪念堂广场')
+    .replace(/^石岐(第一城小学|张溪郑二小学|厚兴郑伟权学校)/, '$1')
+    .replace(/^中山石岐/, '')
+    .trim()
+  const base = cleaned || raw
+  return base.length > maxLen ? `${base.slice(0, maxLen - 1)}…` : base
+}
+
+function niceAxisMax(rawMax: number, splits = 3): { max: number; interval: number } {
+  const target = Math.max(rawMax * 1.12, splits)
+  const roughStep = target / splits
+  const mag = Math.pow(10, Math.floor(Math.log10(roughStep)))
+  const norm = roughStep / mag
+  const niceNorm = norm <= 1 ? 1 : norm <= 1.5 ? 1.5 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 3 ? 3 : norm <= 5 ? 5 : 10
+  const interval = niceNorm * mag
+  return { max: interval * splits, interval }
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+type ShelterTier = 'large' | 'medium' | 'small'
+
+function classifyTier(capacity: number): ShelterTier {
+  if (capacity >= 2000) return 'large'
+  if (capacity >= 500) return 'medium'
+  return 'small'
+}
+
+type UtilBucket = 'expanded' | 'full' | 'high' | 'spare' | 'disabled'
+
+function pickUtilizationRows(layers: ResultLayer[] | undefined, preferredOrder: string[]): AssignmentRow[] {
+  if (!layers?.length) return []
+  for (const id of preferredOrder) {
+    const found = layers.find((l) => l.layer_id === id && l.rows && l.rows.length > 0)
+    if (found?.rows) return found.rows
+  }
+  const fallback = layers.find((l) => l.rows && l.rows.length > 0)
+  return fallback?.rows ?? []
+}
+
+/* ==================== Responsive ECharts Wrapper ==================== */
+type EChartInstance = {
+  resize: (opts?: { width?: number | 'auto'; height?: number | 'auto' }) => void
+  getZr?: () => { refresh?: () => void }
+}
+
+function ResponsiveEChart({
+  option,
+  height,
+  className,
+  onClick,
+}: {
+  option: Record<string, unknown>
+  height: number | string
+  className?: string
+  onClick?: (params: Record<string, unknown>) => void
+}) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const instRef = useRef<EChartInstance | null>(null)
+  const onClickRef = useRef(onClick)
+  onClickRef.current = onClick
+
+  const onEvents = useMemo(
+    () => (onClick
+      ? {
+          click: (params: Record<string, unknown>) => {
+            onClickRef.current?.(params)
+          },
+        }
+      : undefined),
+    // Depend only on boolean presence so echarts-for-react never churns bindings
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [Boolean(onClick)],
+  )
+
+  useEffect(() => {
+    const el = hostRef.current
+    if (!el) return
+    let rafId = 0
+    let timerId = 0
+    const flushResize = () => {
+      try {
+        const w = el.clientWidth
+        const h = el.clientHeight
+        if (w > 0 && h > 0) {
+          instRef.current?.resize({ width: w, height: h })
+        } else {
+          instRef.current?.resize({ width: 'auto', height: 'auto' })
+        }
+      } catch {
+        // ignore disposed chart during unmount
+      }
+    }
+    const scheduleResize = () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
+      if (timerId) window.clearTimeout(timerId)
+      rafId = window.requestAnimationFrame(flushResize)
+      timerId = window.setTimeout(flushResize, 150)
+    }
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null
+    ro?.observe(el)
+    window.addEventListener('resize', scheduleResize)
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
+      if (timerId) window.clearTimeout(timerId)
+      ro?.disconnect()
+      window.removeEventListener('resize', scheduleResize)
+    }
+  }, [])
+
+  const handleReady = useCallback((instance: EChartInstance) => {
+    instRef.current = instance
+    if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+      window.requestAnimationFrame(() => {
+        try {
+          const el = hostRef.current
+          if (el && el.clientWidth > 0 && el.clientHeight > 0) {
+            instance.resize({ width: el.clientWidth, height: el.clientHeight })
+          } else {
+            instance.resize({ width: 'auto', height: 'auto' })
+          }
+        } catch {
+          // noop
+        }
+      })
+    }
+  }, [])
+
+  return (
+    <div
+      ref={hostRef}
+      className={`vz-chart-host ${onClick ? 'is-interactive' : ''} ${className ?? ''}`}
+      style={{ height }}
+    >
+      <ReactECharts
+        option={option}
+        style={{ width: '100%', height: '100%' }}
+        notMerge
+        onEvents={onEvents}
+        onChartReady={handleReady}
+      />
+    </div>
+  )
+}
+
+/* ==================== 1. RegionalBaselineDashboard ==================== */
+export function RegionalBaselineDashboard({
+  region,
+  shelters,
+  walkMin,
+  demandRatio,
+  onStartRecovery,
+  onGoPlan,
+  onLocateShelter,
+}: RegionalBaselineDashboardProps) {
+  const sortedShelters = useMemo(
+    () => [...shelters].sort((a, b) => b.capacity - a.capacity),
+    [shelters],
+  )
+
+  const totalCapacity = useMemo(
+    () => sortedShelters.reduce((sum, s) => sum + Math.max(0, s.capacity), 0),
+    [sortedShelters],
+  )
+
+  const tierStats = useMemo(() => {
+    const buckets: Record<ShelterTier, { count: number; capacity: number }> = {
+      large: { count: 0, capacity: 0 },
+      medium: { count: 0, capacity: 0 },
+      small: { count: 0, capacity: 0 },
+    }
+    for (const s of sortedShelters) {
+      const cap = Math.max(0, s.capacity)
+      const tier = classifyTier(cap)
+      buckets[tier].count += 1
+      buckets[tier].capacity += cap
+    }
+    return buckets
+  }, [sortedShelters])
+
+  const top3Capacity = useMemo(
+    () => sortedShelters.slice(0, 3).reduce((sum, s) => sum + Math.max(0, s.capacity), 0),
+    [sortedShelters],
+  )
+  const top8 = useMemo(() => sortedShelters.slice(0, 8), [sortedShelters])
+  const top8Capacity = useMemo(
+    () => top8.reduce((sum, s) => sum + Math.max(0, s.capacity), 0),
+    [top8],
+  )
+  const top3SharePct = totalCapacity > 0 ? (top3Capacity / totalCapacity) * 100 : 0
+  const top8SharePct = totalCapacity > 0 ? (top8Capacity / totalCapacity) * 100 : 0
+  const shelterCount = shelters.length > 0 ? shelters.length : region.shelters
+  const avgCapacity = shelterCount > 0 ? Math.round(totalCapacity / shelterCount) : 0
+
+  const coverageThresholds = useMemo<CoverageStat[]>(() => {
+    const entries = Object.values(region.coverage ?? {})
+      .filter((c): c is CoverageStat => Boolean(c && Number.isFinite(c.threshold_min) && Number.isFinite(c.population_share)))
+      .sort((a, b) => a.threshold_min - b.threshold_min)
+    return entries
+  }, [region.coverage])
+
+  const useWalkCurve = coverageThresholds.length >= 2
+  const activeCoverage = useMemo(
+    () => coverageThresholds.find((c) => c.threshold_min === walkMin) ?? coverageThresholds[0] ?? null,
+    [coverageThresholds, walkMin],
+  )
+
+  const scenarioDemand = Math.round((region.population_estimate || 0) * demandRatio)
+  const isDisabledRegion = region.enabled === false
+
+  // Stable serialization keys so parent re-renders never reset ECharts animations
+  const top8Key = top8.map((s) => `${s.shelter_id}:${s.capacity}:${s.name}`).join('|')
+  const tierKey = `${tierStats.large.count}:${tierStats.large.capacity}|${tierStats.medium.count}:${tierStats.medium.capacity}|${tierStats.small.count}:${tierStats.small.capacity}|${totalCapacity}`
+  const curveKey = useWalkCurve
+    ? `walk:${walkMin}|${coverageThresholds.map((c) => `${c.threshold_min}:${c.population_share.toFixed(4)}:${c.covered_nodes}`).join('|')}`
+    : `pareto:${sortedShelters.map((s) => `${s.shelter_id}:${s.capacity}`).join('|')}`
+
+  // Chart A: Top-8 Capacity Hub Horizontal Gradient Bar
+  const top8Reversed = useMemo(() => [...top8].reverse(), [top8])
+  const top8Option = useMemo(() => {
+    const labels = top8Reversed.map((s) => compactLabel(s.name, 7))
+    const maxCap = Math.max(...top8Reversed.map((s) => s.capacity), 1)
+    return {
+      animationDuration: 520,
+      animationEasing: 'cubicOut',
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(47, 107, 255, 0.05)' } },
+        formatter: (params: Array<{ dataIndex: number }>) => {
+          const idx = params[0]?.dataIndex
+          const s = idx !== undefined ? top8Reversed[idx] : undefined
+          if (!s) return ''
+          const share = totalCapacity > 0 ? ((s.capacity / totalCapacity) * 100).toFixed(1) : '0.0'
+          const areaLine = s.area_sqm ? `<br/>占地面积：<b style="font-family:${NUM_FONT}">${intFmt.format(Math.round(s.area_sqm))}</b> m²` : ''
+          return `<strong>${escapeHtml(s.name)}</strong><br/>有效容量：<b style="font-family:${NUM_FONT};color:${BLUE}">${intFmt.format(s.capacity)}</b> 人（占全区 ${share}%）${areaLine}<br/><span style="color:${INK_3};font-size:11px">点击柱条在 3D 地图定位</span>`
+        },
+      },
+      grid: { left: 6, right: 64, top: 8, bottom: 18, containLabel: true },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: Math.ceil((maxCap * 1.08) / 500) * 500,
+        splitNumber: 3,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10.5,
+          fontFamily: NUM_FONT,
+          formatter: (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}k` : String(v)),
+        },
+      },
+      yAxis: {
+        type: 'category',
+        data: labels,
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: HAIRLINE } },
+        axisLabel: {
+          color: INK_2,
+          fontSize: 11.5,
+          fontWeight: 600,
+          fontFamily: UI_FONT,
+        },
+      },
+      series: [{
+        type: 'bar',
+        barWidth: 14,
+        cursor: onLocateShelter ? 'pointer' : 'default',
+        data: top8Reversed.map((s) => {
+          const tier = classifyTier(s.capacity)
+          const stops = tier === 'large'
+            ? [{ offset: 0, color: BLUE }, { offset: 1, color: BLUE_LIGHT }]
+            : tier === 'medium'
+              ? [{ offset: 0, color: PINE }, { offset: 1, color: PINE_LIGHT }]
+              : [{ offset: 0, color: SLATE_MID }, { offset: 1, color: SLATE_LIGHT }]
+          return {
+            value: s.capacity,
+            shelterId: s.shelter_id,
+            itemStyle: {
+              color: { type: 'linear', x: 0, y: 0, x2: 1, y2: 0, colorStops: stops },
+              borderRadius: [0, 5, 5, 0],
+            },
+          }
+        }),
+        label: {
+          show: true,
+          position: 'right',
+          distance: 7,
+          color: INK,
+          fontSize: 11.5,
+          fontWeight: 700,
+          fontFamily: NUM_FONT,
+          formatter: (p: { value: number }) => `${intFmt.format(p.value)} 人`,
+        },
+      }],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [top8Key, totalCapacity, Boolean(onLocateShelter)])
+
+  const handleTop8Click = useCallback(
+    (params: Record<string, unknown>) => {
+      if (!onLocateShelter) return
+      const idx = typeof params.dataIndex === 'number' ? params.dataIndex : -1
+      const target = top8Reversed[idx]
+      if (target) onLocateShelter(target)
+    },
+    [onLocateShelter, top8Reversed],
+  )
+
+  // Chart B: Dual-Ring Capacity Tier & Scale Structure (Inner: Count Share, Outer: Capacity Share)
+  const tierOption = useMemo(() => {
+    const countData = [
+      { name: '大型枢纽', value: tierStats.large.count, itemStyle: { color: BLUE } },
+      { name: '中型场所', value: tierStats.medium.count, itemStyle: { color: PINE } },
+      { name: '社区微点', value: tierStats.small.count, itemStyle: { color: SLATE_LIGHT } },
+    ].filter((d) => d.value > 0)
+
+    const capData = [
+      { name: '大型枢纽', value: tierStats.large.capacity, itemStyle: { color: BLUE } },
+      { name: '中型场所', value: tierStats.medium.capacity, itemStyle: { color: PINE } },
+      { name: '社区微点', value: tierStats.small.capacity, itemStyle: { color: SLATE_TRACK } },
+    ].filter((d) => d.value > 0)
+
+    return {
+      animationDuration: 540,
+      animationEasing: 'cubicOut',
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'item',
+        formatter: (p: { seriesName: string; name: string; value: number; percent: number }) => {
+          const unit = p.seriesName === '场所数量' ? '处' : '人'
+          return `<strong>${p.name}</strong><br/>${p.seriesName}：<b style="font-family:${NUM_FONT}">${intFmt.format(p.value)}</b> ${unit}（<b>${p.percent.toFixed(1)}%</b>）`
+        },
+      },
+      series: [
+        {
+          name: '场所数量',
+          type: 'pie',
+          radius: ['46%', '58%'],
+          center: ['50%', '50%'],
+          avoidLabelOverlap: true,
+          itemStyle: { borderColor: '#FFFFFF', borderWidth: 2, borderRadius: 3 },
+          label: { show: false },
+          labelLine: { show: false },
+          emphasis: { scale: true, scaleSize: 4 },
+          data: countData,
+        },
+        {
+          name: '容纳人数',
+          type: 'pie',
+          radius: ['66%', '84%'],
+          center: ['50%', '50%'],
+          avoidLabelOverlap: true,
+          itemStyle: { borderColor: '#FFFFFF', borderWidth: 2.2, borderRadius: 5 },
+          label: { show: false },
+          labelLine: { show: false },
+          emphasis: { scale: true, scaleSize: 5 },
+          data: capData,
+        },
+      ],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tierKey])
+
+  // Chart C: Multi-Threshold Walking Reachability Area Curve OR Capacity Pareto Cumulative Curve
+  const curveOption = useMemo(() => {
+    if (useWalkCurve) {
+      const labels = coverageThresholds.map((c) => `${c.threshold_min}分钟`)
+      const values = coverageThresholds.map((c) => Number((c.population_share * 100).toFixed(1)))
+      const maxVal = Math.max(...values, 10)
+      const yMax = Math.min(100, Math.ceil((maxVal + 14) / 10) * 10)
+      const activeIdx = coverageThresholds.findIndex((c) => c.threshold_min === walkMin)
+
+      return {
+        animationDuration: 540,
+        animationEasing: 'cubicOut',
+        tooltip: {
+          ...TOOLTIP_CHROME,
+          trigger: 'axis',
+          axisPointer: { type: 'line', lineStyle: { color: 'rgba(47, 107, 255, 0.35)', type: 'dashed' } },
+          formatter: (params: Array<{ dataIndex: number }>) => {
+            const idx = params[0]?.dataIndex
+            const c = idx !== undefined ? coverageThresholds[idx] : undefined
+            if (!c) return ''
+            return `<strong>步行 ${c.threshold_min} 分钟可达阈值</strong><br/>候选可达人口比例：<b style="font-family:${NUM_FONT};color:${BLUE}">${(c.population_share * 100).toFixed(1)}%</b><br/>可达人口：<b style="font-family:${NUM_FONT}">${formatWanPeople(c.population_with_candidate)}</b> 人<br/>覆盖网格：<b style="font-family:${NUM_FONT}">${intFmt.format(c.covered_nodes)}</b> / ${intFmt.format(c.demand_nodes)} 个`
+          },
+        },
+        grid: { left: 8, right: 16, top: 34, bottom: 10, containLabel: true },
+        xAxis: {
+          type: 'category',
+          boundaryGap: true,
+          data: labels,
+          axisLine: { lineStyle: { color: HAIRLINE } },
+          axisTick: { show: false },
+          axisLabel: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT },
+        },
+        yAxis: {
+          type: 'value',
+          min: 0,
+          max: yMax,
+          splitNumber: 3,
+          axisLine: { show: false },
+          axisTick: { show: false },
+          splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+          axisLabel: {
+            color: INK_3,
+            fontSize: 10.5,
+            fontFamily: NUM_FONT,
+            formatter: (v: number) => `${v}%`,
+          },
+        },
+        series: [{
+          type: 'line',
+          smooth: 0.34,
+          symbol: 'circle',
+          symbolSize: 8,
+          lineStyle: { width: 2.6, color: BLUE },
+          areaStyle: {
+            color: {
+              type: 'linear',
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color: 'rgba(47, 107, 255, 0.24)' },
+                { offset: 1, color: 'rgba(47, 107, 255, 0.01)' },
+              ],
+            },
+          },
+          markLine: activeIdx >= 0
+            ? {
+                silent: true,
+                symbol: 'none',
+                lineStyle: { color: 'rgba(14, 122, 101, 0.45)', type: 'dashed', width: 1.3 },
+                label: { show: false },
+                data: [{ xAxis: labels[activeIdx] }],
+              }
+            : undefined,
+          data: values.map((val, idx) => {
+            const isCurrent = idx === activeIdx
+            return {
+              value: val,
+              symbolSize: isCurrent ? 11 : 7,
+              itemStyle: {
+                color: isCurrent ? PINE : BLUE,
+                borderColor: '#FFFFFF',
+                borderWidth: 2,
+                shadowColor: isCurrent ? 'rgba(14, 122, 101, 0.38)' : 'rgba(47, 107, 255, 0.26)',
+                shadowBlur: isCurrent ? 10 : 5,
+              },
+              label: isCurrent
+                ? {
+                    show: true,
+                    position: 'top',
+                    distance: 9,
+                    formatter: `当前 ${val.toFixed(1)}%`,
+                    color: PINE_DEEP,
+                    fontSize: 11.5,
+                    fontWeight: 700,
+                    fontFamily: NUM_FONT,
+                    backgroundColor: 'rgba(236, 250, 246, 0.96)',
+                    borderColor: 'rgba(14, 122, 101, 0.28)',
+                    borderWidth: 1,
+                    borderRadius: 6,
+                    padding: [3, 7],
+                  }
+                : {
+                    show: true,
+                    position: 'top',
+                    distance: 7,
+                    formatter: `${val.toFixed(1)}%`,
+                    color: INK,
+                    fontSize: 11,
+                    fontWeight: 700,
+                    fontFamily: NUM_FONT,
+                  },
+            }
+          }),
+        }],
+      }
+    }
+
+    // Fallback: Real Pareto Cumulative Capacity Concentration Curve across all shelters sorted descending
+    let running = 0
+    const paretoPoints = sortedShelters.map((s, idx) => {
+      running += Math.max(0, s.capacity)
+      const cumPct = totalCapacity > 0 ? Number(((running / totalCapacity) * 100).toFixed(1)) : 0
+      return {
+        rank: idx + 1,
+        label: `前${idx + 1}`,
+        name: s.name,
+        cap: s.capacity,
+        cumPct,
+      }
+    })
+
+    return {
+      animationDuration: 540,
+      animationEasing: 'cubicOut',
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'axis',
+        axisPointer: { type: 'line', lineStyle: { color: 'rgba(14, 122, 101, 0.35)', type: 'dashed' } },
+        formatter: (params: Array<{ dataIndex: number }>) => {
+          const idx = params[0]?.dataIndex
+          const pt = idx !== undefined ? paretoPoints[idx] : undefined
+          if (!pt) return ''
+          return `<strong>第 ${pt.rank} 位 · ${escapeHtml(pt.name)}</strong><br/>单点容量：<b style="font-family:${NUM_FONT}">${intFmt.format(pt.cap)}</b> 人<br/>前 ${pt.rank} 处累计占比：<b style="font-family:${NUM_FONT};color:${PINE}">${pt.cumPct.toFixed(1)}%</b>`
+        },
+      },
+      grid: { left: 8, right: 18, top: 26, bottom: 12, containLabel: true },
+      xAxis: {
+        type: 'category',
+        boundaryGap: false,
+        data: paretoPoints.map((p) => p.label),
+        axisLine: { lineStyle: { color: HAIRLINE } },
+        axisTick: { show: false },
+        axisLabel: { color: INK_3, fontSize: 10.5, fontFamily: NUM_FONT },
+      },
+      yAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        splitNumber: 4,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10.5,
+          fontFamily: NUM_FONT,
+          formatter: (v: number) => `${v}%`,
+        },
+      },
+      series: [{
+        type: 'line',
+        smooth: 0.3,
+        symbol: 'circle',
+        symbolSize: 6,
+        lineStyle: { width: 2.5, color: PINE },
+        areaStyle: {
+          color: {
+            type: 'linear',
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: 'rgba(14, 122, 101, 0.22)' },
+              { offset: 1, color: 'rgba(14, 122, 101, 0.01)' },
+            ],
+          },
+        },
+        data: paretoPoints.map((pt, idx) => {
+          const highlight = idx === Math.min(2, paretoPoints.length - 1)
+          return {
+            value: pt.cumPct,
+            symbolSize: highlight ? 10 : 5,
+            itemStyle: {
+              color: highlight ? PINE : PINE_LIGHT,
+              borderColor: '#FFFFFF',
+              borderWidth: highlight ? 2 : 1,
+            },
+            label: highlight
+              ? {
+                  show: true,
+                  position: 'top',
+                  distance: 6,
+                  formatter: `前${pt.rank}处 ${pt.cumPct.toFixed(1)}%`,
+                  color: PINE_DEEP,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  fontFamily: NUM_FONT,
+                }
+              : { show: false },
+          }
+        }),
+      }],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [curveKey])
+
+  const largeCapShare = totalCapacity > 0 ? (tierStats.large.capacity / totalCapacity) * 100 : 0
+  const largeCountShare = shelterCount > 0 ? (tierStats.large.count / shelterCount) * 100 : 0
+  const midCapShare = totalCapacity > 0 ? (tierStats.medium.capacity / totalCapacity) * 100 : 0
+  const midCountShare = shelterCount > 0 ? (tierStats.medium.count / shelterCount) * 100 : 0
+  const smallCapShare = totalCapacity > 0 ? (tierStats.small.capacity / totalCapacity) * 100 : 0
+  const smallCountShare = shelterCount > 0 ? (tierStats.small.count / shelterCount) * 100 : 0
+
+  const centerReadoutPct = tierStats.large.count > 0
+    ? largeCapShare
+    : tierStats.medium.count > 0
+      ? midCapShare
+      : smallCapShare
+  const centerReadoutLabel = tierStats.large.count > 0
+    ? '大型枢纽占比'
+    : tierStats.medium.count > 0
+      ? '中型场所占比'
+      : '社区微点占比'
+
+  return (
+    <div className="vz-baseline" aria-label={`${region.town}区域避难体系基线画像`}>
+      {/* Top Readiness Header Card */}
+      <section className="rp-card vz-baseline-hero">
+        <div className="vz-hero-top">
+          <div className="rp-pills-left">
+            <span className="rp-pill tone-blue">
+              <Compass size={12} />
+              区域避难体系基线画像
+            </span>
+            <span className="rp-pill">{region.town}</span>
+            <span className="rp-pill num">{walkMin} 分钟步行 · {Math.round(demandRatio * 100)}% 需求</span>
+            {isDisabledRegion && (
+              <span className="rp-pill tone-damage">
+                <i aria-hidden="true" />
+                数据核验中 · 暂不支持规划
+              </span>
+            )}
+          </div>
+
+          <div className="vz-hero-actions">
+            {onGoPlan && (
+              <button type="button" className="rp-back-btn" onClick={onGoPlan}>
+                <ArrowLeft size={13} /> 返回沙盘
+              </button>
+            )}
+            {onStartRecovery && !isDisabledRegion && (
+              <button type="button" className="vz-primary-cta" onClick={onStartRecovery}>
+                <Play size={13} fill="currentColor" />
+                一键运行灾后恢复演示
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="vz-hero-headline-row">
+          <div className="vz-hero-titles">
+            <h1>{region.town} 应急避难空间基线</h1>
+            <p>
+              {totalCapacity > 0 && sortedShelters.length >= 3
+                ? `全区纳入 ${intFmt.format(shelterCount)} 处有效避难场所，总容量 ${intFmt.format(totalCapacity)} 人；前 3 大枢纽集中承载 ${dec1Fmt.format(top3SharePct)}% 容量，任一枢纽停用都将造成显著供需冲击。`
+                : `已加载 ${region.town} 真实空间底图与 ${intFmt.format(shelterCount)} 处避难场所容量数据，可一键发起受灾推演与恢复规划。`}
+            </p>
+          </div>
+        </div>
+
+        <div className="vz-kpi-strip" aria-label="区域基线关键指标">
+          <div className="vz-kpi-tile">
+            <span className="vz-kpi-label">避难场所数</span>
+            <strong className="vz-kpi-val num">
+              {intFmt.format(shelterCount)}
+              <em>处</em>
+            </strong>
+            <span className="vz-kpi-sub">
+              大型 {tierStats.large.count} · 中型 {tierStats.medium.count} · 微点 {tierStats.small.count}
+            </span>
+          </div>
+
+          <div className="vz-kpi-tile is-accent-pine">
+            <span className="vz-kpi-label">总有效容量</span>
+            <strong className="vz-kpi-val num vz-tone-pine">
+              {intFmt.format(totalCapacity)}
+              <em>人</em>
+            </strong>
+            <span className="vz-kpi-sub num">单点均值 {intFmt.format(avgCapacity)} 人</span>
+          </div>
+
+          <div className="vz-kpi-tile">
+            <span className="vz-kpi-label">辖区估算人口</span>
+            <strong className="vz-kpi-val num">
+              {formatWanPeople(region.population_estimate)}
+              <em>人</em>
+            </strong>
+            <span className="vz-kpi-sub num">
+              {Math.round(demandRatio * 100)}% 避难需求约 {formatWanPeople(scenarioDemand)} 人
+            </span>
+          </div>
+
+          <div className="vz-kpi-tile">
+            <span className="vz-kpi-label">100m 需求网格</span>
+            <strong className="vz-kpi-val num">
+              {intFmt.format(region.demand_nodes)}
+              <em>个</em>
+            </strong>
+            <span className="vz-kpi-sub num">
+              {activeCoverage
+                ? `${activeCoverage.threshold_min}分钟候选可达 ${(activeCoverage.population_share * 100).toFixed(1)}%`
+                : `可达 OD ${formatWanPeople(region.reachable_pairs)} 条`}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* 3-Chart Regional Baseline Bento */}
+      <div className="vz-baseline-grid">
+        {/* Chart A: Top-8 Capacity Hub Distribution */}
+        <section className="rp-card vz-card vz-baseline-chart" aria-label="避难容量 Top-8 枢纽分布">
+          <div className="vz-card-head">
+            <div>
+              <h3>避难容量 Top-{Math.min(8, top8.length || 8)} 枢纽分布</h3>
+              <p>按有效容量降序 · 头部枢纽承载全区主力安置</p>
+            </div>
+            {onLocateShelter && top8.length > 0 && (
+              <span className="rp-pill tone-blue">
+                <MapPin size={11} /> 点击定位
+              </span>
+            )}
+          </div>
+
+          {top8.length > 0 ? (
+            <ResponsiveEChart
+              option={top8Option}
+              height={236}
+              onClick={onLocateShelter ? handleTop8Click : undefined}
+            />
+          ) : (
+            <p className="vz-empty-note">当前区域暂无避难场所容量明细。</p>
+          )}
+
+          <div className="vz-card-foot">
+            <div className="vz-swatches">
+              <span><i style={{ background: BLUE }} />大型 ≥2,000</span>
+              <span><i style={{ background: PINE }} />中型 500–1,999</span>
+              <span><i style={{ background: SLATE_MID }} />微点 &lt;500</span>
+            </div>
+            <span className="num">前 {top8.length} 处占 {dec1Fmt.format(top8SharePct)}%</span>
+          </div>
+        </section>
+
+        {/* Chart B: Dual-Ring Capacity Tier & Scale Structure */}
+        <section className="rp-card vz-card vz-baseline-chart" aria-label="容量等级与规模结构">
+          <div className="vz-card-head">
+            <div>
+              <h3>容量等级与规模结构</h3>
+              <p>内环：场所数量占比 · 外环：容纳人数占比</p>
+            </div>
+            <span className="rp-pill num">双环结构</span>
+          </div>
+
+          {totalCapacity > 0 ? (
+            <div className="vz-donut-wrap">
+              <ResponsiveEChart option={tierOption} height={180} />
+              <div className="vz-donut-center" aria-hidden="true">
+                <strong className="num">{dec1Fmt.format(centerReadoutPct)}%</strong>
+                <span>{centerReadoutLabel}</span>
+              </div>
+            </div>
+          ) : (
+            <p className="vz-empty-note">暂无场所规模分级数据。</p>
+          )}
+
+          <div className="vz-tier-legend">
+            <div className="vz-tier-row">
+              <span className="vz-tier-name"><i style={{ background: BLUE }} />大型枢纽 ≥2,000人</span>
+              <span className="vz-tier-meta num">{tierStats.large.count} 处 ({largeCountShare.toFixed(0)}%)</span>
+              <strong className="vz-tier-cap num">{intFmt.format(tierStats.large.capacity)} 人 ({largeCapShare.toFixed(1)}%)</strong>
+            </div>
+            <div className="vz-tier-row">
+              <span className="vz-tier-name"><i style={{ background: PINE }} />中型场所 500–1,999人</span>
+              <span className="vz-tier-meta num">{tierStats.medium.count} 处 ({midCountShare.toFixed(0)}%)</span>
+              <strong className="vz-tier-cap num">{intFmt.format(tierStats.medium.capacity)} 人 ({midCapShare.toFixed(1)}%)</strong>
+            </div>
+            <div className="vz-tier-row">
+              <span className="vz-tier-name"><i style={{ background: SLATE_LIGHT }} />社区微点 &lt;500人</span>
+              <span className="vz-tier-meta num">{tierStats.small.count} 处 ({smallCountShare.toFixed(0)}%)</span>
+              <strong className="vz-tier-cap num">{intFmt.format(tierStats.small.capacity)} 人 ({smallCapShare.toFixed(1)}%)</strong>
+            </div>
+          </div>
+        </section>
+
+        {/* Chart C: Walking Network Reachability / Capacity Pareto Concentration Curve */}
+        <section
+          className="rp-card vz-card vz-baseline-chart"
+          aria-label={useWalkCurve ? '步行网络可达特征曲线' : '避难容量帕累托累计集中度曲线'}
+        >
+          <div className="vz-card-head">
+            <div>
+              <h3>{useWalkCurve ? '步行网络可达特征' : '避难容量集中度曲线'}</h3>
+              <p>
+                {useWalkCurve
+                  ? '多步行阈值候选可达人口占比（不含容量上限竞争）'
+                  : '按容量降序累计占比 · 量化头部枢纽集中风险'}
+              </p>
+            </div>
+            <span className="rp-pill tone-pine num">
+              <TrendingUp size={11} />
+              {useWalkCurve ? `${coverageThresholds.length} 档阈值` : '帕累托曲线'}
+            </span>
+          </div>
+
+          <ResponsiveEChart option={curveOption} height={192} />
+
+          <div className="vz-insight-box">
+            {useWalkCurve && activeCoverage ? (
+              <>
+                <span className="vz-insight-badge">当前 {activeCoverage.threshold_min} 分钟</span>
+                <p>
+                  候选可达 <b className="num">{formatWanPeople(activeCoverage.population_with_candidate)}</b> 人
+                  （<b className="num">{(activeCoverage.population_share * 100).toFixed(1)}%</b>），覆盖{' '}
+                  <b className="num">{intFmt.format(activeCoverage.covered_nodes)}</b> / {intFmt.format(activeCoverage.demand_nodes)} 个网格。
+                </p>
+              </>
+            ) : (
+              <>
+                <span className="vz-insight-badge">集中度特征</span>
+                <p>
+                  前 <b className="num">3</b> 处枢纽承载 <b className="num">{dec1Fmt.format(top3SharePct)}%</b> 总容量，前{' '}
+                  <b className="num">{Math.min(8, sortedShelters.length)}</b> 处累计达{' '}
+                  <b className="num">{dec1Fmt.format(top8SharePct)}%</b>。
+                </p>
+              </>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  )
+}
+
+/* ==================== 2. DiagnosticVisualDashboard ==================== */
+export function DiagnosticVisualDashboard({
+  turn,
+  isStress,
+  shelters,
+  layers,
+  conditionsLabel,
+  onOpenEvidence,
+  onStartRecovery,
+  onGoPlan,
+  onLocateShelter,
+}: DiagnosticVisualDashboardProps) {
+  const served = num(turn.metrics?.served_demand) ?? 0
+  const total = num(turn.metrics?.total_demand)
+  const coverage = num(turn.metrics?.coverage_ratio)
+    ?? (total !== null && total > 0 ? served / total : null)
+  const walk = num(turn.metrics?.weighted_walk_time_min)
+  const unserved = total !== null ? Math.max(0, total - served) : 0
+
+  const shelterById = useMemo(
+    () => new Map(shelters.map((s) => [s.shelter_id, s])),
+    [shelters],
+  )
+
+  const utilRows = useMemo(
+    () => pickUtilizationRows(layers, isStress
+      ? ['shelter_utilization_damaged', 'shelter_utilization', 'shelter_utilization_baseline']
+      : ['shelter_utilization', 'shelter_utilization_baseline']),
+    [isStress, layers],
+  )
+
+  const utilAnalysis = useMemo(() => {
+    const rowById = new Map(utilRows.map((r) => [r.shelter_id, r]))
+    let full = 0
+    let high = 0
+    let spare = 0
+    let disabled = 0
+
+    type LoadedRow = {
+      id: string
+      shelter?: ShelterRecord
+      name: string
+      load: number
+      capacity: number
+      utilPct: number
+      bucket: Exclude<UtilBucket, 'expanded'>
+    }
+    const items: LoadedRow[] = []
+
+    const allIds = new Set<string>([
+      ...shelters.map((s) => s.shelter_id),
+      ...utilRows.map((r) => r.shelter_id),
+    ])
+
+    for (const id of allIds) {
+      const s = shelterById.get(id)
+      const r = rowById.get(id)
+      const rowCap = num(r?.capacity_persons)
+      const cap = rowCap !== null ? rowCap : (s?.capacity ?? 0)
+      const load = num(r?.load_persons) ?? 0
+      const rawUtil = num(r?.utilization)
+      const statusStr = typeof r?.status === 'string' ? r.status.toLowerCase() : ''
+      const isDisabled = statusStr === 'disabled'
+        || statusStr === 'damaged'
+        || (rowCap !== null && rowCap <= 0 && (s?.capacity ?? 0) > 0)
+
+      let bucket: Exclude<UtilBucket, 'expanded'>
+      let utilPct = 0
+      if (isDisabled) {
+        bucket = 'disabled'
+        disabled += 1
+      } else {
+        utilPct = rawUtil !== null
+          ? rawUtil * 100
+          : cap > 0
+            ? (load / cap) * 100
+            : 0
+        if (utilPct >= 99.5) {
+          bucket = 'full'
+          full += 1
+        } else if (utilPct >= 80) {
+          bucket = 'high'
+          high += 1
+        } else {
+          bucket = 'spare'
+          spare += 1
+        }
+      }
+
+      if (r) {
+        items.push({
+          id,
+          shelter: s,
+          name: s?.name ?? id,
+          load: Math.round(load),
+          capacity: Math.round(cap),
+          utilPct,
+          bucket,
+        })
+      }
+    }
+
+    const topLoaded = [...items]
+      .filter((i) => i.load > 0)
+      .sort((a, b) => b.load - a.load)
+      .slice(0, 6)
+
+    return {
+      hasRows: utilRows.length > 0,
+      totalCount: allIds.size,
+      full,
+      high,
+      spare,
+      disabled,
+      topLoaded,
+    }
+  }, [shelterById, shelters, utilRows])
+
+  const coveragePct = coverage !== null ? (coverage <= 1 ? coverage * 100 : coverage) : 0
+  const gaugeOption = useMemo(() => {
+    const servedRounded = Math.round(served)
+    const gapRounded = Math.round(unserved)
+    const servedColor = isStress ? OCHRE : PINE
+
+    return {
+      animationDuration: 520,
+      animationEasing: 'cubicOut',
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'item',
+        formatter: (p: { name: string; value: number; percent: number }) =>
+          `<strong>${p.name}</strong><br/>人数：<b style="font-family:${NUM_FONT}">${intFmt.format(p.value)}</b> 人（${p.percent.toFixed(1)}%）`,
+      },
+      series: [{
+        type: 'pie',
+        radius: ['60%', '80%'],
+        center: ['50%', '50%'],
+        startAngle: 90,
+        avoidLabelOverlap: true,
+        itemStyle: { borderColor: '#FFFFFF', borderWidth: 2.5, borderRadius: 5 },
+        label: { show: false },
+        labelLine: { show: false },
+        data: [
+          {
+            name: '已覆盖安置',
+            value: servedRounded,
+            itemStyle: {
+              color: servedColor,
+              shadowColor: isStress ? 'rgba(194, 130, 34, 0.25)' : 'rgba(14, 122, 101, 0.28)',
+              shadowBlur: 10,
+            },
+          },
+          ...(gapRounded > 0
+            ? [{
+                name: '未覆盖缺口',
+                value: gapRounded,
+                itemStyle: {
+                  color: 'rgba(217, 71, 43, 0.16)',
+                  borderColor: 'rgba(217, 71, 43, 0.42)',
+                  borderWidth: 1.2,
+                },
+              }]
+            : []),
+        ],
+      }],
+    }
+  }, [isStress, served, unserved])
+
+  const topLoadedRev = useMemo(() => [...utilAnalysis.topLoaded].reverse(), [utilAnalysis.topLoaded])
+  const topLoadedKey = topLoadedRev.map((i) => `${i.id}:${i.load}:${Math.round(i.utilPct)}:${i.bucket}`).join('|')
+
+  const utilBarOption = useMemo(() => {
+    const bucketColor = (b: Exclude<UtilBucket, 'expanded'>) => {
+      if (b === 'full') return SLATE_FULL
+      if (b === 'high') return OCHRE
+      if (b === 'disabled') return VERMILION
+      return PINE
+    }
+    const maxLoad = Math.max(...topLoadedRev.map((i) => i.load), 1)
+    const axis = niceAxisMax(maxLoad, 3)
+    return {
+      animationDuration: 480,
+      animationEasing: 'cubicOut',
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(47, 107, 255, 0.05)' } },
+        formatter: (params: Array<{ dataIndex: number }>) => {
+          const idx = params[0]?.dataIndex
+          const item = idx !== undefined ? topLoadedRev[idx] : undefined
+          if (!item) return ''
+          return `<strong>${escapeHtml(item.name)}</strong><br/>实际分配：<b style="font-family:${NUM_FONT}">${intFmt.format(item.load)}</b> / ${intFmt.format(item.capacity)} 人<br/>负荷率：<b style="font-family:${NUM_FONT}">${item.utilPct.toFixed(0)}%</b>`
+        },
+      },
+      grid: { left: 6, right: 94, top: 6, bottom: 16, containLabel: true },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: axis.max,
+        interval: axis.interval,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10.5,
+          fontFamily: NUM_FONT,
+          formatter: (v: number) => intFmt.format(v),
+        },
+      },
+      yAxis: {
+        type: 'category',
+        data: topLoadedRev.map((i) => compactLabel(i.name, 7)),
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: HAIRLINE } },
+        axisLabel: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT },
+      },
+      series: [{
+        type: 'bar',
+        barWidth: 14,
+        cursor: onLocateShelter ? 'pointer' : 'default',
+        data: topLoadedRev.map((item) => ({
+          value: item.load,
+          utilPct: item.utilPct,
+          itemStyle: {
+            color: bucketColor(item.bucket),
+            borderRadius: [0, 5, 5, 0],
+          },
+        })),
+        label: {
+          show: true,
+          position: 'right',
+          distance: 7,
+          color: INK,
+          fontSize: 11,
+          fontWeight: 700,
+          fontFamily: NUM_FONT,
+          formatter: (p: { value: number; data: { utilPct: number } }) =>
+            `${intFmt.format(p.value)}人 · ${Math.round(p.data.utilPct)}%`,
+        },
+      }],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topLoadedKey, Boolean(onLocateShelter)])
+
+  const handleDiagBarClick = useCallback(
+    (params: Record<string, unknown>) => {
+      if (!onLocateShelter) return
+      const idx = typeof params.dataIndex === 'number' ? params.dataIndex : -1
+      const target = topLoadedRev[idx]?.shelter
+      if (target) onLocateShelter(target)
+    },
+    [onLocateShelter, topLoadedRev],
+  )
+
+  const bucketTotal = Math.max(1, utilAnalysis.full + utilAnalysis.high + utilAnalysis.spare + utilAnalysis.disabled)
+
+  return (
+    <div className="vz-diag" aria-label={isStress ? '受灾模拟诊断看板' : '现状评估诊断看板'}>
+      {/* Header + Compact KPI Bar */}
+      <section className="rp-card vz-diag-hero">
+        <div className="vz-hero-top">
+          <div className="rp-pills-left">
+            <span className={`rp-pill ${isStress ? 'tone-damage' : 'tone-blue'}`}>
+              {isStress && <i aria-hidden="true" />}
+              {isStress ? '受灾模拟已完成' : '现状评估已完成'}
+            </span>
+            <span className="rp-pill">{conditionsLabel}</span>
+          </div>
+
+          <div className="vz-hero-actions">
+            {onGoPlan && (
+              <button type="button" className="rp-back-btn" onClick={onGoPlan}>
+                <ArrowLeft size={13} /> 返回沙盘
+              </button>
+            )}
+            {turn.result_id && (
+              <button
+                type="button"
+                className="vz-audit-chip"
+                onClick={() => onOpenEvidence(turn.result_id ?? null)}
+              >
+                <ShieldCheck size={14} />
+                <span>校验明细</span>
+                <ArrowUpRight size={12} />
+              </button>
+            )}
+            {onStartRecovery && (
+              <button type="button" className="vz-primary-cta" onClick={onStartRecovery}>
+                <Play size={13} fill="currentColor" />
+                生成灾后恢复方案
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="vz-diag-head-grid">
+          <div className="vz-hero-titles">
+            <h1>{isStress ? '受灾模拟结果' : '现状评估'}</h1>
+            <p>{conditionsLabel} 情景下的真实路网容量约束分配诊断；进一步运行恢复规划可生成全局最优扩容方案。</p>
+          </div>
+
+          <div className="vz-diag-kpis">
+            <div className="vz-kpi-tile">
+              <span className="vz-kpi-label">可安置人数</span>
+              <strong className="vz-kpi-val num">
+                {intFmt.format(Math.round(served))}
+                <em>人</em>
+              </strong>
+              <span className="vz-kpi-sub num">
+                {total !== null ? `总需求 ${intFmt.format(Math.round(total))} 人` : '容量上限内分配'}
+              </span>
+            </div>
+
+            <div className="vz-kpi-tile is-accent-pine">
+              <span className="vz-kpi-label">需求覆盖率</span>
+              <strong className={`vz-kpi-val num ${isStress ? 'vz-tone-ochre' : 'vz-tone-pine'}`}>
+                {pct(coverage)}
+              </strong>
+              <span className="vz-kpi-sub">实际可达且有余量</span>
+            </div>
+
+            <div className="vz-kpi-tile">
+              <span className="vz-kpi-label">平均步行时间</span>
+              <strong className="vz-kpi-val num">
+                {walk !== null ? (
+                  <>
+                    {walk.toFixed(1)}
+                    <em>分钟</em>
+                  </>
+                ) : (
+                  '—'
+                )}
+              </strong>
+              <span className="vz-kpi-sub">按已安置人数加权</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2-Column Diagnostic Charts */}
+      <div className="vz-diag-grid">
+        {/* Left: Demand Coverage Ring */}
+        <section className="rp-card vz-card" aria-label="避难需求覆盖构成">
+          <div className="vz-card-head">
+            <div>
+              <h3>避难需求覆盖与缺口构成</h3>
+              <p>已覆盖安置人数 vs 未覆盖避难缺口</p>
+            </div>
+            <span className="rp-pill num">{walk !== null ? `加权步行 ${walk.toFixed(1)} 分` : conditionsLabel}</span>
+          </div>
+
+          <div className="vz-donut-wrap">
+            <ResponsiveEChart option={gaugeOption} height={198} />
+            <div className="vz-donut-center" aria-hidden="true">
+              <strong className={`num ${isStress ? 'vz-tone-ochre' : 'vz-tone-pine'}`}>
+                {coverage !== null ? `${coveragePct.toFixed(1)}%` : '—'}
+              </strong>
+              <span>需求覆盖率</span>
+            </div>
+          </div>
+
+          <div className="vz-mini-metrics">
+            <div className="vz-mini-metric">
+              <span><i style={{ background: isStress ? OCHRE : PINE }} />已覆盖安置</span>
+              <strong className="num">{intFmt.format(Math.round(served))} 人</strong>
+            </div>
+            <div className="vz-mini-metric">
+              <span><i style={{ background: VERMILION }} />未覆盖缺口</span>
+              <strong className="num">{total !== null ? `${intFmt.format(Math.round(unserved))} 人` : '—'}</strong>
+            </div>
+            <div className="vz-mini-metric">
+              <span><i style={{ background: BLUE }} />加权步行时间</span>
+              <strong className="num">{walk !== null ? `${walk.toFixed(1)} 分钟` : '—'}</strong>
+            </div>
+          </div>
+        </section>
+
+        {/* Right: Full-Region Shelter Utilization Distribution */}
+        <section className="rp-card vz-card" aria-label="全区避难场所负荷分布">
+          <div className="vz-card-head">
+            <div>
+              <h3>全区避难场所负荷分布</h3>
+              <p>
+                {utilAnalysis.hasRows
+                  ? `全区 ${utilAnalysis.totalCount} 处场所负荷状态与主力承接 Top-${utilAnalysis.topLoaded.length}`
+                  : '等待场所级负荷图层返回'}
+              </p>
+            </div>
+            {onLocateShelter && utilAnalysis.topLoaded.length > 0 && (
+              <span className="rp-pill tone-blue">
+                <MapPin size={11} /> 点击定位
+              </span>
+            )}
+          </div>
+
+          {utilAnalysis.hasRows ? (
+            <>
+              {/* Proportional full-region status strip */}
+              <div className="vz-status-strip-block">
+                <div className="vz-stacked-bar" role="img" aria-label="场所负荷状态分布条">
+                  {utilAnalysis.full > 0 && (
+                    <span
+                      style={{ width: `${(utilAnalysis.full / bucketTotal) * 100}%`, background: SLATE_FULL }}
+                      title={`满载 ≥100%：${utilAnalysis.full} 处`}
+                    />
+                  )}
+                  {utilAnalysis.high > 0 && (
+                    <span
+                      style={{ width: `${(utilAnalysis.high / bucketTotal) * 100}%`, background: OCHRE }}
+                      title={`紧张 80–99%：${utilAnalysis.high} 处`}
+                    />
+                  )}
+                  {utilAnalysis.spare > 0 && (
+                    <span
+                      style={{ width: `${(utilAnalysis.spare / bucketTotal) * 100}%`, background: PINE }}
+                      title={`余量 <80%：${utilAnalysis.spare} 处`}
+                    />
+                  )}
+                  {utilAnalysis.disabled > 0 && (
+                    <span
+                      style={{ width: `${(utilAnalysis.disabled / bucketTotal) * 100}%`, background: VERMILION }}
+                      title={`受灾停用：${utilAnalysis.disabled} 处`}
+                    />
+                  )}
+                </div>
+
+                <div className="vz-status-counts">
+                  <span><i style={{ background: SLATE_FULL }} />满载 ≥100% <b className="num">{utilAnalysis.full}</b></span>
+                  <span><i style={{ background: OCHRE }} />紧张 80–99% <b className="num">{utilAnalysis.high}</b></span>
+                  <span><i style={{ background: PINE }} />余量 &lt;80% <b className="num">{utilAnalysis.spare}</b></span>
+                  <span><i style={{ background: VERMILION }} />停用 <b className="num">{utilAnalysis.disabled}</b></span>
+                </div>
+              </div>
+
+              {utilAnalysis.topLoaded.length > 0 ? (
+                <ResponsiveEChart
+                  option={utilBarOption}
+                  height={186}
+                  onClick={onLocateShelter ? handleDiagBarClick : undefined}
+                />
+              ) : (
+                <p className="vz-empty-note">暂无非零负荷分配记录。</p>
+              )}
+            </>
+          ) : (
+            <div className="vz-empty-chart-box">
+              <Layers size={20} />
+              <p>本次结果仅返回汇总指标，未包含各场所负荷明细。</p>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  )
+}
+
+/* ==================== 3. StrategyMechanismChart ==================== */
+export function StrategyMechanismChart({
+  mipGain,
+  greedyGain,
+  greedyAvailable = true,
+  budget,
+  mipCost,
+  greedyCost,
+  mipSelectedNames,
+  greedySelectedNames,
+  mipOptionCosts,
+  greedyOptionCosts,
+}: StrategyMechanismChartProps) {
+  const mGain = Math.max(0, Math.round(mipGain))
+  const gGain = Math.max(0, Math.round(greedyGain))
+  const delta = mGain - gGain
+
+  const mipSlotKey = (mipOptionCosts ?? []).map((o) => `${o.name}:${o.cost}:${o.gain}`).join('|')
+  const greedySlotKey = (greedyOptionCosts ?? []).map((o) => `${o.name}:${o.cost}:${o.gain}`).join('|')
+
+  const barOption = useMemo(() => {
+    const maxVal = Math.max(mGain, gGain, 1)
+    const axis = niceAxisMax(maxVal, 4)
+    return {
+      animationDuration: 460,
+      animationEasing: 'cubicOut',
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'axis',
+        axisPointer: { type: 'none' },
+        formatter: (params: Array<{ name: string; value: number }>) => {
+          const p = params[0]
+          if (!p) return ''
+          const names = p.name === '全局优化' ? mipSelectedNames : greedySelectedNames
+          const picked = names.length > 0 ? `<br/>方案：${escapeHtml(names.map((n) => compactLabel(n, 8)).join(' + '))}` : ''
+          return `<strong>${p.name}</strong><br/>新增安置：<b style="font-family:${NUM_FONT}">+${intFmt.format(p.value)}</b> 人${picked}`
+        },
+      },
+      grid: { left: 4, right: 74, top: 6, bottom: 2, containLabel: true },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: axis.max,
+        interval: axis.interval,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10.5,
+          fontFamily: NUM_FONT,
+          formatter: (v: number) => intFmt.format(v),
+        },
+      },
+      yAxis: {
+        type: 'category',
+        data: ['逐个挑选', '全局优化'],
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: HAIRLINE } },
+        axisLabel: {
+          color: INK_2,
+          fontSize: 12,
+          fontWeight: 600,
+          fontFamily: UI_FONT,
+        },
+      },
+      series: [{
+        type: 'bar',
+        barWidth: 18,
+        data: [
+          {
+            value: gGain,
+            itemStyle: {
+              color: {
+                type: 'linear',
+                x: 0,
+                y: 0,
+                x2: 1,
+                y2: 0,
+                colorStops: [
+                  { offset: 0, color: SLATE_TRACK },
+                  { offset: 1, color: '#B4C0CF' },
+                ],
+              },
+              borderRadius: [0, 5, 5, 0],
+            },
+            label: {
+              show: true,
+              position: 'right',
+              distance: 7,
+              color: INK_2,
+              fontSize: 12.5,
+              fontWeight: 700,
+              fontFamily: NUM_FONT,
+              formatter: () => `+${intFmt.format(gGain)} 人`,
+            },
+          },
+          {
+            value: mGain,
+            itemStyle: {
+              color: {
+                type: 'linear',
+                x: 0,
+                y: 0,
+                x2: 1,
+                y2: 0,
+                colorStops: [
+                  { offset: 0, color: PINE },
+                  { offset: 1, color: PINE_LIGHT },
+                ],
+              },
+              borderRadius: [0, 5, 5, 0],
+            },
+            label: {
+              show: true,
+              position: 'right',
+              distance: 7,
+              color: PINE_DEEP,
+              fontSize: 13,
+              fontWeight: 700,
+              fontFamily: NUM_FONT,
+              formatter: () => `+${intFmt.format(mGain)} 人`,
+            },
+          },
+        ],
+      }],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mGain, gGain, mipSlotKey, greedySlotKey, mipSelectedNames.join('|'), greedySelectedNames.join('|')])
+
+  const effectiveBudget = budget !== null && budget > 0 ? budget : null
+  const resolvedMipCost = mipCost ?? (mipOptionCosts?.length
+    ? mipOptionCosts.reduce((s, o) => s + o.cost, 0)
+    : null)
+  const resolvedGreedyCost = greedyCost ?? (greedyOptionCosts?.length
+    ? greedyOptionCosts.reduce((s, o) => s + o.cost, 0)
+    : null)
+
+  const showBudgetSlots = effectiveBudget !== null && (resolvedMipCost !== null || (mipOptionCosts?.length ?? 0) > 0)
+  const showGreedySlots = showBudgetSlots
+    && greedyAvailable
+    && (resolvedGreedyCost !== null || (greedyOptionCosts?.length ?? 0) > 0)
+
+  const mipSegments: Array<{ label: string; cost: number; shade: number }> = (() => {
+    if (mipOptionCosts && mipOptionCosts.length > 0) {
+      return mipOptionCosts.map((o, idx) => ({
+        label: `${compactLabel(o.name, 6)} · ${o.cost}`,
+        cost: o.cost,
+        shade: idx % 2,
+      }))
+    }
+    if (resolvedMipCost !== null && resolvedMipCost > 0) {
+      return [{ label: `已用 ${resolvedMipCost}`, cost: resolvedMipCost, shade: 0 }]
+    }
+    return []
+  })()
+
+  const greedySegments: Array<{ label: string; cost: number }> = (() => {
+    if (greedyOptionCosts && greedyOptionCosts.length > 0) {
+      return greedyOptionCosts.map((o) => ({
+        label: `${compactLabel(o.name, 6)} · ${o.cost}`,
+        cost: o.cost,
+      }))
+    }
+    if (resolvedGreedyCost !== null && resolvedGreedyCost > 0) {
+      return [{ label: `已用 ${resolvedGreedyCost}`, cost: resolvedGreedyCost }]
+    }
+    return []
+  })()
+
+  const mipIdle = effectiveBudget !== null && resolvedMipCost !== null
+    ? Math.max(0, effectiveBudget - resolvedMipCost)
+    : 0
+  const greedyIdle = effectiveBudget !== null && resolvedGreedyCost !== null
+    ? Math.max(0, effectiveBudget - resolvedGreedyCost)
+    : 0
+  const mipUtilPct = effectiveBudget !== null && resolvedMipCost !== null
+    ? Math.min(100, Math.round((resolvedMipCost / effectiveBudget) * 100))
+    : null
+  const greedyUtilPct = effectiveBudget !== null && resolvedGreedyCost !== null
+    ? Math.min(100, Math.round((resolvedGreedyCost / effectiveBudget) * 100))
+    : null
+
+  return (
+    <section className="rp-card vz-card vz-strategy-card" aria-label="全局优化与逐个挑选策略对比">
+      <div>
+        <div className="vz-card-head">
+          <div>
+            <h3>全局优化 vs 逐个挑选</h3>
+            <p>同预算下组合寻优与单点贪心的增益差距</p>
+          </div>
+          {greedyAvailable && delta > 0 ? (
+            <span className="rp-pill tone-pine num">多安置 +{intFmt.format(delta)} 人</span>
+          ) : effectiveBudget !== null ? (
+            <span className="rp-pill num">预算 {effectiveBudget} 单位</span>
+          ) : null}
+        </div>
+
+        {greedyAvailable ? (
+          <ResponsiveEChart option={barOption} height={92} />
+        ) : (
+          <div className="vz-empty-chart-box is-compact">
+            <p>本次结果未返回贪心对照数据。</p>
+          </div>
+        )}
+
+        {/* Budget Slot Allocation Visual */}
+        {showBudgetSlots && effectiveBudget !== null && (
+          <div className="vz-slots-well" aria-label="预算单位利用率对比">
+            <div className="vz-slots-head">
+              <strong>预算单位利用率</strong>
+              <span className="num">预算上限 {effectiveBudget} 单位</span>
+            </div>
+
+            <div className="vz-slot-row">
+              <span className="vz-slot-tag is-mip">全局</span>
+              <div className="vz-slot-track">
+                {mipSegments.map((seg, idx) => (
+                  <div
+                    key={`${seg.label}-${idx}`}
+                    className={`vz-slot-block is-mip-${seg.shade}`}
+                    style={{ width: `${Math.min(100, (seg.cost / effectiveBudget) * 100)}%` }}
+                    title={`${seg.label}（成本 ${seg.cost} 单位）`}
+                  >
+                    <span>{seg.label}</span>
+                  </div>
+                ))}
+                {mipIdle > 0 && (
+                  <div
+                    className="vz-slot-block is-idle-soft"
+                    style={{ width: `${(mipIdle / effectiveBudget) * 100}%` }}
+                    title={`剩余 ${mipIdle} 单位`}
+                  >
+                    <span>余{mipIdle}</span>
+                  </div>
+                )}
+              </div>
+              <span className="vz-slot-stat num is-mip">
+                {resolvedMipCost}/{effectiveBudget}
+                {mipUtilPct !== null ? ` (${mipUtilPct}%)` : ''}
+              </span>
+            </div>
+
+            {showGreedySlots && (
+              <div className="vz-slot-row">
+                <span className="vz-slot-tag is-greedy">贪心</span>
+                <div className="vz-slot-track">
+                  {greedySegments.map((seg, idx) => (
+                    <div
+                      key={`${seg.label}-${idx}`}
+                      className="vz-slot-block is-greedy"
+                      style={{ width: `${Math.min(100, (seg.cost / effectiveBudget) * 100)}%` }}
+                      title={`${seg.label}（成本 ${seg.cost} 单位）`}
+                    >
+                      <span>{seg.label}</span>
+                    </div>
+                  ))}
+                  {greedyIdle > 0 && (
+                    <div
+                      className="vz-slot-block is-stranded"
+                      style={{ width: `${(greedyIdle / effectiveBudget) * 100}%` }}
+                      title={`预算闲置 ${greedyIdle} 单位`}
+                    >
+                      <span>闲置 {greedyIdle}</span>
+                    </div>
+                  )}
+                </div>
+                <span className="vz-slot-stat num is-greedy">
+                  {resolvedGreedyCost}/{effectiveBudget}
+                  {greedyUtilPct !== null ? ` (${greedyUtilPct}%)` : ''}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {greedyAvailable ? (
+        <p className={`vz-strategy-conclusion ${delta > 0 ? '' : 'is-tie'}`}>
+          {delta > 0 ? (
+            <>
+              全局优化多服务 <b className="num">+{intFmt.format(delta)}</b> 人
+              <span>
+                {showGreedySlots && greedyIdle > mipIdle
+                  ? `全局协同满额利用预算，避免贪心法遗留 ${greedyIdle} 单位闲置预算`
+                  : '统筹预算余量与周边覆盖关系，求得全局最优组合'}
+              </span>
+            </>
+          ) : (
+            <>
+              本次两种方法结果一致
+              <span>当前预算与候选条件下，逐个挑选恰好达到全局最优</span>
+            </>
+          )}
+        </p>
+      ) : (
+        <p className="vz-strategy-conclusion is-tie">
+          全局优化净增 <b className="num">+{intFmt.format(mGain)}</b> 人
+          <span>基于混合整数规划在预算上限内自动选优</span>
+        </p>
+      )}
+    </section>
+  )
+}
+
+/* ==================== 4. ShelterSystemStructureChart ==================== */
+export function ShelterSystemStructureChart({
+  baselineServed,
+  damagedServed,
+  recoveredServed,
+  recoveryRatio,
+  layers,
+  shelters,
+  damagedIds,
+  expandedIds,
+}: ShelterSystemStructureChartProps) {
+  const damagedSet = useMemo(() => new Set(damagedIds), [damagedIds])
+  const expandedSet = useMemo(() => new Set(expandedIds), [expandedIds])
+
+  const keptVal = Math.max(0, Math.round(Math.min(damagedServed, recoveredServed)))
+  const gainVal = Math.max(0, Math.round(recoveredServed - damagedServed))
+  const exactGain = Math.max(0, recoveredServed - damagedServed)
+  const lossVal = Math.max(0, baselineServed - damagedServed)
+  const unrecoveredGap = Math.max(0, Math.round(baselineServed - recoveredServed))
+  const recoveryPct = recoveryRatio !== null && recoveryRatio !== undefined && Number.isFinite(recoveryRatio)
+    ? recoveryRatio * 100
+    : lossVal > 0.5
+      ? (exactGain / lossVal) * 100
+      : null
+
+  const recoveredRows = useMemo(
+    () => pickUtilizationRows(layers, ['shelter_utilization_recovered', 'shelter_utilization']),
+    [layers],
+  )
+
+  const statusCounts = useMemo(() => {
+    const rowById = new Map(recoveredRows.map((r) => [r.shelter_id, r]))
+    const allIds = new Set<string>([
+      ...shelters.map((s) => s.shelter_id),
+      ...recoveredRows.map((r) => r.shelter_id),
+      ...damagedIds,
+      ...expandedIds,
+    ])
+    const shelterById = new Map(shelters.map((s) => [s.shelter_id, s]))
+
+    let expanded = 0
+    let full = 0
+    let high = 0
+    let spare = 0
+    let disabled = 0
+
+    for (const id of allIds) {
+      const r = rowById.get(id)
+      const s = shelterById.get(id)
+      const rowCap = num(r?.capacity_persons)
+      const isDisabled = damagedSet.has(id)
+        || (typeof r?.status === 'string' && /disabled|damaged/i.test(r.status))
+        || (rowCap !== null && rowCap <= 0 && (s?.capacity ?? 0) > 0)
+
+      if (isDisabled) {
+        disabled += 1
+        continue
+      }
+      if (expandedSet.has(id)) {
+        expanded += 1
+        continue
+      }
+      if (!r) {
+        spare += 1
+        continue
+      }
+      const cap = rowCap ?? (s?.capacity ?? 0)
+      const load = num(r.load_persons) ?? 0
+      const rawUtil = num(r.utilization)
+      const utilPct = rawUtil !== null ? rawUtil * 100 : cap > 0 ? (load / cap) * 100 : 0
+      if (utilPct >= 99.5) full += 1
+      else if (utilPct >= 80) high += 1
+      else spare += 1
+    }
+
+    return {
+      hasRows: recoveredRows.length > 0,
+      total: allIds.size,
+      expanded,
+      full,
+      high,
+      spare,
+      disabled,
+    }
+  }, [damagedIds, damagedSet, expandedIds, expandedSet, recoveredRows, shelters])
+
+  const chartKey = [
+    keptVal,
+    gainVal,
+    unrecoveredGap,
+    statusCounts.hasRows ? 1 : 0,
+    statusCounts.expanded,
+    statusCounts.full,
+    statusCounts.high,
+    statusCounts.spare,
+    statusCounts.disabled,
+  ].join('|')
+
+  const donutOption = useMemo(() => {
+    const outerData = [
+      {
+        name: '存量场所承接',
+        value: keptVal,
+        itemStyle: { color: '#475569' },
+      },
+      ...(gainVal > 0
+        ? [{
+            name: '扩容新增安置',
+            value: gainVal,
+            itemStyle: {
+              color: PINE,
+              shadowColor: 'rgba(14, 122, 101, 0.34)',
+              shadowBlur: 10,
+            },
+          }]
+        : []),
+      ...(unrecoveredGap > 0
+        ? [{
+            name: '受灾未挽回缺口',
+            value: unrecoveredGap,
+            itemStyle: {
+              color: 'rgba(217, 71, 43, 0.22)',
+              borderColor: 'rgba(217, 71, 43, 0.62)',
+              borderWidth: 1.4,
+            },
+          }]
+        : []),
+    ].filter((d) => d.value > 0)
+
+    const innerData = statusCounts.hasRows
+      ? [
+          { name: '扩容运行', value: statusCounts.expanded, itemStyle: { color: PINE } },
+          { name: '存量满载', value: statusCounts.full, itemStyle: { color: SLATE_FULL } },
+          { name: '高负荷紧张', value: statusCounts.high, itemStyle: { color: OCHRE } },
+          { name: '尚有余量', value: statusCounts.spare, itemStyle: { color: TEAL } },
+          { name: '受灾停用', value: statusCounts.disabled, itemStyle: { color: VERMILION } },
+        ].filter((d) => d.value > 0)
+      : []
+
+    const series: Array<Record<string, unknown>> = []
+    if (innerData.length > 0) {
+      series.push({
+        name: '场所状态',
+        type: 'pie',
+        radius: ['48%', '59%'],
+        center: ['50%', '50%'],
+        avoidLabelOverlap: true,
+        itemStyle: { borderColor: '#FFFFFF', borderWidth: 1.8, borderRadius: 3 },
+        label: { show: false },
+        labelLine: { show: false },
+        data: innerData,
+      })
+    }
+    series.push({
+      name: '安置构成',
+      type: 'pie',
+      radius: innerData.length > 0 ? ['67%', '85%'] : ['58%', '80%'],
+      center: ['50%', '50%'],
+      avoidLabelOverlap: true,
+      itemStyle: { borderColor: '#FFFFFF', borderWidth: 2, borderRadius: 5 },
+      label: { show: false },
+      labelLine: { show: false },
+      data: outerData,
+    })
+
+    return {
+      animationDuration: 520,
+      animationEasing: 'cubicOut',
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'item',
+        formatter: (p: { seriesName: string; name: string; value: number; percent: number }) => {
+          const unit = p.seriesName === '场所状态' ? '处' : '人'
+          return `<strong>${p.name}</strong><br/>${p.seriesName}：<b style="font-family:${NUM_FONT}">${intFmt.format(p.value)}</b> ${unit}（${p.percent.toFixed(1)}%）`
+        },
+      },
+      series,
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chartKey])
+
+  const centerMain = recoveryPct !== null
+    ? recoveryPct >= 100
+      ? '100%+'
+      : `${dec1Fmt.format(recoveryPct)}%`
+    : intFmt.format(Math.round(recoveredServed))
+  const centerSub = recoveryPct !== null
+    ? recoveryPct >= 100
+      ? '完全挽回'
+      : '挽回损失'
+    : '恢复安置(人)'
+
+  const statusDenom = Math.max(1, statusCounts.total)
+
+  return (
+    <section className="rp-card vz-card vz-structure-card" aria-label="全区避难场所承载与恢复结构">
+      <div className="vz-card-head">
+        <div>
+          <h3>全区承载与恢复结构</h3>
+          <p>外环：安置构成 · {statusCounts.hasRows ? `内环：${statusCounts.total} 处运行态` : '全区承接规模'}</p>
+        </div>
+        <span className="rp-pill num">{statusCounts.total} 处场所</span>
+      </div>
+
+      <div className="vz-donut-wrap">
+        <ResponsiveEChart option={donutOption} height={166} />
+        <div className="vz-donut-center is-tight" aria-hidden="true">
+          <strong className="num vz-tone-pine">{centerMain}</strong>
+          <span>{centerSub}</span>
+        </div>
+      </div>
+
+      <div className="vz-structure-foot">
+        <div className="vz-comp-row">
+          <span><i style={{ background: '#475569' }} />存量 <b className="num">{intFmt.format(keptVal)}</b></span>
+          <span><i style={{ background: PINE }} />新增 <b className="num vz-tone-pine">+{intFmt.format(gainVal)}</b></span>
+          {unrecoveredGap > 0 && (
+            <span><i style={{ background: VERMILION }} />缺口 <b className="num vz-tone-damage">{intFmt.format(unrecoveredGap)}</b></span>
+          )}
+        </div>
+
+        <div className="vz-status-strip-block is-compact">
+          <div className="vz-stacked-bar" role="img" aria-label="全区场所运行状态比例">
+            {statusCounts.expanded > 0 && (
+              <span
+                style={{ width: `${(statusCounts.expanded / statusDenom) * 100}%`, background: PINE }}
+                title={`扩容运行：${statusCounts.expanded} 处`}
+              />
+            )}
+            {statusCounts.full > 0 && (
+              <span
+                style={{ width: `${(statusCounts.full / statusDenom) * 100}%`, background: SLATE_FULL }}
+                title={`存量满载：${statusCounts.full} 处`}
+              />
+            )}
+            {statusCounts.high > 0 && (
+              <span
+                style={{ width: `${(statusCounts.high / statusDenom) * 100}%`, background: OCHRE }}
+                title={`紧张：${statusCounts.high} 处`}
+              />
+            )}
+            {statusCounts.spare > 0 && (
+              <span
+                style={{ width: `${(statusCounts.spare / statusDenom) * 100}%`, background: TEAL }}
+                title={`有余量：${statusCounts.spare} 处`}
+              />
+            )}
+            {statusCounts.disabled > 0 && (
+              <span
+                style={{ width: `${(statusCounts.disabled / statusDenom) * 100}%`, background: VERMILION }}
+                title={`受灾停用：${statusCounts.disabled} 处`}
+              />
+            )}
+          </div>
+
+          <div className="vz-status-counts is-compact">
+            {statusCounts.expanded > 0 && (
+              <span><i style={{ background: PINE }} />扩容 <b className="num">{statusCounts.expanded}</b></span>
+            )}
+            {statusCounts.hasRows && statusCounts.full > 0 && (
+              <span><i style={{ background: SLATE_FULL }} />满载 <b className="num">{statusCounts.full}</b></span>
+            )}
+            {statusCounts.hasRows && statusCounts.high > 0 && (
+              <span><i style={{ background: OCHRE }} />紧张 <b className="num">{statusCounts.high}</b></span>
+            )}
+            {statusCounts.spare > 0 && (
+              <span><i style={{ background: TEAL }} />{statusCounts.hasRows ? '余量' : '开放'} <b className="num">{statusCounts.spare}</b></span>
+            )}
+            {statusCounts.disabled > 0 && (
+              <span><i style={{ background: VERMILION }} />停用 <b className="num">{statusCounts.disabled}</b></span>
+            )}
+          </div>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/* ==================== 5. ExpansionLeapChart ==================== */
+export function ExpansionLeapChart({
+  selected,
+  unselectedCandidates,
+  totalCost,
+  budget,
+  onLocateShelter,
+}: ExpansionLeapChartProps) {
+  const unselected = useMemo(
+    () => (unselectedCandidates ?? []).slice(0, 3),
+    [unselectedCandidates],
+  )
+
+  const combinedRows = useMemo(() => {
+    const rows = [
+      ...selected.map((item) => ({ ...item, isSelected: true })),
+      ...unselected.map((item) => ({ ...item, isSelected: false })),
+    ]
+    return rows.reverse() // top-down visual order in horizontal bar chart
+  }, [selected, unselected])
+
+  const totalAdded = useMemo(
+    () => selected.reduce((sum, item) => sum + Math.max(0, item.addedCap), 0),
+    [selected],
+  )
+  const computedCost = useMemo(
+    () => selected.reduce((sum, item) => sum + Math.max(0, item.cost), 0),
+    [selected],
+  )
+  const displayCost = totalCost ?? (selected.length > 0 ? computedCost : null)
+
+  const leapKey = combinedRows
+    .map((r) => `${r.id}:${r.baseCap}:${r.addedCap}:${r.cost}:${r.isSelected ? 1 : 0}`)
+    .join('|')
+
+  const leapOption = useMemo(() => {
+    const maxTotal = Math.max(...combinedRows.map((r) => r.baseCap + r.addedCap), 100)
+    const axis = niceAxisMax(maxTotal, 3)
+    return {
+      animationDuration: 500,
+      animationEasing: 'cubicOut',
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(14, 122, 101, 0.05)' } },
+        formatter: (params: Array<{ dataIndex: number }>) => {
+          const idx = params[0]?.dataIndex
+          const item = idx !== undefined ? combinedRows[idx] : undefined
+          if (!item) return ''
+          const afterCap = item.baseCap + item.addedCap
+          if (item.isSelected) {
+            return `<strong>${escapeHtml(item.name)}</strong> <span style="color:${PINE};font-weight:700">[已选扩容]</span><br/>原容量：<b style="font-family:${NUM_FONT}">${intFmt.format(item.baseCap)}</b> 人 → 恢复后：<b style="font-family:${NUM_FONT};color:${PINE}">${intFmt.format(afterCap)}</b> 人<br/>新增扩容：<b style="font-family:${NUM_FONT};color:${PINE}">+${intFmt.format(item.addedCap)}</b> 人 · 成本 <b style="font-family:${NUM_FONT}">${item.cost}</b> 单位`
+          }
+          return `<strong>${escapeHtml(item.name)}</strong> <span style="color:${INK_3}">[候选未选]</span><br/>原容量：<b style="font-family:${NUM_FONT}">${intFmt.format(item.baseCap)}</b> 人 · 拟扩容 <b style="font-family:${NUM_FONT}">+${intFmt.format(item.addedCap)}</b> 人<br/>需成本：<b style="font-family:${NUM_FONT}">${item.cost}</b> 单位（组合寻优未纳入）`
+        },
+      },
+      grid: { left: 4, right: 92, top: 6, bottom: 16, containLabel: true },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: axis.max,
+        interval: axis.interval,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10.5,
+          fontFamily: NUM_FONT,
+          formatter: (v: number) => intFmt.format(v),
+        },
+      },
+      yAxis: {
+        type: 'category',
+        data: combinedRows.map((r) => compactLabel(r.name, 6)),
+        axisTick: { show: false },
+        axisLine: { lineStyle: { color: HAIRLINE } },
+        axisLabel: {
+          color: INK_2,
+          fontSize: 11.5,
+          fontWeight: 600,
+          fontFamily: UI_FONT,
+        },
+      },
+      series: [
+        {
+          name: '原容量',
+          type: 'bar',
+          stack: 'cap',
+          barWidth: 16,
+          cursor: 'pointer',
+          data: combinedRows.map((r) => ({
+            value: Math.max(0, r.baseCap),
+            itemStyle: {
+              color: r.isSelected ? SLATE_MID : 'rgba(148, 163, 184, 0.45)',
+              borderRadius: r.addedCap > 0 ? [4, 0, 0, 4] : [4, 4, 4, 4],
+            },
+          })),
+        },
+        {
+          name: '新增扩容',
+          type: 'bar',
+          stack: 'cap',
+          barWidth: 16,
+          cursor: 'pointer',
+          data: combinedRows.map((r) => ({
+            value: Math.max(0, r.addedCap),
+            cost: r.cost,
+            isSelected: r.isSelected,
+            afterCap: r.baseCap + r.addedCap,
+            itemStyle: r.isSelected
+              ? {
+                  color: {
+                    type: 'linear',
+                    x: 0,
+                    y: 0,
+                    x2: 1,
+                    y2: 0,
+                    colorStops: [
+                      { offset: 0, color: PINE },
+                      { offset: 1, color: PINE_LIGHT },
+                    ],
+                  },
+                  borderRadius: [0, 5, 5, 0],
+                }
+              : {
+                  color: 'rgba(148, 163, 184, 0.14)',
+                  borderColor: '#94A3B8',
+                  borderWidth: 1.3,
+                  borderType: 'dashed',
+                  borderRadius: [0, 5, 5, 0],
+                },
+            label: {
+              show: true,
+              position: 'right',
+              distance: 7,
+              color: r.isSelected ? PINE_DEEP : INK_3,
+              fontSize: 11,
+              fontWeight: r.isSelected ? 700 : 600,
+              fontFamily: NUM_FONT,
+              formatter: () =>
+                r.isSelected
+                  ? `+${intFmt.format(r.addedCap)} · 成本${r.cost}`
+                  : `未选 · 成本${r.cost}`,
+            },
+          })),
+        },
+      ],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leapKey])
+
+  const handleLeapClick = useCallback(
+    (params: Record<string, unknown>) => {
+      const idx = typeof params.dataIndex === 'number' ? params.dataIndex : -1
+      const item = combinedRows[idx]
+      if (item) onLocateShelter(item.id)
+    },
+    [combinedRows, onLocateShelter],
+  )
+
+  return (
+    <section className="rp-card vz-card vz-leap-card" aria-label="扩容容量跃升与候选清单">
+      <div>
+        <div className="vz-card-head">
+          <div>
+            <h3>扩容容量跃升</h3>
+            <p>原容量 + 新增扩容{unselected.length > 0 ? '（含未选候选对照）' : ''}</p>
+          </div>
+          {displayCost !== null && (
+            <span className="rp-pill tone-pine num">
+              成本 {displayCost}{budget !== null ? ` / ${budget}` : ''} 单位
+            </span>
+          )}
+        </div>
+
+        {combinedRows.length > 0 ? (
+          <ResponsiveEChart
+            option={leapOption}
+            height={combinedRows.length >= 4 ? 148 : 132}
+            onClick={handleLeapClick}
+          />
+        ) : (
+          <div className="vz-empty-chart-box is-compact">
+            <p>当前预算内没有可选的扩容项目。</p>
+          </div>
+        )}
+      </div>
+
+      {selected.length > 0 && (
+        <div className="vz-leap-foot">
+          <div className="vz-leap-summary">
+            <div className="vz-swatches">
+              <span><i style={{ background: SLATE_MID }} />原容量</span>
+              <span><i style={{ background: PINE }} />扩容新增</span>
+              {unselected.length > 0 && (
+                <span><i className="is-ghost" />未选候选</span>
+              )}
+            </div>
+            <strong className="num vz-tone-pine">合计 +{intFmt.format(totalAdded)} 人</strong>
+          </div>
+
+          <div className="vz-jump-chips" aria-label="选中扩容场所快捷定位">
+            {selected.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="vz-jump-chip"
+                onClick={() => onLocateShelter(item.id)}
+                title={`在 3D 地图定位 ${item.name}`}
+              >
+                <span className="vz-jump-name">{item.name}</span>
+                <span className="vz-jump-meta num">
+                  +{intFmt.format(item.addedCap)}人 · 成本{item.cost}
+                </span>
+                <ArrowUpRight size={12} className="vz-jump-arrow" />
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}

@@ -1,0 +1,445 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import type { RegionMetadata, ResultLayer, ShelterRecord, TurnEnvelope } from '../api/types'
+import {
+  compactLabel,
+  DiagnosticVisualDashboard,
+  ExpansionLeapChart,
+  RegionalBaselineDashboard,
+  ShelterSystemStructureChart,
+  StrategyMechanismChart,
+} from './ResultsCharts'
+
+type CapturedChartProps = {
+  option: Record<string, unknown>
+  onEvents?: { click?: (params: Record<string, unknown>) => void }
+}
+
+const capturedCharts: CapturedChartProps[] = []
+
+vi.mock('echarts-for-react', () => ({
+  default: ({ option, onEvents }: CapturedChartProps) => {
+    const index = capturedCharts.length
+    capturedCharts.push({ option, onEvents })
+    return (
+      <div
+        data-testid={`mock-echart-${index}`}
+        data-has-click={onEvents?.click ? 'true' : 'false'}
+        onClick={() => onEvents?.click?.({ dataIndex: 0 })}
+      />
+    )
+  },
+}))
+
+const sampleShelters: ShelterRecord[] = [
+  {
+    shelter_id: 'zs_hub_1',
+    name: '中山市实验小学',
+    address: '中山市石岐区永盛街32号',
+    community: '市教体局',
+    capacity: 8000,
+    area_sqm: 37000,
+    phone: null,
+    capacity_level: 'high',
+    lon: 113.3858,
+    lat: 22.547,
+  },
+  {
+    shelter_id: 'zs_hub_2',
+    name: '中山市华侨中学高中部',
+    address: '中山市石岐街道大沙南路13号',
+    community: '市教体局',
+    capacity: 7600,
+    area_sqm: 19000,
+    phone: null,
+    capacity_level: 'high',
+    lon: 113.3879,
+    lat: 22.5496,
+  },
+  {
+    shelter_id: 'zs_hub_3',
+    name: '孙中山纪念堂前广场',
+    address: '孙文中路',
+    community: '石岐街道',
+    capacity: 4800,
+    area_sqm: 12000,
+    phone: null,
+    capacity_level: 'high',
+    lon: 113.3821,
+    lat: 22.5234,
+  },
+  {
+    shelter_id: 'zs_mid_1',
+    name: '中山市石岐中心小学室内应急避护场所',
+    address: '东文路2号',
+    community: '市教体局',
+    capacity: 1400,
+    area_sqm: 2850,
+    phone: null,
+    capacity_level: 'high',
+    lon: 113.4051,
+    lat: 22.5201,
+  },
+  {
+    shelter_id: 'zs_mid_2',
+    name: '中山漫画馆',
+    address: '逸仙湖公园',
+    community: '石岐街道',
+    capacity: 720,
+    area_sqm: 1500,
+    phone: null,
+    capacity_level: 'medium',
+    lon: 113.381,
+    lat: 22.529,
+  },
+  {
+    shelter_id: 'zs_small_1',
+    name: '中山市华侨中学初中部',
+    address: '民族东路',
+    community: '市教体局',
+    capacity: 100,
+    area_sqm: 400,
+    phone: null,
+    capacity_level: 'medium',
+    lon: 113.386,
+    lat: 22.531,
+  },
+  {
+    shelter_id: 'zs_small_2',
+    name: '石岐实验小学',
+    address: '石岐街道',
+    community: '市教体局',
+    capacity: 90,
+    area_sqm: 300,
+    phone: null,
+    capacity_level: 'medium',
+    lon: 113.389,
+    lat: 22.527,
+  },
+  {
+    shelter_id: 'zs_small_3',
+    name: '石岐街道烟墩社区应急避难场所',
+    address: '烟墩社区',
+    community: '烟墩社区',
+    capacity: 10,
+    area_sqm: 80,
+    phone: null,
+    capacity_level: 'low',
+    lon: 113.379,
+    lat: 22.522,
+  },
+]
+
+const sampleRegion: RegionMetadata = {
+  region_id: 'shiqi',
+  town: '石岐街道',
+  role: 'supplementary',
+  data_version: 'v2.0',
+  release_status: 'PASS_DEMO',
+  data_status: 'DEMO_ONLY',
+  enabled: true,
+  demand_nodes: 7336,
+  shelters: 8,
+  od_rows: 183400,
+  reachable_pairs: 178000,
+  population_estimate: 601716.8,
+  coverage: {
+    '10': {
+      threshold_min: 10,
+      demand_nodes: 7336,
+      covered_nodes: 1064,
+      uncovered_nodes: 6272,
+      population_with_candidate: 129834.8,
+      population_total: 601716.8,
+      population_share: 0.2158,
+      interpretation: 'network candidate reachability only',
+    },
+    '15': {
+      threshold_min: 15,
+      demand_nodes: 7336,
+      covered_nodes: 2043,
+      uncovered_nodes: 5293,
+      population_with_candidate: 231618.8,
+      population_total: 601716.8,
+      population_share: 0.3849,
+      interpretation: 'network candidate reachability only',
+    },
+    '20': {
+      threshold_min: 20,
+      demand_nodes: 7336,
+      covered_nodes: 2781,
+      uncovered_nodes: 4555,
+      population_with_candidate: 296110.4,
+      population_total: 601716.8,
+      population_share: 0.4921,
+      interpretation: 'network candidate reachability only',
+    },
+    '30': {
+      threshold_min: 30,
+      demand_nodes: 7336,
+      covered_nodes: 4333,
+      uncovered_nodes: 3003,
+      population_with_candidate: 418777.8,
+      population_total: 601716.8,
+      population_share: 0.696,
+      interpretation: 'network candidate reachability only',
+    },
+  },
+  quality: {
+    real_pilot_accepted: false,
+    verdict: 'DEMO_ONLY',
+    unresolved_shelters: 0,
+    blockers: [],
+  },
+  layers: [],
+}
+
+describe('ResultsCharts visualization suite', () => {
+  afterEach(() => {
+    cleanup()
+    capturedCharts.length = 0
+  })
+
+  it('sanitizes shelter names and never leaks raw zs_ identifiers in compactLabel', () => {
+    expect(compactLabel('孙中山纪念堂前广场')).toBe('纪念堂广场')
+    expect(compactLabel('中山市华侨中学初中部')).toBe('华侨初中')
+    expect(compactLabel('石岐街道烟墩社区应急避难场所')).toBe('烟墩社区')
+    expect(compactLabel('zs_7c10257791')).toBe('避难场所')
+  })
+
+  it('renders RegionalBaselineDashboard with real KPIs, 3 live charts, and clickable bar locate', () => {
+    const onStartRecovery = vi.fn()
+    const onGoPlan = vi.fn()
+    const onLocateShelter = vi.fn()
+
+    render(
+      <RegionalBaselineDashboard
+        region={sampleRegion}
+        shelters={sampleShelters}
+        walkMin={15}
+        demandRatio={0.2}
+        onStartRecovery={onStartRecovery}
+        onGoPlan={onGoPlan}
+        onLocateShelter={onLocateShelter}
+      />,
+    )
+
+    expect(screen.getByText('石岐街道 应急避难空间基线')).toBeInTheDocument()
+    expect(screen.getByText('22,720')).toBeInTheDocument()
+    expect(screen.getByText('7,336')).toBeInTheDocument()
+    expect(screen.getByText('步行网络可达特征')).toBeInTheDocument()
+    expect(capturedCharts).toHaveLength(3)
+
+    // Chart A: reversed Top-8, so dataIndex 0 is the 8th shelter (烟墩社区)
+    fireEvent.click(screen.getByTestId('mock-echart-0'))
+    expect(onLocateShelter).toHaveBeenCalledWith(expect.objectContaining({ shelter_id: 'zs_small_3' }))
+
+    fireEvent.click(screen.getByRole('button', { name: /一键运行灾后恢复演示/ }))
+    expect(onStartRecovery).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /返回沙盘/ }))
+    expect(onGoPlan).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to Pareto capacity concentration curve when coverage has < 2 thresholds and omits CTA on disabled region', () => {
+    const singleCovRegion: RegionMetadata = {
+      ...sampleRegion,
+      enabled: false,
+      coverage: { '15': sampleRegion.coverage['15'] },
+    }
+    render(
+      <RegionalBaselineDashboard
+        region={singleCovRegion}
+        shelters={sampleShelters}
+        walkMin={15}
+        demandRatio={0.2}
+        onStartRecovery={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('避难容量集中度曲线')).toBeInTheDocument()
+    expect(screen.getByText('数据核验中 · 暂不支持规划')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /一键运行灾后恢复演示/ })).not.toBeInTheDocument()
+  })
+
+  it('renders DiagnosticVisualDashboard with coverage ring, real 4-bucket utilization breakdown, and evidence action', () => {
+    const onOpenEvidence = vi.fn()
+    const onLocateShelter = vi.fn()
+    const turn: TurnEnvelope = {
+      turn_id: 't-stress',
+      session_id: 's-1',
+      status: 'SUCCEEDED',
+      task_type: 'stress_test',
+      result_id: 'res-stress-1',
+      metrics: {
+        served_demand: 7158,
+        total_demand: 120343,
+        coverage_ratio: 0.0595,
+        weighted_walk_time_min: 8.7,
+      },
+    }
+    const layers: ResultLayer[] = [{
+      layer_id: 'shelter_utilization',
+      variant: 'auto',
+      kind: 'table',
+      rows: [
+        { shelter_id: 'zs_hub_1', load_persons: 4200, utilization: 1.0, capacity_persons: 4200 },
+        { shelter_id: 'zs_hub_2', load_persons: 2200, utilization: 0.88, capacity_persons: 2500 },
+        { shelter_id: 'zs_hub_3', load_persons: 0, utilization: 0, capacity_persons: 0 },
+        { shelter_id: 'zs_mid_1', load_persons: 758, utilization: 0.54, capacity_persons: 1400 },
+      ],
+    }]
+
+    render(
+      <DiagnosticVisualDashboard
+        turn={turn}
+        isStress
+        shelters={sampleShelters.slice(0, 4)}
+        layers={layers}
+        conditionsLabel="15 分钟步行 · 20% 需求"
+        onOpenEvidence={onOpenEvidence}
+        onLocateShelter={onLocateShelter}
+      />,
+    )
+
+    expect(screen.getByText('受灾模拟结果')).toBeInTheDocument()
+    expect(screen.getByText('7,158')).toBeInTheDocument()
+    expect(screen.getByText('避难需求覆盖与缺口构成')).toBeInTheDocument()
+    expect(screen.getByText('全区避难场所负荷分布')).toBeInTheDocument()
+    expect(capturedCharts).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: /校验明细/ }))
+    expect(onOpenEvidence).toHaveBeenCalledWith('res-stress-1')
+
+    // Click top-loaded bar chart (index 0 in reversed top-3 = zs_mid_1)
+    fireEvent.click(screen.getByTestId('mock-echart-1'))
+    expect(onLocateShelter).toHaveBeenCalledWith(expect.objectContaining({ shelter_id: 'zs_mid_1' }))
+  })
+
+  it('renders StrategyMechanismChart with budget slot utilization, preserves conclusion copy, and memoizes options', () => {
+    const props = {
+      mipGain: 900,
+      greedyGain: 640,
+      budget: 6,
+      mipCost: 6,
+      greedyCost: 4,
+      mipSelectedNames: ['中山市华侨中学初中部', '石岐街道烟墩社区应急避难场所'],
+      greedySelectedNames: ['石岐实验小学'],
+      mipOptionCosts: [
+        { name: '中山市华侨中学初中部', cost: 3, gain: 450 },
+        { name: '石岐街道烟墩社区应急避难场所', cost: 3, gain: 450 },
+      ],
+      greedyOptionCosts: [
+        { name: '石岐实验小学', cost: 4, gain: 640 },
+      ],
+    }
+
+    const { rerender } = render(<StrategyMechanismChart {...props} />)
+
+    expect(screen.getByText('全局优化 vs 逐个挑选')).toBeInTheDocument()
+    expect(screen.getByText('多安置 +260 人')).toBeInTheDocument()
+    expect(screen.getByText(/全局优化多服务/)).toBeInTheDocument()
+    expect(screen.getByText('6/6 (100%)')).toBeInTheDocument()
+    expect(screen.getByText('4/6 (67%)')).toBeInTheDocument()
+    expect(screen.getByText('闲置 2')).toBeInTheDocument()
+
+    const firstOptionRef = capturedCharts[0].option
+    // Re-render with cloned arrays holding identical values: option reference MUST remain identical
+    rerender(
+      <StrategyMechanismChart
+        {...props}
+        mipSelectedNames={[...props.mipSelectedNames]}
+        greedySelectedNames={[...props.greedySelectedNames]}
+        mipOptionCosts={props.mipOptionCosts.map((o) => ({ ...o }))}
+        greedyOptionCosts={props.greedyOptionCosts.map((o) => ({ ...o }))}
+      />,
+    )
+    expect(capturedCharts[1].option).toBe(firstOptionRef)
+  })
+
+  it('handles StrategyMechanismChart when greedy comparison is unavailable', () => {
+    render(
+      <StrategyMechanismChart
+        mipGain={900}
+        greedyGain={0}
+        greedyAvailable={false}
+        budget={6}
+        mipCost={6}
+        greedyCost={null}
+        mipSelectedNames={['中山市华侨中学初中部']}
+        greedySelectedNames={[]}
+      />,
+    )
+
+    expect(screen.getByText('本次结果未返回贪心对照数据。')).toBeInTheDocument()
+    expect(capturedCharts).toHaveLength(0)
+  })
+
+  it('renders ShelterSystemStructureChart with concentric recovery composition and operational status counts', () => {
+    const layers: ResultLayer[] = [{
+      layer_id: 'shelter_utilization_recovered',
+      variant: 'auto',
+      kind: 'table',
+      rows: [
+        { shelter_id: 'zs_hub_1', load_persons: 8000, utilization: 1.0, capacity_persons: 8000 },
+        { shelter_id: 'zs_hub_2', load_persons: 7000, utilization: 0.92, capacity_persons: 7600 },
+        { shelter_id: 'zs_hub_3', load_persons: 0, utilization: 0, capacity_persons: 0 },
+        { shelter_id: 'zs_small_1', load_persons: 550, utilization: 1.0, capacity_persons: 550 },
+        { shelter_id: 'zs_mid_1', load_persons: 400, utilization: 0.28, capacity_persons: 1400 },
+      ],
+    }]
+
+    render(
+      <ShelterSystemStructureChart
+        baselineServed={11958}
+        damagedServed={7158}
+        recoveredServed={8058}
+        recoveryRatio={0.1874}
+        layers={layers}
+        shelters={sampleShelters.slice(0, 6)}
+        damagedIds={['zs_hub_3']}
+        expandedIds={['zs_small_1']}
+      />,
+    )
+
+    expect(screen.getByText('全区承载与恢复结构')).toBeInTheDocument()
+    expect(screen.getByText('18.7%')).toBeInTheDocument()
+    expect(screen.getByText('7,158')).toBeInTheDocument()
+    expect(screen.getByText('+900')).toBeInTheDocument()
+    expect(screen.getByText('3,900')).toBeInTheDocument()
+    expect(capturedCharts).toHaveLength(1)
+  })
+
+  it('renders ExpansionLeapChart with selected + unselected ghost candidates and clickable full-name jump chips', () => {
+    const onLocateShelter = vi.fn()
+    render(
+      <ExpansionLeapChart
+        selected={[
+          { id: 'zs_small_1', name: '中山市华侨中学初中部', baseCap: 100, addedCap: 450, cost: 3 },
+          { id: 'zs_small_3', name: '石岐街道烟墩社区应急避难场所', baseCap: 10, addedCap: 450, cost: 3 },
+        ]}
+        unselectedCandidates={[
+          { id: 'zs_small_2', name: '石岐实验小学', baseCap: 90, addedCap: 640, cost: 4 },
+        ]}
+        totalCost={6}
+        budget={6}
+        onLocateShelter={onLocateShelter}
+      />,
+    )
+
+    expect(screen.getByText('扩容容量跃升')).toBeInTheDocument()
+    expect(screen.getByText('成本 6 / 6 单位')).toBeInTheDocument()
+    expect(screen.getByText('合计 +900 人')).toBeInTheDocument()
+    // Full shelter names preserved in DOM for App.test.tsx compatibility
+    const chip = screen.getByRole('button', { name: /中山市华侨中学初中部/ })
+    expect(chip).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /石岐街道烟墩社区应急避难场所/ })).toBeInTheDocument()
+
+    fireEvent.click(chip)
+    expect(onLocateShelter).toHaveBeenCalledWith('zs_small_1')
+
+    // Chart click on dataIndex 0 (reversed list -> unselected zs_small_2)
+    fireEvent.click(screen.getByTestId('mock-echart-0'))
+    expect(onLocateShelter).toHaveBeenCalledWith('zs_small_2')
+  })
+})
