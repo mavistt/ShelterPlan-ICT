@@ -70,7 +70,7 @@
 /* ---------- MapLibre Scale Bar (glides cleanly away from bottom-right AgentDock) ---------- */
 .dx-map .maplibregl-ctrl-bottom-right,
 .map-stage.mp-stage .maplibregl-ctrl-bottom-right {
-  right: 208px !important;
+  right: 250px !important;
   bottom: 22px !important;
   z-index: 18;
   transition: right var(--mp-dur) var(--mp-ease);
@@ -429,14 +429,14 @@
 }
 
 .mp-sc-action.is-active {
-  background: var(--mp-vermilion);
-  border-color: var(--mp-vermilion);
-  color: #FFFFFF;
-  box-shadow: 0 4px 12px rgba(217, 71, 43, 0.26);
+  background: rgba(15, 23, 42, 0.06);
+  border-color: var(--dx-line-strong, rgba(15, 23, 42, 0.17));
+  color: var(--mp-ink);
+  box-shadow: none;
 }
 
 .mp-sc-action.is-active:hover {
-  background: #BD361D;
+  background: rgba(15, 23, 42, 0.11);
 }
 
 /* ---------- Bottom-Left Floating Glass Legend Capsule ---------- */
@@ -669,26 +669,18 @@
 
 .mp-lp-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 12px 14px 10px;
+  padding: 12px 14px 11px;
   border-bottom: 1px solid var(--mp-line);
-}
-
-.mp-overline {
-  display: block;
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.11em;
-  color: var(--mp-blue);
 }
 
 .mp-lp-head strong {
   display: block;
-  margin-top: 2px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--mp-ink);
 }
 
@@ -844,27 +836,35 @@
   line-height: 1.3;
 }
 
-.mp-check {
-  width: 17px;
-  height: 17px;
-  border: 1.5px solid rgba(15, 23, 42, 0.22);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.8);
-  color: #FFFFFF;
-  display: grid;
-  place-items: center;
+/* Apple-style iOS pill toggle switches */
+.mp-ios-switch {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
   flex: none;
-  transition: background 150ms ease, border-color 150ms ease;
+  transition: background 200ms var(--mp-ease);
 }
 
-.mp-check.is-on {
-  background: var(--mp-ink);
-  border-color: var(--mp-ink);
+.mp-ios-switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.24);
+  transition: transform 200ms var(--mp-ease);
 }
 
-.mp-check.is-on.is-blue {
+.mp-ios-switch.is-on {
   background: var(--mp-blue);
-  border-color: var(--mp-blue);
+}
+
+.mp-ios-switch.is-on i {
+  transform: translateX(14px);
 }
 
 .mp-opacity-row {
@@ -885,7 +885,7 @@
   width: 100%;
   height: 4px;
   margin: 0;
-  accent-color: #EA580C;
+  accent-color: var(--mp-blue);
   cursor: pointer;
 }
 
