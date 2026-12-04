@@ -691,6 +691,10 @@
   overflow-y: auto;
 }
 
+.mp-layer-panel.has-card-above .mp-lp-body {
+  max-height: min(450px, calc(100vh - 464px));
+}
+
 .mp-lp-group {
   padding: 9px 10px 10px;
   border-bottom: 1px solid var(--mp-line);

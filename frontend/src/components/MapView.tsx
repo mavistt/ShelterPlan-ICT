@@ -228,7 +228,7 @@ function buildShelterExtrusionGeoJson(
         : routineCylinderHeight(capRaw)
 
     const shaftColor = bucket === 'damaged'
-      ? '#D9472B'
+      ? '#D92D20'
       : bucket === 'ok'
         ? '#2A9D8F'
         : bucket === 'amber'
@@ -269,26 +269,26 @@ function buildShelterExtrusionGeoJson(
         geometry: makeCirclePolygon(lon, lat, rm + 25, 24),
       })
     } else if (isStressed) {
-      // 3D stepped vermilion alert pedestal with crisp white moat so it pops over warm terrain
+      // 3D stepped vermilion alert pedestal with wide white moat so it pops over golden terrain
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'stress-outer', __base: 0, __h: 15, __color: '#D9472B' },
-        geometry: makeCirclePolygon(lon, lat, rm + 50, 24),
+        properties: { shelter_id: sid, __kind: 'stress-outer', __base: 0, __h: 15, __color: '#D92D20' },
+        geometry: makeCirclePolygon(lon, lat, rm + 54, 24),
       })
       features.push({
         type: 'Feature',
         properties: { shelter_id: sid, __kind: 'stress-gap', __base: 0, __h: 19, __color: '#FFFFFF' },
-        geometry: makeCirclePolygon(lon, lat, rm + 38, 24),
+        geometry: makeCirclePolygon(lon, lat, rm + 40, 24),
       })
       features.push({
         type: 'Feature',
         properties: { shelter_id: sid, __kind: 'stress-ring', __base: 0, __h: 24, __color: '#EF4444' },
-        geometry: makeCirclePolygon(lon, lat, rm + 26, 24),
+        geometry: makeCirclePolygon(lon, lat, rm + 27, 24),
       })
     }
 
     // Crisp white architectural rim plinth (lifts every shelter cleanly off terrain)
-    const plinthTop = isExpanded || isStressed ? 30 : 20
+    const plinthTop = isExpanded || isStressed ? 32 : 20
     features.push({
       type: 'Feature',
       properties: {
@@ -298,7 +298,7 @@ function buildShelterExtrusionGeoJson(
         __h: plinthTop,
         __color: '#FFFFFF',
       },
-      geometry: makeCirclePolygon(lon, lat, rm + (isExpanded || isStressed ? 14 : 9), 22),
+      geometry: makeCirclePolygon(lon, lat, rm + (isExpanded || isStressed ? 16 : 9), 22),
     })
 
     if (isExpanded && !isStressed) {
@@ -320,22 +320,27 @@ function buildShelterExtrusionGeoJson(
         geometry: makeCirclePolygon(lon, lat, rm + 3, 22),
       })
     } else if (isStressed) {
-      // Tall vermilion alert beacon with crisp white upper lighthouse band
-      const bandH = h - 72
+      // Deep crimson-vermilion alert beacon with bold white mid-collar + crisp white crown cap
+      const bandH = h - 92
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'shaft', __base: plinthTop - 2, __h: bandH, __color: '#D9472B' },
-        geometry: makeCirclePolygon(lon, lat, rm, 22),
+        properties: { shelter_id: sid, __kind: 'shaft-white-sleeve', __base: plinthTop - 2, __h: 165, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + 5, 22),
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'stress-band', __base: bandH, __h: bandH + 15, __color: '#FFFFFF' },
-        geometry: makeCirclePolygon(lon, lat, rm + 2, 22),
+        properties: { shelter_id: sid, __kind: 'shaft', __base: plinthTop - 2, __h: bandH, __color: '#D92D20' },
+        geometry: makeCirclePolygon(lon, lat, rm + 1, 22),
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'stress-cap', __base: bandH + 15, __h: h, __color: '#D9472B' },
-        geometry: makeCirclePolygon(lon, lat, rm + 2, 22),
+        properties: { shelter_id: sid, __kind: 'stress-band', __base: bandH, __h: bandH + 22, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + 5, 22),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'stress-cap', __base: bandH + 22, __h: h + 16, __color: '#D92D20' },
+        geometry: makeCirclePolygon(lon, lat, rm + 3, 22),
       })
     } else {
       // Main load-colored 3D shelter cylinder
@@ -479,16 +484,15 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string, is
       paint: {
         'fill-extrusion-height': ['get', '__h'],
         'fill-extrusion-base': 0,
-        'fill-extrusion-opacity': 0.76,
+        'fill-extrusion-opacity': 0.72,
         'fill-extrusion-vertical-gradient': true,
         'fill-extrusion-color': [
           'interpolate', ['linear'], ['get', '__t'],
           0, '#FEFCE8',
-          0.3, '#FEF08A',
-          0.56, '#FDE047',
-          0.76, '#FBBF24',
-          0.92, '#FB923C',
-          1.0, '#EA580C',
+          0.32, '#FEF08A',
+          0.58, '#FDE047',
+          0.82, '#F59E0B',
+          1.0, '#F2852E',
         ],
       },
     }]
@@ -578,7 +582,7 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string, is
       paint: {
         'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 13, 2.7, 15, 4.1],
         'circle-color': '#0E7A65',
-        'circle-opacity': 0.32,
+        'circle-opacity': 0.38,
       },
     }]
   }
@@ -588,9 +592,9 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string, is
       source: sourceId,
       type: 'circle' as const,
       paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.35, 13, 2.25, 15, 3.5],
-        'circle-color': '#3E547A',
-        'circle-opacity': 0.48,
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 1.4, 13, 2.35, 15, 3.6],
+        'circle-color': '#3B527E',
+        'circle-opacity': 0.58,
       },
     }]
   }
@@ -1230,7 +1234,7 @@ export function MapView({
             spec.paint['heatmap-opacity'] = interactiveRef.current.effectiveHeatOpacity
           }
           if (id === 'population_3d' && spec.type === 'fill-extrusion' && spec.paint) {
-            spec.paint['fill-extrusion-opacity'] = Math.min(0.9, Math.max(0.26, interactiveRef.current.heatmapOpacity * 1.72))
+            spec.paint['fill-extrusion-opacity'] = Math.min(0.85, Math.max(0.24, interactiveRef.current.heatmapOpacity * 1.6))
           }
           map.addLayer(spec)
         })
@@ -1305,7 +1309,7 @@ export function MapView({
     }
     const pop3dId = 'sp-layer-sp-source-population_3d-extrusion'
     if (map.getLayer(pop3dId)) {
-      map.setPaintProperty(pop3dId, 'fill-extrusion-opacity', Math.min(0.9, Math.max(0.26, heatmapOpacity * 1.72)))
+      map.setPaintProperty(pop3dId, 'fill-extrusion-opacity', Math.min(0.85, Math.max(0.24, heatmapOpacity * 1.6)))
     }
   }, [effectiveHeatOpacity, heatmapOpacity, mapReady, styleRevision])
 
@@ -1533,7 +1537,7 @@ export function MapView({
 
       {/* Floating glass Layer Control Popover (offset to clear left PlanPanel & bottom switcher) */}
       {layerPanelOpen && (
-        <div className="mp-layer-panel" role="dialog" aria-label="图层与地形">
+        <div className={`mp-layer-panel ${selectedShelter ? 'has-card-above' : ''}`} role="dialog" aria-label="图层与地形">
           <div className="mp-lp-head">
             <strong>图层与地形</strong>
             <button
@@ -1566,7 +1570,7 @@ export function MapView({
                   </span>
                   <span className="mp-layer-copy">
                     <strong>人口地形 3D</strong>
-                    <small>三维人口地形</small>
+                    <small>高度按人口密度三维拉伸</small>
                   </span>
                   <span className={`mp-ios-switch ${showPop3D ? 'is-on' : ''}`} aria-hidden="true">
                     <i />
@@ -1693,7 +1697,7 @@ export function MapView({
                   <span className="mp-swatch is-road" aria-hidden="true" />
                   <span className="mp-layer-copy">
                     <strong>步行路网</strong>
-                    <small>{basemapStyle === 'local_vector' ? '极简底图默认开启' : '步行路网'}</small>
+                    <small>{basemapStyle === 'local_vector' ? '极简底图默认开启' : '街道步行可达路网'}</small>
                   </span>
                   <span className={`mp-ios-switch ${roadsOn ? 'is-on' : ''}`} aria-hidden="true">
                     <i />
