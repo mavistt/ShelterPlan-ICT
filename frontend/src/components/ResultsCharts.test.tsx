@@ -226,6 +226,8 @@ describe('ResultsCharts visualization suite', () => {
 
     expect(screen.getByText('石岐街道 应急避难空间基线')).toBeInTheDocument()
     expect(screen.getByText('22,720')).toBeInTheDocument()
+    expect(screen.getByText('60.2')).toBeInTheDocument()
+    expect(screen.getByText('万人')).toBeInTheDocument()
     expect(screen.getByText('7,336')).toBeInTheDocument()
     expect(screen.getByText('步行网络可达特征')).toBeInTheDocument()
     expect(capturedCharts).toHaveLength(3)

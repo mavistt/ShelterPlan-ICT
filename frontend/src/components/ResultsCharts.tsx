@@ -133,6 +133,12 @@ function formatWanPeople(n: number): string {
   return intFmt.format(Math.round(n))
 }
 
+function splitPopulationDisplay(n: number): { value: string; unit: string } {
+  if (!Number.isFinite(n)) return { value: '—', unit: '' }
+  if (n >= 10_000) return { value: dec1Fmt.format(n / 10_000), unit: '万人' }
+  return { value: intFmt.format(Math.round(n)), unit: '人' }
+}
+
 export function compactLabel(name: string, maxLen = 7): string {
   const raw = (name ?? '').trim()
   if (!raw || /^zs_[a-z0-9]+$/i.test(raw)) return '避难场所'
@@ -357,6 +363,7 @@ export function RegionalBaselineDashboard({
   )
 
   const scenarioDemand = Math.round((region.population_estimate || 0) * demandRatio)
+  const popDisplay = splitPopulationDisplay(region.population_estimate)
   const isDisabledRegion = region.enabled === false
 
   // Stable serialization keys so parent re-renders never reset ECharts animations
@@ -822,8 +829,8 @@ export function RegionalBaselineDashboard({
           <div className="vz-kpi-tile">
             <span className="vz-kpi-label">辖区估算人口</span>
             <strong className="vz-kpi-val num">
-              {formatWanPeople(region.population_estimate)}
-              <em>人</em>
+              {popDisplay.value}
+              {popDisplay.unit && <em>{popDisplay.unit}</em>}
             </strong>
             <span className="vz-kpi-sub num">
               {Math.round(demandRatio * 100)}% 避难需求约 {formatWanPeople(scenarioDemand)} 人
@@ -947,20 +954,20 @@ export function RegionalBaselineDashboard({
           <div className="vz-insight-box">
             {useWalkCurve && activeCoverage ? (
               <>
-                <span className="vz-insight-badge">当前 {activeCoverage.threshold_min} 分钟</span>
+                <span className="vz-insight-badge">{activeCoverage.threshold_min}分钟</span>
                 <p>
-                  候选可达 <b className="num">{formatWanPeople(activeCoverage.population_with_candidate)}</b> 人
-                  （<b className="num">{(activeCoverage.population_share * 100).toFixed(1)}%</b>），覆盖{' '}
-                  <b className="num">{intFmt.format(activeCoverage.covered_nodes)}</b> / {intFmt.format(activeCoverage.demand_nodes)} 个网格。
+                  可达 <b className="num">{splitPopulationDisplay(activeCoverage.population_with_candidate).value}{splitPopulationDisplay(activeCoverage.population_with_candidate).unit}</b>
+                  （<b className="num">{(activeCoverage.population_share * 100).toFixed(1)}%</b>）·{' '}
+                  <b className="num">{intFmt.format(activeCoverage.covered_nodes)}</b>/{intFmt.format(activeCoverage.demand_nodes)} 网格
                 </p>
               </>
             ) : (
               <>
-                <span className="vz-insight-badge">集中度特征</span>
+                <span className="vz-insight-badge">集中度</span>
                 <p>
-                  前 <b className="num">3</b> 处枢纽承载 <b className="num">{dec1Fmt.format(top3SharePct)}%</b> 总容量，前{' '}
-                  <b className="num">{Math.min(8, sortedShelters.length)}</b> 处累计达{' '}
-                  <b className="num">{dec1Fmt.format(top8SharePct)}%</b>。
+                  前 <b className="num">3</b> 处占 <b className="num">{dec1Fmt.format(top3SharePct)}%</b> · 前{' '}
+                  <b className="num">{Math.min(8, sortedShelters.length)}</b> 处占{' '}
+                  <b className="num">{dec1Fmt.format(top8SharePct)}%</b>
                 </p>
               </>
             )}
@@ -1128,9 +1135,9 @@ export function DiagnosticVisualDashboard({
                 name: '未覆盖缺口',
                 value: gapRounded,
                 itemStyle: {
-                  color: 'rgba(217, 71, 43, 0.16)',
-                  borderColor: 'rgba(217, 71, 43, 0.42)',
-                  borderWidth: 1.2,
+                  color: 'rgba(217, 71, 43, 0.11)',
+                  borderColor: 'rgba(217, 71, 43, 0.30)',
+                  borderWidth: 1,
                 },
               }]
             : []),
@@ -1270,7 +1277,7 @@ export function DiagnosticVisualDashboard({
         <div className="vz-diag-head-grid">
           <div className="vz-hero-titles">
             <h1>{isStress ? '受灾模拟结果' : '现状评估'}</h1>
-            <p>{conditionsLabel} 情景下的真实路网容量约束分配诊断；进一步运行恢复规划可生成全局最优扩容方案。</p>
+            <p>{conditionsLabel} 下的真实路网容量约束分配诊断，可继续生成最优恢复方案。</p>
           </div>
 
           <div className="vz-diag-kpis">
@@ -2067,7 +2074,7 @@ export function ExpansionLeapChart({
           return `<strong>${escapeHtml(item.name)}</strong> <span style="color:${INK_3}">[候选未选]</span><br/>原容量：<b style="font-family:${NUM_FONT}">${intFmt.format(item.baseCap)}</b> 人 · 拟扩容 <b style="font-family:${NUM_FONT}">+${intFmt.format(item.addedCap)}</b> 人<br/>需成本：<b style="font-family:${NUM_FONT}">${item.cost}</b> 单位（组合寻优未纳入）`
         },
       },
-      grid: { left: 4, right: 92, top: 6, bottom: 16, containLabel: true },
+      grid: { left: 4, right: 132, top: 6, bottom: 16, containLabel: true },
       xAxis: {
         type: 'value',
         min: 0,
@@ -2147,14 +2154,30 @@ export function ExpansionLeapChart({
               show: true,
               position: 'right',
               distance: 7,
-              color: r.isSelected ? PINE_DEEP : INK_3,
-              fontSize: 11,
-              fontWeight: r.isSelected ? 700 : 600,
-              fontFamily: NUM_FONT,
               formatter: () =>
                 r.isSelected
-                  ? `+${intFmt.format(r.addedCap)} · 成本${r.cost}`
-                  : `未选 · 成本${r.cost}`,
+                  ? `{tot|${intFmt.format(r.baseCap + r.addedCap)}人} {gain|(+${intFmt.format(r.addedCap)} · 成本${r.cost})}`
+                  : `{muted|未选 · 成本${r.cost}}`,
+              rich: {
+                tot: {
+                  color: INK,
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  fontFamily: NUM_FONT,
+                },
+                gain: {
+                  color: PINE_DEEP,
+                  fontSize: 10.5,
+                  fontWeight: 700,
+                  fontFamily: NUM_FONT,
+                },
+                muted: {
+                  color: INK_3,
+                  fontSize: 11,
+                  fontWeight: 600,
+                  fontFamily: NUM_FONT,
+                },
+              },
             },
           })),
         },
@@ -2222,11 +2245,14 @@ export function ExpansionLeapChart({
                 onClick={() => onLocateShelter(item.id)}
                 title={`在 3D 地图定位 ${item.name}`}
               >
+                <MapPin size={12} className="vz-jump-pin" aria-hidden="true" />
                 <span className="vz-jump-name">{item.name}</span>
                 <span className="vz-jump-meta num">
                   +{intFmt.format(item.addedCap)}人 · 成本{item.cost}
                 </span>
-                <ArrowUpRight size={12} className="vz-jump-arrow" />
+                <span className="vz-jump-arrow-pill" aria-hidden="true">
+                  <ArrowUpRight size={11} />
+                </span>
               </button>
             ))}
           </div>
