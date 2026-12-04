@@ -64,8 +64,9 @@ export function PlanPanel({
   const setBudgetId = useWorkspace((s) => s.setBudgetId)
   const planTab = useWorkspace((s) => s.planTab)
   const setPlanTab = useWorkspace((s) => s.setPlanTab)
+  const candsOpen = useWorkspace((s) => s.candidatesExpanded)
+  const setCandidatesExpanded = useWorkspace((s) => s.setCandidatesExpanded)
 
-  const [candsOpen, setCandsOpen] = useState(false)
   const [pendingAction, setPendingAction] = useState<'assess' | 'damage' | 'recover' | 'pick' | null>(null)
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
 
@@ -457,7 +458,7 @@ export function PlanPanel({
                 type="button"
                 className="dx-collapse-toggle"
                 aria-expanded={candsOpen}
-                onClick={() => setCandsOpen((v) => !v)}
+                onClick={() => setCandidatesExpanded(!candsOpen)}
               >
                 <span>查看候选场所</span>
                 <span className="dx-collapse-meta num">

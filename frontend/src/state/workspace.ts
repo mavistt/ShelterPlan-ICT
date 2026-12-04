@@ -69,6 +69,7 @@ export type WorkspaceState = {
   is3D: boolean
   mapCamera: MapCameraTarget | null
   agentOpen: boolean
+  candidatesExpanded: boolean
   // Map-First UI state
   activeMode: TaskMode
   drawerOpen: boolean
@@ -101,6 +102,7 @@ export type WorkspaceState = {
   toggle3D: () => void
   setMapCamera: (target: Omit<MapCameraTarget, 'seq'>) => void
   setAgentOpen: (open: boolean) => void
+  setCandidatesExpanded: (open: boolean) => void
   setActiveMode: (mode: TaskMode) => void
   setDrawerOpen: (open: boolean) => void
   setCopilotOpen: (open: boolean) => void
@@ -145,6 +147,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   is3D: true,
   mapCamera: null,
   agentOpen: false,
+  candidatesExpanded: false,
   activeMode: 'assess',
   drawerOpen: true,
   copilotOpen: true,
@@ -172,6 +175,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
       stressedShelterIds: [],
       optCandidates: [],
       recoveryPlan: null,
+      candidatesExpanded: false,
       page: 'plan',
       planTab: 'assess',
     })
@@ -217,6 +221,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
     mapCamera: { ...target, seq: (state.mapCamera?.seq ?? 0) + 1 },
   })),
   setAgentOpen: (agentOpen) => set({ agentOpen }),
+  setCandidatesExpanded: (candidatesExpanded) => set({ candidatesExpanded }),
   setActiveMode: (activeMode) => set({ activeMode, drawerOpen: true }),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setCopilotOpen: (copilotOpen) => set({ copilotOpen }),

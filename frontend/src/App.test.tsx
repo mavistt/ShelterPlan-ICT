@@ -139,6 +139,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       is3D: true,
       mapCamera: null,
       agentOpen: false,
+      candidatesExpanded: false,
     })
   })
 
