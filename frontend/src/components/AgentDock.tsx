@@ -642,43 +642,86 @@ function AssistantBubble({
             )}
 
             {showMapAction && (
-              <div className={`ad-map-actions ${actionTargets.length >= 3 || (recoveryComp && actionTargets.some((t) => t.tierLabel)) ? 'is-multi' : ''}`}>
-                {recoveryComp && (
+              recoveryComp && actionTargets.length >= 3 ? (
+                <div className="ad-map-actions-stack">
+                  <div className="ad-action-primary-row">
+                    <button
+                      type="button"
+                      className="ad-map-btn results"
+                      onClick={onOpenResults}
+                    >
+                      <span>查看效果简报</span>
+                      <ArrowRight size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ad-map-btn primary"
+                      onClick={() => onShowOnMap(relatedShelters)}
+                    >
+                      <MapPin size={12} />
+                      <span>显示在地图</span>
+                    </button>
+                    <span className="ad-action-count num">{actionTargets.length} 处扩容点</span>
+                  </div>
+                  <div className="ad-action-shelter-row">
+                    {actionTargets.map((item) => (
+                      <button
+                        key={item.key}
+                        type="button"
+                        className="ad-map-btn shelter"
+                        title={item.tierLabel ? `定位到「${item.shelter.name} · ${item.tierLabel}」` : `定位到「${item.shelter.name}」`}
+                        aria-label={item.tierLabel ? `定位到 ${item.shelter.name} ${item.tierLabel}` : `定位到 ${item.shelter.name}`}
+                        onClick={() => onFocusShelter(item.shelter)}
+                      >
+                        <span>{compactShelterLabel(item.shelter.name)}</span>
+                        {item.tierLabel && (
+                          <em className={`ad-tier-tag ${item.tierLabel === 'Ⅱ档' ? 'is-t2' : 'is-t1'}`}>
+                            {item.tierLabel}
+                          </em>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <div className={`ad-map-actions ${recoveryComp && actionTargets.some((t) => t.tierLabel) ? 'is-multi' : ''}`}>
+                  {recoveryComp && (
+                    <button
+                      type="button"
+                      className="ad-map-btn results"
+                      onClick={onOpenResults}
+                    >
+                      <span>查看效果简报</span>
+                      <ArrowRight size={12} />
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="ad-map-btn results"
-                    onClick={onOpenResults}
+                    className="ad-map-btn primary"
+                    onClick={() => onShowOnMap(relatedShelters)}
                   >
-                    <span>查看效果简报</span>
-                    <ArrowRight size={12} />
+                    <MapPin size={12} />
+                    <span>显示在地图</span>
                   </button>
-                )}
-                <button
-                  type="button"
-                  className="ad-map-btn primary"
-                  onClick={() => onShowOnMap(relatedShelters)}
-                >
-                  <MapPin size={12} />
-                  <span>显示在地图</span>
-                </button>
-                {actionTargets.map((item) => (
-                  <button
-                    key={item.key}
-                    type="button"
-                    className="ad-map-btn shelter"
-                    title={item.tierLabel ? `定位到「${item.shelter.name} · ${item.tierLabel}」` : `定位到「${item.shelter.name}」`}
-                    aria-label={item.tierLabel ? `定位到 ${item.shelter.name} ${item.tierLabel}` : `定位到 ${item.shelter.name}`}
-                    onClick={() => onFocusShelter(item.shelter)}
-                  >
-                    <span>{compactShelterLabel(item.shelter.name)}</span>
-                    {item.tierLabel && (
-                      <em className={`ad-tier-tag ${item.tierLabel === 'Ⅱ档' ? 'is-t2' : 'is-t1'}`}>
-                        {item.tierLabel}
-                      </em>
-                    )}
-                  </button>
-                ))}
-              </div>
+                  {actionTargets.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className="ad-map-btn shelter"
+                      title={item.tierLabel ? `定位到「${item.shelter.name} · ${item.tierLabel}」` : `定位到「${item.shelter.name}」`}
+                      aria-label={item.tierLabel ? `定位到 ${item.shelter.name} ${item.tierLabel}` : `定位到 ${item.shelter.name}`}
+                      onClick={() => onFocusShelter(item.shelter)}
+                    >
+                      <span>{compactShelterLabel(item.shelter.name)}</span>
+                      {item.tierLabel && (
+                        <em className={`ad-tier-tag ${item.tierLabel === 'Ⅱ档' ? 'is-t2' : 'is-t1'}`}>
+                          {item.tierLabel}
+                        </em>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )
             )}
           </>
         )}
@@ -772,27 +815,11 @@ export function AgentDock({
     }
   }, [agentOpen, latestAssistantTurn])
 
-  // Auto-scroll stream intelligently: show bottom while streaming/sending,
-  // and align the latest assistant card's top (including tool chip) cleanly inside the viewport when complete
+  // Auto-scroll stream cleanly to the bottom of the latest turn so delta cards and action buttons stay visible
   useEffect(() => {
     if (!agentOpen || !listRef.current) return
     const el = listRef.current
-    if (isBusy || !latestAssistantTurn) {
-      el.scrollTop = el.scrollHeight
-      syncScrollEdges()
-      return
-    }
-    const lastAssistant = el.querySelector('.ad-msg-assistant:last-of-type') as HTMLElement | null
-    if (!lastAssistant) {
-      el.scrollTop = el.scrollHeight
-      syncScrollEdges()
-      return
-    }
-    if (lastAssistant.offsetHeight > el.clientHeight - 20) {
-      el.scrollTop = Math.max(0, lastAssistant.offsetTop - 10)
-    } else {
-      el.scrollTop = el.scrollHeight
-    }
+    el.scrollTop = el.scrollHeight
     syncScrollEdges()
   }, [agentOpen, isBusy, messages.length, latestAssistantTurn?.turn_id, latestAssistantTurn?.status, latestAssistantTurn?.message, syncScrollEdges])
 

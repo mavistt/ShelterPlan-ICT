@@ -590,9 +590,16 @@ export function buildExecutiveSummary(
       ? `${(cmp.recovery_ratio.value * 100).toFixed(1)}%`
       : null
     const selectedMeta = extractSelectedOptions(turn, rawText, shelterById)
-    const selectedNames = selectedMeta.map((opt) =>
-      opt.tierLabel ? `「${opt.shelter.name} · ${opt.tierLabel}」` : `「${opt.shelter.name}」`,
-    )
+    const formatRecoveryShelterName = (name: string) => {
+      if (selectedMeta.length < 3) return name
+      return name
+        .replace(/^(?:石岐|东区)街道(.+?)(?:(?:室内)?应急避[护难](?:场所|中心)|党群服务中心办公楼|经联社办公楼)$/, '$1')
+        .replace(/^中山市(.+?)(?:室内)?应急避[护难](?:场所|中心)$/, '$1')
+    }
+    const selectedNames = selectedMeta.map((opt) => {
+      const displayName = formatRecoveryShelterName(opt.shelter.name)
+      return opt.tierLabel ? `「${displayName} · ${opt.tierLabel}」` : `「${displayName}」`
+    })
     const disabledCountMatch = rawText.match(/停用场所\s*(\d+)\s*个/)
     const promptBeforeCand = (turn.user_text ?? '').split('候选项目')[0] ?? ''
     const promptDmgCount = (promptBeforeCand.match(/zs_[a-f0-9]{6,12}/gi) ?? []).length
@@ -669,6 +676,20 @@ export function buildExecutiveSummary(
 
     const primary = primaryIdx >= 0 ? tagged[primaryIdx] : null
     const isRecoveryExplain = primary?.tag === '灾后恢复解释'
+    const selectedOptCount = extractSelectedOptions(turn, rawText, shelterById).length
+    const compactMultiSiteBody = (tag: string, body: string): string => {
+      if (selectedOptCount < 3) return body
+      let clean = body
+        .replace(/「(?:石岐|东区)街道([^」]+?)(?:(?:室内)?应急避[护难](?:场所|中心)|党群服务中心办公楼|经联社办公楼)([^」]*)」/g, '「$1$2」')
+        .replace(/「中山市([^」]+?)(?:室内)?应急避[护难](?:场所|中心)([^」]*)」/g, '「$1$2」')
+      if (tag === '恢复方案明细') {
+        clean = clean.replace(/^选中项目：/, '')
+      }
+      if (tag === '阶段与对照证据') {
+        clean = clean.replace(/^经验贪心选中：/, '贪心选中：')
+      }
+      return clean
+    }
     const rawWalk = typeof turn.metrics?.weighted_walk_time_min === 'number' && Number.isFinite(turn.metrics.weighted_walk_time_min)
       ? turn.metrics.weighted_walk_time_min
       : null
@@ -680,7 +701,8 @@ export function buildExecutiveSummary(
       ? rawHeadline.replace(/加权步行时间\s*\d+(?:\.\d+)?\s*分钟/, `加权步行时间 ${cleanWalkStr}`)
       : rawHeadline
     const displayTag: Record<string, string> = {
-      恢复方案明细: '推荐扩容方案',
+      受灾停用明细: '停用场所',
+      恢复方案明细: '推荐扩容',
       阶段与对照证据: '算法对照',
       诊断证据: '缺口归因',
       求解与验证: '核验结论',
@@ -698,7 +720,8 @@ export function buildExecutiveSummary(
       })
       .map((item) => {
         const label = displayTag[item.tag] ?? item.tag
-        return label ? `**${label}**：${item.body}` : item.body
+        const textBody = compactMultiSiteBody(item.tag, item.body)
+        return label ? `**${label}**：${textBody}` : textBody
       })
       .slice(0, 4)
 
