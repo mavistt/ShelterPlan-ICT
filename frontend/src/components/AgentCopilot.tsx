@@ -305,7 +305,7 @@ export function AgentCopilot({
   )
 }
 
-function humanizeText(text: string, shelterById: Map<string, ShelterRecord>): string {
+export function humanizeText(text: string, shelterById: Map<string, ShelterRecord>): string {
   let out = text.replace(/zs_[a-f0-9]{8,12}/gi, (id) => {
     const s = shelterById.get(id.toLowerCase())
     return s ? `「${s.name}」` : id
@@ -368,7 +368,7 @@ function parseBottleneck(rawText: string): BottleneckBreakdown | null {
   }
 }
 
-function buildExecutiveSummary(
+export function buildExecutiveSummary(
   turn: TurnEnvelope,
   rawText: string,
   shelterById: Map<string, ShelterRecord>,
