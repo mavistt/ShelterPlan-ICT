@@ -674,27 +674,27 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     if (!target) return false
     cacheRef.current.targetShelter = target
 
-    // Beat 2a: Swoop close in 3D and open Shelter Card so 100% full load registers first
+    // Beat 2a: Swoop close in 3D with headroom for floating tower callout + Shelter Card
     const { walkMin: wm, demandRatio: dr } = useWorkspace.getState()
-    useWorkspace.getState().flyTo(target.lon, target.lat, target.shelter_id, 15.0, {
-      pitch: 58,
-      bearing: -30,
-      duration: 1100,
+    useWorkspace.getState().flyTo(target.lon, target.lat, target.shelter_id, 14.85, {
+      pitch: 55,
+      bearing: -26,
+      duration: 1050,
     })
     patchState({
       solving: false,
-      actFraction: 0.25,
+      actFraction: 0.24,
       caption: `受灾冲击：近景查看满载核心「${shortShelterName(target.name)}」100% 负荷状态…`,
       telemetry: shortShelterName(target.name),
     })
 
-    if ((await waitDwell(750, runId, signal, [0.25, 0.42])) === 'aborted') return false
+    if ((await waitDwell(1250, runId, signal, [0.24, 0.44])) === 'aborted') return false
 
-    // Beat 2b: Knock out the shelter -> vermilion 3D beacon + Shelter Card flips to 受灾停用 -> run real stress_test
+    // Beat 2b: Knock out the shelter -> 1,050ms crimson tower morph + rolling callout -> run real stress_test
     useWorkspace.getState().setStressedShelterIds([target.shelter_id])
     patchState({
       solving: true,
-      actFraction: 0.48,
+      actFraction: 0.5,
       caption: `受灾模拟：停用「${shortShelterName(target.name)}」，推演突发失效对全区的影响…`,
       telemetry: `停用 · ${shortShelterName(target.name)}`,
     })
@@ -718,14 +718,15 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
 
     patchState({
       solving: false,
-      actFraction: 0.68,
+      actFraction: 0.66,
       caption: loss !== null
         ? `受灾冲击：停用「${shortShelterName(target.name)}」导致服务减少 ${intFmt.format(loss)} 人`
         : `受灾冲击：已标注「${shortShelterName(target.name)}」停用后的周边承压分布`,
       telemetry: loss !== null ? `−${intFmt.format(loss)} 人` : '冲击已推演',
     })
 
-    const dwell = await waitDwell(2100, runId, signal, [0.68, 1])
+    // Hold generously so 1,050ms crimson beacon growth + rolling delta callout play out fully
+    const dwell = await waitDwell(2650, runId, signal, [0.66, 1])
     if (dwell === 'aborted') return false
 
     patchState((prev) => ({
@@ -883,19 +884,19 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       ? useWorkspace.getState().stressedShelterIds
       : useWorkspace.getState().recoveryPlan?.damagedIds ?? []
 
-    // Frame damaged hub + expanded pine-crown shelters in a 3D hero panorama
+    // Frame damaged hub + expanded pine-crown shelters so floating callouts separate cleanly in 3D
     const focusPts = list.filter((s) => damagedIds.includes(s.shelter_id) || expIds.includes(s.shelter_id))
     if (focusPts.length) {
       const avgLon = focusPts.reduce((sum, s) => sum + s.lon, 0) / focusPts.length
       const avgLat = focusPts.reduce((sum, s) => sum + s.lat, 0) / focusPts.length
-      useWorkspace.getState().flyTo(avgLon, avgLat, undefined, 14.0, {
-        pitch: 54,
-        bearing: 16,
+      useWorkspace.getState().flyTo(avgLon, avgLat, undefined, 14.25, {
+        pitch: 53,
+        bearing: 26,
         duration: 1100,
       })
     }
 
-    // Step 1/3: 灾前 (baseline)
+    // Step 1/3: 灾前 (baseline) — generous dwell for 1,050ms 3D height morph & rolling numbers
     updateSnapshot('baseline')
     patchState({
       phase: pausedRef.current ? 'paused' : 'running',
@@ -909,9 +910,9 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
         : '三态演进 · 灾前基线：全区避难设施常态运行',
       telemetry: null,
     })
-    if ((await waitDwell(1600, runId, signal, [0.05, 0.34])) === 'aborted') return false
+    if ((await waitDwell(2150, runId, signal, [0.05, 0.34])) === 'aborted') return false
 
-    // Step 2/3: 受灾后 (damaged)
+    // Step 2/3: 受灾后 (damaged) — let crimson lighthouse rise + base ripple + rolling delta play out
     updateSnapshot('damaged')
     patchState({
       tone: 'vermilion',
@@ -921,9 +922,9 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
         : '三态演进 · 受灾后：核心场所停用，周边负载骤增',
       telemetry: null,
     })
-    if ((await waitDwell(1600, runId, signal, [0.34, 0.62])) === 'aborted') return false
+    if ((await waitDwell(2200, runId, signal, [0.34, 0.62])) === 'aborted') return false
 
-    // Step 3/3: 恢复后 (recovered)
+    // Step 3/3: 恢复后 (recovered) — let pine-crown towers rise + +450 rolling callouts shine in full view
     updateSnapshot('recovered')
     patchState({
       tone: 'pine',
@@ -933,18 +934,24 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
         : '三态演进 · 恢复后：松绿双环扩容冠顶即时承接疏散缺口',
       telemetry: null,
     })
-    if ((await waitDwell(1600, runId, signal, [0.62, 0.84])) === 'aborted') return false
+    if ((await waitDwell(2400, runId, signal, [0.62, 0.84])) === 'aborted') return false
 
-    // Brief spotlight on one expanded shelter with Shelter Card, then clear cleanly
+    // Spotlight one expanded pine-crown shelter + Shelter Info Card while keeping all 3 hero callouts clear of the card
     const expShelter = list.find((s) => expIds.includes(s.shelter_id))
     if (expShelter) {
       useWorkspace.getState().setSelectedShelterId(expShelter.shelter_id)
+      useWorkspace.getState().setMapCamera({
+        zoom: 14.38,
+        pitch: 53,
+        bearing: 26,
+        duration: 800,
+      })
       patchState({
         subStage: null,
         caption: `扩容特写：「${shortShelterName(expShelter.name)}」松绿双环扩容，实时承接周边疏散人群`,
         telemetry: `扩容点 · ${shortShelterName(expShelter.name)}`,
       })
-      const spot = await waitDwell(1350, runId, signal, [0.84, 1])
+      const spot = await waitDwell(1700, runId, signal, [0.84, 1])
       useWorkspace.getState().setSelectedShelterId(null)
       if (spot === 'aborted') return false
     } else {
@@ -1067,7 +1074,7 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     const passedCount = checks.filter((c) => c.passed).length
     const checkSummary = checks.length > 0 ? `${passedCount}/${checks.length}` : '全项'
 
-    // Beat 6a: ② 效果 glass bento + WebGL 3D bar chart + MIP vs Greedy
+    // Beat 6a: ② 效果 upgraded 5-chart visual bento + WebGL 3D bar chart
     patchState({
       phase: pausedRef.current ? 'paused' : 'running',
       act: 6,
@@ -1076,11 +1083,11 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       actFraction: 0.08,
       subStage: { index: 1, total: 2, label: '效果简报', pills: BRIEFING_PILLS },
       caption: recGain !== null
-        ? `决策简报：净增安置 +${intFmt.format(recGain)} 人，全景呈现 3D 负载柱图与全局最优对比`
-        : '决策简报：三态效果对比、3D 负载柱图与全局优化 vs 贪心基准',
+        ? `决策简报：净增安置 +${intFmt.format(recGain)} 人，多维立体呈现 3D 负载与全局优化机理`
+        : '决策简报：多维立体呈现三态恢复效果、3D 负载与全局优化机理',
       telemetry: null,
     })
-    if ((await waitDwell(2400, runId, signal, [0.08, 0.52])) === 'aborted') return false
+    if ((await waitDwell(2800, runId, signal, [0.08, 0.52])) === 'aborted') return false
 
     // Beat 6b: Open visionOS EvidenceDrawer highlighting 22/22 deterministic audit proof
     useWorkspace.getState().setEvidenceOpen(true)
@@ -1354,7 +1361,7 @@ export function DemoDirectorBar({ controller, hasThreeState = false }: DemoDirec
 
   const classes = [
     'dd-hud',
-    `tone-${tone}`,
+    `dd-tone-${tone}`,
     isResults ? 'is-results' : 'is-plan',
     hasThreeState && !isResults ? 'has-tristate' : '',
     agentOpen ? 'is-agent-open' : '',
@@ -1435,7 +1442,7 @@ export function DemoDirectorBar({ controller, hasThreeState = false }: DemoDirec
                   key={ch.act}
                   type="button"
                   role="menuitem"
-                  className={`dd-pop-item tone-${ch.tone}`}
+                  className={`dd-pop-item dd-tone-${ch.tone}`}
                   onClick={(e) => {
                     blurOnPointerClick(e)
                     setChaptersMenuOpen(false)
@@ -1473,7 +1480,7 @@ export function DemoDirectorBar({ controller, hasThreeState = false }: DemoDirec
               <button
                 key={ch.act}
                 type="button"
-                className={`dd-chap tone-${ch.tone} ${isActive ? 'is-active' : ''} ${isDone && !isActive ? 'is-done' : ''}`}
+                className={`dd-chap dd-tone-${ch.tone} ${isActive ? 'is-active' : ''} ${isDone && !isActive ? 'is-done' : ''}`}
                 aria-current={isActive ? 'step' : undefined}
                 title={`跳转至 ${ch.code} ${ch.title}`}
                 onClick={(e) => {
@@ -1592,7 +1599,7 @@ export function DemoDirectorBar({ controller, hasThreeState = false }: DemoDirec
                 return (
                   <span
                     key={pill.label}
-                    className={`dd-sub-pill tone-${pill.tone} ${isCur ? 'is-cur' : ''} ${isPast ? 'is-past' : ''}`}
+                    className={`dd-sub-pill dd-tone-${pill.tone} ${isCur ? 'is-cur' : ''} ${isPast ? 'is-past' : ''}`}
                   >
                     {pill.label}
                   </span>
