@@ -152,22 +152,22 @@
 .mp-zoom-rail {
   display: flex;
   flex-direction: column;
-  padding: 4px;
+  padding: 3px;
   gap: 2px;
   background: var(--mp-glass);
   backdrop-filter: var(--mp-blur);
   -webkit-backdrop-filter: var(--mp-blur);
   border: var(--mp-border);
-  border-radius: 14px;
+  border-radius: 13px;
   box-shadow: var(--mp-shadow);
   isolation: isolate;
 }
 
 .mp-zoom-rail button {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 29px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: transparent;
   color: var(--mp-ink-2);
   display: grid;
