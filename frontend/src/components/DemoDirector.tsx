@@ -1122,6 +1122,11 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
     const { region: reg, shelters: list, sessionId: sid, ready: isReady } = latestOptionsRef.current
     if (!reg || !sid || !isReady || !list.length) return
 
+    // Release focus from the topbar 演示模式 / 停止演示 button so Spacebar always pauses instead of stopping
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLButtonElement) {
+      document.activeElement.blur()
+    }
+
     // Abort any prior run cleanly
     runIdRef.current += 1
     const myRunId = runIdRef.current

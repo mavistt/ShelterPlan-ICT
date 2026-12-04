@@ -345,12 +345,17 @@ describe('DemoDirector 6-Act Roadshow Director', () => {
       />,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: '演示模式' }))
+    // Simulate real browser click on topbar 演示模式 button (leaves focus on button unless blurred on start)
+    const triggerBtn = screen.getByRole('button', { name: '演示模式' })
+    triggerBtn.focus()
+    fireEvent.click(triggerBtn)
+    expect(document.activeElement).not.toBe(triggerBtn)
     await waitFor(() => expect(latestCtrl.solving).toBe(false))
 
-    // Pause via Spacebar
+    // Pause via Spacebar — must pause (not click 停止演示!)
     fireEvent.keyDown(window, { key: ' ', code: 'Space' })
     expect(screen.getByText('已暂停')).toBeInTheDocument()
+    expect(latestCtrl.active).toBe(true)
     expect(latestCtrl.paused).toBe(true)
     const pausedAct = latestCtrl.act
 
