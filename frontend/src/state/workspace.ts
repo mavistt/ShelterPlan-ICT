@@ -9,6 +9,24 @@ export type WorkspaceMessage = {
   turn?: TurnEnvelope
 }
 
+export type AppPage = 'plan' | 'results'
+export type BudgetId = 'low' | 'mid' | 'high'
+export type WalkMin = 10 | 15 | 20 | 30
+
+export const WALK_MIN_OPTIONS: readonly WalkMin[] = [10, 15, 20, 30] as const
+export const DEFAULT_WALK_MIN: WalkMin = 15
+export const DEFAULT_DEMAND_RATIO = 0.2
+
+export type RecoveryCandidate = { shelterId: string; capacity: number; cost: number }
+
+export type RecoveryPlan = {
+  budget: number
+  damagedIds: string[]
+  candidates: RecoveryCandidate[]
+  walkMin?: number
+  demandRatio?: number
+}
+
 export type FlyToTarget = {
   lon: number
   lat: number
@@ -17,7 +35,7 @@ export type FlyToTarget = {
   seq: number
 }
 
-type WorkspaceState = {
+export type WorkspaceState = {
   regionId: string
   sessionId: string | null
   sessionBusy: boolean
@@ -26,6 +44,10 @@ type WorkspaceState = {
   activeTurnId: string | null
   activeStatus: CStatus | null
   activeResultId: string | null
+  // Analysis parameters (shared with MapView & ResultsPage)
+  walkMin: number
+  demandRatio: number
+  budgetId: BudgetId
   // Map-First UI state
   activeMode: TaskMode
   drawerOpen: boolean
@@ -38,6 +60,8 @@ type WorkspaceState = {
   flyToTarget: FlyToTarget | null
   stressedShelterIds: string[]
   optCandidates: OptimizationCandidate[]
+  page: AppPage
+  recoveryPlan: RecoveryPlan | null
   // Actions
   setRegion: (regionId: string) => void
   setSession: (sessionId: string) => void
@@ -47,6 +71,9 @@ type WorkspaceState = {
   updateTurn: (turn: TurnEnvelope) => void
   setActive: (turnId: string | null, status: CStatus | null) => void
   clearSessionMessages: () => void
+  setWalkMin: (walkMin: number) => void
+  setDemandRatio: (demandRatio: number) => void
+  setBudgetId: (budgetId: BudgetId) => void
   setActiveMode: (mode: TaskMode) => void
   setDrawerOpen: (open: boolean) => void
   setCopilotOpen: (open: boolean) => void
@@ -60,6 +87,8 @@ type WorkspaceState = {
   setStressedShelterIds: (ids: string[]) => void
   addOptCandidate: (shelterId: string, capacity?: string, cost?: string) => void
   setOptCandidates: (candidates: OptimizationCandidate[]) => void
+  setPage: (page: AppPage) => void
+  setRecoveryPlan: (plan: RecoveryPlan | null) => void
 }
 
 const initialRegion = typeof window !== 'undefined' ? sessionStorage.getItem('sp-region') ?? 'shiqi' : 'shiqi'
@@ -75,6 +104,9 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   activeTurnId: null,
   activeStatus: null,
   activeResultId: null,
+  walkMin: DEFAULT_WALK_MIN,
+  demandRatio: DEFAULT_DEMAND_RATIO,
+  budgetId: 'mid',
   activeMode: 'assess',
   drawerOpen: true,
   copilotOpen: true,
@@ -86,6 +118,8 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   flyToTarget: null,
   stressedShelterIds: [],
   optCandidates: [],
+  page: 'plan',
+  recoveryPlan: null,
 
   setRegion: (regionId) => {
     if (typeof window !== 'undefined') sessionStorage.setItem('sp-region', regionId)
@@ -99,6 +133,8 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
       selectedShelterId: null,
       stressedShelterIds: [],
       optCandidates: [],
+      recoveryPlan: null,
+      page: 'plan',
     })
   },
   setSession: (sessionId) => set({ sessionId, sessionError: null }),
@@ -120,7 +156,12 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
     activeResultId: turn.status === 'SUCCEEDED' ? turn.result_id ?? state.activeResultId : state.activeResultId,
   })),
   setActive: (activeTurnId, activeStatus) => set({ activeTurnId, activeStatus }),
-  clearSessionMessages: () => set({ messages: [], activeTurnId: null, activeStatus: null, activeResultId: null }),
+  clearSessionMessages: () => set({ messages: [], activeTurnId: null, activeStatus: null, activeResultId: null, recoveryPlan: null }),
+  setWalkMin: (walkMin) => set({ walkMin }),
+  setDemandRatio: (demandRatio) => set({
+    demandRatio: Math.round(Math.min(0.4, Math.max(0.1, demandRatio)) * 100) / 100,
+  }),
+  setBudgetId: (budgetId) => set({ budgetId }),
   setActiveMode: (activeMode) => set({ activeMode, drawerOpen: true }),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setCopilotOpen: (copilotOpen) => set({ copilotOpen }),
@@ -156,4 +197,6 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
     }
   }),
   setOptCandidates: (optCandidates) => set({ optCandidates }),
+  setPage: (page) => set({ page }),
+  setRecoveryPlan: (recoveryPlan) => set({ recoveryPlan }),
 }))

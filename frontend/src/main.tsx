@@ -5,6 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import './styles.css'
+import './defense.css'
+import './map.css'
+import './report.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

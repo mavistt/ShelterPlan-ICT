@@ -1,20 +1,41 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Check, ChevronDown, Compass, Info, LoaderCircle, MapPin,
-  Activity, PanelLeftOpen, PanelRightClose, PanelRightOpen, ShieldCheck, X,
-} from 'lucide-react'
+import { Check, ChevronDown, LoaderCircle, MapPin, Play, Square } from 'lucide-react'
 import { api, ApiError, C_FINAL_STATUSES } from './api/client'
-import type { RegionMetadata, ShelterRecord } from './api/types'
+import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from './api/types'
 import { MapView } from './components/MapView'
-import { TaskDrawer } from './components/TaskDrawer'
-import { AgentCopilot } from './components/AgentCopilot'
+import { PlanPanel } from './components/PlanPanel'
+import { ResultsPage } from './components/ResultsPage'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
-import { IntroModal, type ScenarioPreset } from './components/IntroModal'
-import { EvaluationPanel } from './components/EvaluationPanel'
 import { useWorkspace, type WorkspaceMessage } from './state/workspace'
+import {
+  BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt, intFmt, isRecoveryTurn,
+  latestTurn, num, pct, pickCandidates, pickMostLoadedShelter, stripOptionPrefix,
+} from './utils/plan'
 
-const intFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
+const BASE_LAYERS = ['boundary', 'population_heatmap', 'shelter_capacity']
+
+type DemoBanner = {
+  step: number
+  total: number
+  caption: string
+  tone: 'ink' | 'vermilion' | 'pine'
+}
+
+function waitWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(false)
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve(true)
+    }, ms)
+    const onAbort = () => {
+      window.clearTimeout(timer)
+      resolve(false)
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 function useCurrentRegion() {
   const regionId = useWorkspace((s) => s.regionId)
@@ -82,8 +103,8 @@ function useSession(region?: RegionMetadata) {
     if (!region || !health.data || sessionId) return
     if (region.enabled === false) {
       setBusy(false, region.exclusion_reason
-        ? `${region.town} 规划已禁用：${region.exclusion_reason}`
-        : '当前区域未通过数据准入，规划会话已禁用。')
+        ? `${region.town} 暂不支持规划：${region.exclusion_reason}`
+        : `${region.town} 暂不支持规划，可切换到其他街道。`)
       return
     }
     let cancelled = false
@@ -99,7 +120,6 @@ function useSession(region?: RegionMetadata) {
             if (existing.region_id === regionId && existing.data_version === region.data_version) {
               if (!cancelled) {
                 setSession(existing.session_id)
-                // Hydrate persisted turns so page reload keeps conversation history
                 if (existing.turns?.length) {
                   const fullTurns = await Promise.all(
                     existing.turns.map((t) => api.getTurn(t.turn_id).catch(() => null)),
@@ -129,7 +149,7 @@ function useSession(region?: RegionMetadata) {
           clearMessages()
         }
       } catch (error) {
-        failure = error instanceof Error ? error.message : '无法建立决策会话'
+        failure = error instanceof Error ? error.message : '无法连接规划服务'
         if (!cancelled) setBusy(false, failure)
       } finally {
         if (!cancelled && !failure) setBusy(false)
@@ -148,23 +168,27 @@ function useWorkflow() {
   const addMessage = useWorkspace((s) => s.addMessage)
   const updateTurn = useWorkspace((s) => s.updateTurn)
   const setActive = useWorkspace((s) => s.setActive)
-  const clearMessages = useWorkspace((s) => s.clearSessionMessages)
-  const activeTurnId = useWorkspace((s) => s.activeTurnId)
-  const activeStatus = useWorkspace((s) => s.activeStatus)
   const [submitting, setSubmitting] = useState(false)
+  const submittingRef = useRef(false)
   const [localError, setLocalError] = useState<string | null>(null)
 
-  const run = useCallback(async (prompt: string) => {
+  const run = useCallback(async (
+    prompt: string,
+    options?: { fresh?: boolean; signal?: AbortSignal },
+  ): Promise<TurnEnvelope | null> => {
     const text = prompt.trim()
-    if (!text || !sessionId || submitting) return
-    if (text.length > 4000) {
-      setLocalError('请求超过 4,000 字符限制。')
-      return
-    }
+    const sid = useWorkspace.getState().sessionId ?? sessionId
+    if (!text || !sid || submittingRef.current) return null
+    if (options?.signal?.aborted) return null
+    submittingRef.current = true
     setSubmitting(true)
     setLocalError(null)
     try {
-      const ack = await api.submitTurn(sessionId, text, crypto.randomUUID())
+      // A one-click assess/recovery always starts from the original baseline: clear any
+      // shelters disabled by earlier runs in this session (UI history is kept).
+      if (options?.fresh) await api.resetSession(sid)
+      if (options?.signal?.aborted) return null
+      const ack = await api.submitTurn(sid, text, crypto.randomUUID())
       const now = new Date().toISOString()
       addMessage({ id: `${ack.turn_id}-user`, role: 'user', text, createdAt: now })
       addMessage({ id: ack.turn_id, role: 'assistant', text: '', createdAt: now, turn: ack })
@@ -173,99 +197,123 @@ function useWorkflow() {
       let current = ack
       const start = Date.now()
       while (!C_FINAL_STATUSES.has(current.status) && Date.now() - start < 190_000) {
-        await new Promise((resolve) => window.setTimeout(resolve, 500))
+        if (options?.signal?.aborted) {
+          void api.cancelTurn(ack.turn_id).catch(() => {})
+          return null
+        }
+        const ok = await waitWithAbort(500, options?.signal ?? new AbortController().signal)
+        if (!ok || options?.signal?.aborted) {
+          void api.cancelTurn(ack.turn_id).catch(() => {})
+          return null
+        }
         current = await api.getTurn(ack.turn_id)
         updateTurn(current)
       }
       if (!C_FINAL_STATUSES.has(current.status)) {
-        setLocalError('等待超时（190s），请检查后端求解服务状态。')
-        return
+        setLocalError('计算超时，请稍后重试。')
+        return current
       }
-      await queryClient.invalidateQueries({ queryKey: ['c-session', sessionId] })
       if (current.result_id) {
-        await queryClient.invalidateQueries({ queryKey: ['result-layers', sessionId, current.result_id] })
+        await queryClient.invalidateQueries({ queryKey: ['result-layers', sid, current.result_id] })
       }
+      return current
     } catch (error) {
-      const msg = error instanceof ApiError ? `${error.message} (HTTP ${error.status})` : error instanceof Error ? error.message : '请求失败'
+      if (options?.signal?.aborted) return null
+      const msg = error instanceof ApiError ? `${error.message}（HTTP ${error.status}）` : error instanceof Error ? error.message : '请求失败'
       setLocalError(msg)
+      return null
     } finally {
+      submittingRef.current = false
       setSubmitting(false)
     }
-  }, [addMessage, queryClient, sessionId, setActive, submitting, updateTurn])
+  }, [addMessage, queryClient, sessionId, setActive, updateTurn])
 
-  const cancel = useCallback(async () => {
-    if (!activeTurnId || activeStatus !== 'RUNNING') return
-    try {
-      const res = await api.cancelTurn(activeTurnId)
-      updateTurn(res)
-      if (res.cancel_accepted === false) setLocalError('求解器已启动，当前计算将在后台完成。')
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : '取消失败')
-    }
-  }, [activeStatus, activeTurnId, updateTurn])
-
-  const reset = useCallback(async () => {
-    if (!sessionId || submitting) return
-    try {
-      await api.resetSession(sessionId)
-      clearMessages()
-      setLocalError(null)
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : '重置会话失败')
-    }
-  }, [clearMessages, sessionId, submitting])
-
-  return { run, cancel, reset, submitting, localError, clearError: () => setLocalError(null) }
+  return { run, submitting, localError }
 }
 
 export default function App() {
+  const queryClient = useQueryClient()
   const { region, localRegions, cRegions } = useCurrentRegion()
   const health = useSession(region)
   const { shelters } = useShelters(region?.region_id)
-  const capabilities = useQuery({ queryKey: ['c-capabilities'], queryFn: api.capabilities, refetchInterval: 30_000, retry: 1 })
   const flow = useWorkflow()
 
   const regionId = useWorkspace((s) => s.regionId)
   const setRegion = useWorkspace((s) => s.setRegion)
   const sessionId = useWorkspace((s) => s.sessionId)
-  const sessionBusy = useWorkspace((s) => s.sessionBusy)
   const sessionError = useWorkspace((s) => s.sessionError)
   const activeResultId = useWorkspace((s) => s.activeResultId)
   const messages = useWorkspace((s) => s.messages)
-  const drawerOpen = useWorkspace((s) => s.drawerOpen)
-  const setDrawerOpen = useWorkspace((s) => s.setDrawerOpen)
-  const copilotOpen = useWorkspace((s) => s.copilotOpen)
-  const setCopilotOpen = useWorkspace((s) => s.setCopilotOpen)
+  const page = useWorkspace((s) => s.page)
+  const setPage = useWorkspace((s) => s.setPage)
   const evidenceOpen = useWorkspace((s) => s.evidenceOpen)
   const setEvidenceOpen = useWorkspace((s) => s.setEvidenceOpen)
-  const introOpen = useWorkspace((s) => s.introOpen)
-  const setIntroOpen = useWorkspace((s) => s.setIntroOpen)
-  const setActiveMode = useWorkspace((s) => s.setActiveMode)
+  const clearSessionMessages = useWorkspace((s) => s.clearSessionMessages)
   const setStressedShelterIds = useWorkspace((s) => s.setStressedShelterIds)
-  const setOptCandidates = useWorkspace((s) => s.setOptCandidates)
+  const setSelectedShelterId = useWorkspace((s) => s.setSelectedShelterId)
+  const setBudgetId = useWorkspace((s) => s.setBudgetId)
+  const setRecoveryPlan = useWorkspace((s) => s.setRecoveryPlan)
   const flyTo = useWorkspace((s) => s.flyTo)
 
-  // Default layers: boundary + Kepler heatmap + capacity-scaled shelters
-  const [activeLayers, setActiveLayers] = useState<string[]>(['boundary', 'population_heatmap', 'shelter_capacity'])
+  const [activeLayers, setActiveLayers] = useState<string[]>(BASE_LAYERS)
   const [regionMenuOpen, setRegionMenuOpen] = useState(false)
-  const [infoOpen, setInfoOpen] = useState(false)
-  const [evaluationOpen, setEvaluationOpen] = useState(false)
   const [evidenceResultId, setEvidenceResultId] = useState<string | null>(null)
   const [snapshotView, setSnapshotView] = useState<'baseline' | 'damaged' | 'recovered'>('recovered')
+  const [demoBanner, setDemoBanner] = useState<DemoBanner | null>(null)
+
+  const demoAbortRef = useRef<AbortController | null>(null)
+  const regionMenuRef = useRef<HTMLDivElement>(null)
+
+  const stopDemo = useCallback(() => {
+    if (demoAbortRef.current) {
+      demoAbortRef.current.abort()
+      demoAbortRef.current = null
+    }
+    setDemoBanner(null)
+  }, [])
 
   useEffect(() => {
-    setActiveLayers(['boundary', 'population_heatmap', 'shelter_capacity'])
-  }, [regionId])
+    setActiveLayers(BASE_LAYERS)
+    stopDemo()
+  }, [regionId, stopDemo])
 
-  const effectiveResultId = evidenceResultId ?? activeResultId
+  useEffect(() => () => { stopDemo() }, [stopDemo])
+
+  useEffect(() => {
+    if (!demoBanner) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') stopDemo()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [demoBanner, stopDemo])
+
+  useEffect(() => {
+    if (!regionMenuOpen) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (regionMenuRef.current && !regionMenuRef.current.contains(event.target as Node)) {
+        setRegionMenuOpen(false)
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setRegionMenuOpen(false)
+    }
+    window.addEventListener('mousedown', onPointerDown)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [regionMenuOpen])
+
   const resultLayersQuery = useQuery({
-    queryKey: ['result-layers', sessionId, effectiveResultId],
-    queryFn: () => api.resultLayers(sessionId!, effectiveResultId!),
-    enabled: Boolean(sessionId && effectiveResultId),
+    queryKey: ['result-layers', sessionId, activeResultId],
+    queryFn: () => api.resultLayers(sessionId!, activeResultId!),
+    enabled: Boolean(sessionId && activeResultId),
     retry: false,
   })
   const layerMap = useMemo(() => {
-    const m: Record<string, typeof resultLayersQuery.data extends undefined ? never : NonNullable<typeof resultLayersQuery.data>['layers'][number]> = {}
+    const m: Record<string, NonNullable<typeof resultLayersQuery.data>['layers'][number]> = {}
     for (const l of resultLayersQuery.data?.layers ?? []) m[l.layer_id] = l
     return m
   }, [resultLayersQuery.data])
@@ -278,7 +326,7 @@ export default function App() {
 
   useEffect(() => {
     if (hasThreeState) setSnapshotView('recovered')
-  }, [effectiveResultId, hasThreeState])
+  }, [activeResultId, hasThreeState])
 
   const resultRows = useMemo(() => {
     if (hasThreeState) {
@@ -289,131 +337,210 @@ export default function App() {
     return layerMap.shelter_utilization?.rows ?? []
   }, [hasThreeState, layerMap, snapshotView])
 
-  // Latest succeeded turn for HUD KPIs
-  const latestTurn = useMemo(() => {
-    return [...messages].reverse().find((m) => m.turn?.status === 'SUCCEEDED')?.turn ?? null
-  }, [messages])
+  const recoveryTurn = latestTurn(messages, isRecoveryTurn)
+  const expandedShelterIds = useMemo(() => {
+    if (!recoveryTurn || snapshotView !== 'recovered') return []
+    const comp = recoveryTurn.composite?.comparison
+    return (comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []).map(stripOptionPrefix)
+  }, [recoveryTurn, snapshotView])
 
   const regionOptions = useMemo(() => {
-    const cSet = new Set((cRegions.data?.regions ?? []).map((r) => r.region_id))
     const all = localRegions.data?.regions ?? []
-    const visible = cSet.size ? all.filter((r) => cSet.has(r.region_id)) : all
-    return visible.map((item) => {
+    return all.map((item) => {
       const serviceRegion = cRegions.data?.regions.find((row) => row.region_id === item.region_id)
-      return {
-        ...item,
-        enabled: serviceRegion?.enabled ?? true,
-        exclusion_reason: serviceRegion?.exclusion_reason ?? null,
-      }
+      return { ...item, enabled: serviceRegion?.enabled ?? true }
     })
   }, [cRegions.data?.regions, localRegions.data?.regions])
 
-  const totalCapacity = useMemo(() => shelters.reduce((sum, s) => sum + s.capacity, 0), [shelters])
+  const online = health.data?.status === 'ok'
+  const ready = Boolean(online && sessionId && region?.enabled !== false)
+  const hasResults = Boolean(recoveryTurn)
+  const demoRunning = Boolean(demoBanner)
 
-  const handleLaunchScenario = (preset: ScenarioPreset) => {
-    setIntroOpen(false)
-    setActiveMode(preset.mode)
-    setDrawerOpen(true)
-    setCopilotOpen(true)
-    setActiveLayers(preset.layers)
-    if (preset.stressIds) setStressedShelterIds(preset.stressIds)
-    if (preset.optPreset) {
-      setOptCandidates(preset.optPreset.map((item, i) => ({
-        id: `intro-opt-${i}-${crypto.randomUUID()}`,
-        shelterId: item.shelterId,
-        capacity: item.capacity,
-        cost: item.cost,
-      })))
+  const toggleDemo = useCallback(async () => {
+    if (demoAbortRef.current) {
+      stopDemo()
+      return
     }
-    if (preset.focusShelterId) {
-      const target = shelters.find((s) => s.shelter_id === preset.focusShelterId)
-      if (target) flyTo(target.lon, target.lat, target.shelter_id)
+    if (!region || !sessionId || !ready || !shelters.length || flow.submitting) return
+    const controller = new AbortController()
+    demoAbortRef.current = controller
+    const { signal } = controller
+
+    try {
+      const { walkMin, demandRatio } = useWorkspace.getState()
+      setPage('plan')
+      setSelectedShelterId(null)
+      setStressedShelterIds([])
+      clearSessionMessages()
+      setDemoBanner({
+        step: 1,
+        total: 4,
+        caption: `01 看现状：计算 ${walkMin} 分钟步行可达（${Math.round(demandRatio * 100)}% 需求）…`,
+        tone: 'ink',
+      })
+      if (!await waitWithAbort(450, signal)) return
+
+      const assessTurn = await flow.run(buildAssessPrompt(region.town, walkMin, demandRatio), { fresh: true, signal })
+      if (signal.aborted || !assessTurn || assessTurn.status !== 'SUCCEEDED') return
+
+      let assessRows: AssignmentRow[] = []
+      if (assessTurn.result_id) {
+        const layersResp = await queryClient.fetchQuery({
+          queryKey: ['result-layers', sessionId, assessTurn.result_id],
+          queryFn: () => api.resultLayers(sessionId, assessTurn.result_id!),
+        }).catch(() => null)
+        assessRows = layersResp?.layers.find((l) => l.layer_id === 'shelter_utilization')?.rows
+          ?? layersResp?.layers[0]?.rows
+          ?? []
+      }
+      if (signal.aborted) return
+
+      const cov = num(assessTurn.metrics?.coverage_ratio)
+      const srv = num(assessTurn.metrics?.served_demand)
+      setDemoBanner({
+        step: 1,
+        total: 4,
+        caption: cov !== null && srv !== null
+          ? `01 看现状完成：${walkMin} 分钟覆盖率 ${pct(cov)}，已服务 ${intFmt.format(srv)} 人`
+          : '01 看现状完成：地图已标注全区避难场所负载分布',
+        tone: 'ink',
+      })
+      if (!await waitWithAbort(1600, signal)) return
+
+      const target = pickMostLoadedShelter(shelters, assessRows)
+      if (!target) return
+      setStressedShelterIds([target.shelter_id])
+      flyTo(target.lon, target.lat, target.shelter_id, 14.2)
+      setDemoBanner({
+        step: 2,
+        total: 4,
+        caption: `02 模拟受灾：停用负载最高的「${target.name}」`,
+        tone: 'vermilion',
+      })
+      if (!await waitWithAbort(2200, signal)) return
+
+      const midPreset = BUDGET_PRESETS.find((b) => b.id === 'mid') ?? BUDGET_PRESETS[1]
+      const candidates = pickCandidates(shelters, [target.shelter_id])
+      if (!candidates.length) return
+      setBudgetId('mid')
+      setRecoveryPlan({
+        budget: midPreset.value,
+        damagedIds: [target.shelter_id],
+        candidates,
+        walkMin,
+        demandRatio,
+      })
+      setDemoBanner({
+        step: 3,
+        total: 4,
+        caption: `03 一键恢复：适中预算（${midPreset.value} 单位）求解最优扩容…`,
+        tone: 'pine',
+      })
+      const recTurn = await flow.run(
+        buildRecoveryPrompt(region.town, [target.shelter_id], midPreset.value, candidates, walkMin, demandRatio),
+        { fresh: true, signal },
+      )
+      if (signal.aborted || !recTurn || recTurn.status !== 'SUCCEEDED') return
+
+      if (recTurn.result_id) {
+        await queryClient.fetchQuery({
+          queryKey: ['result-layers', sessionId, recTurn.result_id],
+          queryFn: () => api.resultLayers(sessionId, recTurn.result_id!),
+        }).catch(() => null)
+      }
+      if (signal.aborted) return
+
+      setSelectedShelterId(null)
+      const recGain = recTurn.composite?.comparison
+        ? (num(recTurn.composite.comparison.recovered?.optimized_served_demand) ?? 0)
+          - (num(recTurn.composite.comparison.damaged?.served_demand) ?? 0)
+        : null
+      setDemoBanner({
+        step: 3,
+        total: 4,
+        caption: recGain !== null
+          ? `03 恢复方案完成：多安置 +${intFmt.format(recGain)} 人，地图已切至恢复视图`
+          : '03 恢复方案完成：地图已高亮扩容场所与恢复后负载',
+        tone: 'pine',
+      })
+      if (!await waitWithAbort(2600, signal)) return
+
+      setPage('results')
+      setDemoBanner({
+        step: 4,
+        total: 4,
+        caption: '04 效果简报：查看灾前 / 受灾后 / 恢复后三态对比',
+        tone: 'pine',
+      })
+      await waitWithAbort(2400, signal)
+    } finally {
+      if (demoAbortRef.current === controller) {
+        demoAbortRef.current = null
+        setDemoBanner(null)
+      }
     }
-    if (sessionId && health.data?.status === 'ok') {
-      void flow.run(preset.prompt)
-    }
-  }
+  }, [
+    clearSessionMessages, flow, flyTo, queryClient, ready, region, sessionId,
+    setBudgetId, setPage, setRecoveryPlan, setSelectedShelterId, setStressedShelterIds,
+    shelters, stopDemo,
+  ])
 
   if (localRegions.isLoading || !region) {
     return (
       <div className="boot-screen">
         <LoaderCircle size={22} className="spin" />
-        <span>正在载入空间底图与区域数据…</span>
+        <span>正在加载…</span>
       </div>
     )
   }
 
-  const online = health.data?.status === 'ok'
-  const hudCoverage = typeof latestTurn?.metrics?.optimized_coverage_ratio === 'number'
-    ? latestTurn.metrics.optimized_coverage_ratio
-    : typeof latestTurn?.metrics?.coverage_ratio === 'number'
-      ? latestTurn.metrics.coverage_ratio
-      : null
-  const hudServed = typeof latestTurn?.metrics?.optimized_served_demand === 'number'
-    ? latestTurn.metrics.optimized_served_demand
-    : typeof latestTurn?.metrics?.served_demand === 'number'
-      ? latestTurn.metrics.served_demand
-      : null
-  const hudDelta = typeof latestTurn?.metrics?.coverage_delta_persons === 'number'
-    ? latestTurn.metrics.coverage_delta_persons
-    : null
-
   return (
-    <div className="workbench-root">
-      {/* Full-viewport interactive Map Stage */}
-      <MapView
-        region={region}
-        shelters={shelters}
-        activeLayers={activeLayers}
-        onActiveLayersChange={setActiveLayers}
-        resultRows={resultRows}
-      />
-
-      {/* Floating Apple-Maps Frosted Top Bar */}
-      <header className="floating-topbar">
-        <div className="ft-left">
-          <div className="brand-chip">
-            <span className="brand-mark"><ShieldCheck size={15} /></span>
-            <div>
+    <div className="dx-root">
+      <header className="dx-topbar">
+        <div className="dx-top-left">
+          <div className="dx-brand">
+            <span className="dx-brand-mark" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+                <rect x="1.5" y="1.5" width="17" height="17" stroke="currentColor" strokeWidth="1.5" />
+                <path d="M10 1.5V18.5M1.5 10H18.5" stroke="currentColor" strokeWidth="1" strokeOpacity="0.32" />
+                <rect x="6.5" y="6.5" width="7" height="7" fill="currentColor" />
+                <rect x="13.5" y="3.5" width="3" height="3" fill="#D9472B" />
+              </svg>
+            </span>
+            <div className="dx-brand-wordmark">
               <strong>ShelterPlan</strong>
-              <small>灾后韧性重建决策</small>
+              <span className="dx-brand-sep" aria-hidden="true" />
+              <small>城市韧性沙盘</small>
             </div>
           </div>
 
-          <div className="region-drop-wrap">
+          <div className="dx-region" ref={regionMenuRef}>
             <button
               type="button"
-              className="region-drop-btn"
+              className="dx-region-btn"
               onClick={() => setRegionMenuOpen((v) => !v)}
               aria-expanded={regionMenuOpen}
             >
-              <MapPin size={14} className="accent-teal" />
-              <span>中山 · <strong>{region.town}</strong></span>
-              <ChevronDown size={14} />
+              <MapPin size={13} />
+              <span>中山 · {region.town}</span>
+              <ChevronDown size={13} />
             </button>
-            {region.enabled === false && (
-              <span className="region-access-badge" title={region.exclusion_reason || '当前区域不允许规划'}>规划已禁用</span>
-            )}
+            {region.enabled === false && <span className="dx-region-badge">暂不支持规划</span>}
             {regionMenuOpen && (
-              <div className="glass-popover region-popover">
-                <div className="popover-title">切换分析镇街</div>
+              <div className="dx-popover">
                 {regionOptions.map((opt) => (
                   <button
                     key={opt.region_id}
                     type="button"
-                    className={`region-opt-row ${opt.region_id === region.region_id ? 'selected' : ''}`}
-                    onClick={() => {
-                      setRegion(opt.region_id)
-                      setRegionMenuOpen(false)
-                    }}
+                    className={`dx-region-opt ${opt.region_id === region.region_id ? 'selected' : ''}`}
+                    onClick={() => { setRegion(opt.region_id); setRegionMenuOpen(false) }}
                   >
                     <div>
                       <strong>{opt.town}</strong>
-                      <small>
-                        {opt.enabled === false ? '仅查看地图 · 规划禁用' : `${opt.shelters} 处场所 · ${(opt.population_estimate / 10000).toFixed(1)} 万模型人口`}
-                      </small>
+                      <small>{opt.enabled === false ? '数据核验中，暂不支持规划' : `${opt.shelters} 处避难场所`}</small>
                     </div>
-                    {opt.region_id === region.region_id && <Check size={14} className="accent-teal" />}
+                    {opt.region_id === region.region_id && <Check size={14} />}
                   </button>
                 ))}
               </div>
@@ -421,185 +548,133 @@ export default function App() {
           </div>
         </div>
 
-        {/* Dynamic Live HUD KPIs */}
-        <div className="ft-hud" aria-label="核心态势指标">
-          <div className="hud-item">
-            <span>避难场所 / 容量</span>
-            <b>{region.shelters} 处 · {intFmt.format(totalCapacity)} 人</b>
-          </div>
-          <span className="hud-sep" />
-          <div className="hud-item">
-            <span>{hudCoverage !== null ? '当前求解覆盖率' : '15分钟路网可达'}</span>
-            <b className="accent-teal">
-              {hudCoverage !== null
-                ? `${(hudCoverage <= 1 ? hudCoverage * 100 : hudCoverage).toFixed(1)}%`
-                : `${((region.coverage['15']?.population_share ?? 0) * 100).toFixed(1)}%`}
-            </b>
-          </div>
-          {hudServed !== null && (
-            <>
-              <span className="hud-sep" />
-              <div className="hud-item">
-                <span>已服务人数</span>
-                <b>
-                  {intFmt.format(Math.round(hudServed))} 人
-                  {hudDelta !== null && hudDelta > 0 && (
-                    <em className="hud-delta">+{intFmt.format(Math.round(hudDelta))}</em>
-                  )}
-                </b>
-              </div>
-            </>
-          )}
-        </div>
-
-        <div className="ft-right">
+        <nav className="dx-tabs" role="tablist" aria-label="页面">
           <button
             type="button"
-            className={`glass-pill-btn eval-launch-btn ${evaluationOpen ? 'is-active' : ''}`}
-            onClick={() => setEvaluationOpen((value) => !value)}
-            aria-expanded={evaluationOpen}
-            aria-label="打开评测与集成状态"
+            role="tab"
+            aria-selected={page === 'plan'}
+            className={page === 'plan' ? 'active' : ''}
+            onClick={() => setPage('plan')}
           >
-            <Activity size={14} /> <span>评测状态</span>
+            ① 规划
           </button>
           <button
             type="button"
-            className="glass-pill-btn"
-            onClick={() => setIntroOpen(true)}
-            title="打开灾后场景任务引导"
+            role="tab"
+            aria-selected={page === 'results'}
+            className={page === 'results' ? 'active' : ''}
+            onClick={() => setPage('results')}
           >
-            <Compass size={14} /> <span>场景引导</span>
+            ② 效果{hasResults && <i className="dx-tab-dot" aria-hidden="true" />}
           </button>
+        </nav>
 
-          <div className="info-popover-wrap">
-            <button
-              type="button"
-              className={`glass-icon-btn ${infoOpen ? 'is-active' : ''}`}
-              onClick={() => setInfoOpen((v) => !v)}
-              title="数据来源与口径说明"
-              aria-label="数据来源与口径说明"
-            >
-              <Info size={15} />
-            </button>
-            {infoOpen && (
-              <div className="glass-popover info-popover">
-                <div className="popover-title">
-                  <span>数据来源与模型口径</span>
-                  <button type="button" className="icon-close-btn" onClick={() => setInfoOpen(false)}><X size={13} /></button>
-                </div>
-                <ul className="info-list">
-                  <li><b>人口栅格</b>：WorldPop 2025 100m 人口模型估算（当前区域 {(region.population_estimate / 10000).toFixed(1)} 万）。</li>
-                  <li><b>步行路网</b>：OpenStreetMap 静态路网快照（{intFmt.format(region.od_rows)} 条 OD 矩阵）。</li>
-                  <li><b>避难场所</b>：2024 年度应急避难场所清单（EPSG:4326 WGS84，支持实时交互与参数推演）。</li>
-                  <li><b>版本标识</b>：<code>{region.data_version}</code></li>
-                </ul>
-              </div>
-            )}
-          </div>
-
+        <div className="dx-top-right">
           <button
             type="button"
-            className="glass-icon-btn"
-            onClick={() => setCopilotOpen(!copilotOpen)}
-            title={copilotOpen ? '收起规划助手' : '展开规划助手'}
-            aria-label={copilotOpen ? '收起规划助手' : '展开规划助手'}
+            className={`dx-demo-btn ${demoRunning ? 'is-active' : ''}`}
+            disabled={!demoRunning && (!ready || !shelters.length || flow.submitting)}
+            onClick={() => void toggleDemo()}
+            aria-pressed={demoRunning}
           >
-            {copilotOpen ? <PanelRightClose size={15} /> : <PanelRightOpen size={15} />}
+            {demoRunning ? <><Square size={11} fill="currentColor" /> 停止演示</> : <><Play size={11} fill="currentColor" /> 演示模式</>}
           </button>
+          <span className="dx-top-sep" aria-hidden="true" />
+          <div className={`dx-status ${online ? 'ok' : 'off'}`}>
+            <i />{online ? '服务在线' : '服务未连接'}
+          </div>
         </div>
       </header>
 
-      {/* Floating 3-State Snapshot Switcher when a composite disaster_recovery result is active */}
-      {hasThreeState && (
-        <div className="tri-state-switcher" role="group" aria-label="灾前灾损恢复三态切换">
-          <span className="tss-label">地图快照</span>
-          {([
-            { id: 'baseline', label: '灾前基线' },
-            { id: 'damaged', label: '灾后受损' },
-            { id: 'recovered', label: '优化恢复' },
-          ] as const).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`tss-btn ${snapshotView === item.id ? `active tone-${item.id}` : ''}`}
-              onClick={() => setSnapshotView(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
+      <div className="dx-body">
+        <div className="dx-map">
+          <MapView
+            region={region}
+            shelters={shelters}
+            activeLayers={activeLayers}
+            onActiveLayersChange={setActiveLayers}
+            resultRows={resultRows}
+            expandedShelterIds={expandedShelterIds}
+          />
+          {hasThreeState && (
+            <div className="tri-state-switcher dx-snapshot" role="group" aria-label="地图状态切换">
+              {([
+                { id: 'baseline', label: '灾前' },
+                { id: 'damaged', label: '受灾后' },
+                { id: 'recovered', label: '恢复后' },
+              ] as const).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`tss-btn ${snapshotView === item.id ? `active tone-${item.id}` : ''}`}
+                  onClick={() => setSnapshotView(item.id)}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {demoBanner && page === 'plan' && (
+            <div className={`dx-demo-chyron tone-${demoBanner.tone}`} role="status" aria-live="polite">
+              <div className="dx-demo-progress">
+                <i style={{ width: `${(demoBanner.step / demoBanner.total) * 100}%` }} />
+              </div>
+              <div className="dx-demo-row">
+                <span className="dx-demo-step num">0{demoBanner.step} / 0{demoBanner.total}</span>
+                <p className="dx-demo-text">{demoBanner.caption}</p>
+                <button type="button" className="dx-demo-stop" onClick={stopDemo}>ESC 停止</button>
+              </div>
+            </div>
+          )}
         </div>
-      )}
 
-      {/* Left Collapsible Disaster Recovery Task Drawer */}
-      {drawerOpen ? (
-        <TaskDrawer
+        <PlanPanel
           region={region}
           shelters={shelters}
-          sessionReady={Boolean(online && sessionId)}
-          submitting={flow.submitting}
-          onRun={(prompt) => {
-            setCopilotOpen(true)
-            void flow.run(prompt)
-          }}
-          onLayersPreset={setActiveLayers}
-        />
-      ) : (
-        <button
-          type="button"
-          className="drawer-reopen-btn"
-          onClick={() => setDrawerOpen(true)}
-          title="展开规划任务台"
-        >
-          <PanelLeftOpen size={15} /> <span>规划任务台</span>
-        </button>
-      )}
-
-      {/* Right Collapsible Structured Agent Copilot */}
-      {copilotOpen && (
-        <AgentCopilot
-          region={region}
-          shelters={shelters}
-          online={online}
-          sessionBusy={sessionBusy}
+          ready={ready}
           sessionError={sessionError}
-          capabilities={capabilities.data}
           submitting={flow.submitting}
+          demoRunning={demoRunning}
           localError={flow.localError}
-          onClearError={flow.clearError}
-          onRun={(prompt) => void flow.run(prompt)}
-          onCancel={() => void flow.cancel()}
-          onResetSession={() => void flow.reset()}
-          onOpenEvidence={(rid) => {
-            if (rid) setEvidenceResultId(rid)
-            setEvidenceOpen(true)
-          }}
+          resultRows={resultRows}
+          onRun={(prompt, options) => void flow.run(prompt, options)}
         />
-      )}
 
-      {/* First-Screen Dismissible Scenario Context Card */}
-      {introOpen && (
-        <IntroModal
-          region={region}
-          shelters={shelters}
-          sessionReady={Boolean(online && sessionId)}
-          onDismiss={() => setIntroOpen(false)}
-          onLaunchScenario={handleLaunchScenario}
-        />
-      )}
+        {page === 'results' && (
+          <ResultsPage
+            shelters={shelters}
+            layers={resultLayersQuery.data?.layers}
+            onOpenEvidence={(rid) => {
+              setEvidenceResultId(rid)
+              setEvidenceOpen(true)
+            }}
+          />
+        )}
 
-      {/* Slide-over Verifier & Audit Evidence Drawer */}
+        {demoBanner && page === 'results' && (
+          <div className={`dx-demo-chyron on-results tone-${demoBanner.tone}`} role="status" aria-live="polite">
+            <div className="dx-demo-progress">
+              <i style={{ width: `${(demoBanner.step / demoBanner.total) * 100}%` }} />
+            </div>
+            <div className="dx-demo-row">
+              <span className="dx-demo-step num">0{demoBanner.step} / 0{demoBanner.total}</span>
+              <p className="dx-demo-text">{demoBanner.caption}</p>
+              <button type="button" className="dx-demo-stop" onClick={stopDemo}>ESC 停止</button>
+            </div>
+          </div>
+        )}
+      </div>
+
       {evidenceOpen && (
         <EvidenceDrawer
           region={region}
           shelters={shelters}
           sessionId={sessionId}
-          resultId={effectiveResultId}
+          resultId={evidenceResultId ?? activeResultId}
           resultRows={resultRows}
           onClose={() => setEvidenceOpen(false)}
         />
       )}
-
-      {evaluationOpen && <EvaluationPanel onClose={() => setEvaluationOpen(false)} />}
     </div>
   )
 }

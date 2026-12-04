@@ -118,7 +118,7 @@ function mockFetch(url: string, init?: RequestInit) {
   throw new Error(`Unhandled mocked request ${url}`)
 }
 
-describe('ShelterPlan Map-First Resilience Workbench', () => {
+describe('ShelterPlan defense UI (plan + results pages)', () => {
   afterEach(() => {
     cleanup()
     vi.restoreAllMocks()
@@ -127,110 +127,195 @@ describe('ShelterPlan Map-First Resilience Workbench', () => {
       regionId: 'shiqi',
       sessionId: null,
       messages: [],
-      activeMode: 'assess',
-      drawerOpen: true,
-      copilotOpen: true,
+      page: 'plan',
       evidenceOpen: false,
-      introOpen: true,
       stressedShelterIds: [],
-      optCandidates: [],
+      recoveryPlan: null,
+      activeResultId: null,
+      walkMin: 15,
+      demandRatio: 0.2,
+      budgetId: 'mid',
     })
   })
 
-  it('renders Map-First workbench, first-screen post-disaster intro, and real Chinese shelter names without DEMO_ONLY banners', async () => {
+  const renderApp = () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>)
+  }
+
+  it('shows a simple two-page layout with three guided steps and no developer clutter', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const result = mockFetch(String(input), init)
       return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
     }))
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>)
+    renderApp()
 
-    expect(await screen.findByText('从灾后应急盲区到最优重建分配')).toBeInTheDocument()
+    expect(await screen.findByRole('tab', { name: '① 规划' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '② 效果' })).toBeInTheDocument()
     expect(screen.getByTestId('map-view')).toHaveTextContent('石岐街道')
-    expect(screen.queryByText('演示数据 · 请勿用于真实应急决策')).not.toBeInTheDocument()
+    expect(screen.getByText('看现状')).toBeInTheDocument()
+    expect(screen.getByText('模拟受灾')).toBeInTheDocument()
+    expect(screen.getByText('一键恢复')).toBeInTheDocument()
     expect(screen.queryByText('DEMO ONLY')).not.toBeInTheDocument()
-
-    // Dismiss intro modal and verify real Chinese shelter names in TaskDrawer
-    fireEvent.click(screen.getByText('直接浏览地图工作台'))
-    expect(await screen.findByText('中山市实验小学')).toBeInTheDocument()
-    expect(screen.getByText('中山市华侨中学高中部')).toBeInTheDocument()
-
-    // Switch to Optimize mode and verify knapsack preset button works
-    fireEvent.click(screen.getByRole('tab', { name: '③ 恢复' }))
-    expect(await screen.findByText('灾后重建预算最优分配')).toBeInTheDocument()
-    expect(screen.getByText('经典 3 方案预设')).toBeInTheDocument()
-
+    expect(screen.queryByText(/敏感性/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/data_version|shelterplan_module_a/)).not.toBeInTheDocument()
     await waitFor(() => expect(fetch).toHaveBeenCalledWith('/api/c/v1/sessions', expect.objectContaining({ method: 'POST' })))
   })
 
-  it('formats Agent KPI ratios, walk time units, MIP vs Greedy bars, and monotonicity badge properly', async () => {
+  it('lets a first-time user pick a damaged shelter and submit a one-click recovery request', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/c/v1/sessions/session-test/reset' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ session_id: 'session-test', region_id: 'shiqi', data_version: regionMetadata.data_version, data_status: 'DEMO_ONLY' }), { status: 200 })
+      }
+      if (url === '/api/c/v1/sessions/session-test/turns' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ turn_id: 't-1', session_id: 'session-test', status: 'RUNNING' }), { status: 200 })
+      }
+      if (url === '/api/c/v1/turns/t-1') {
+        return new Response(JSON.stringify({ turn_id: 't-1', session_id: 'session-test', status: 'NEEDS_CLARIFICATION', clarification: { question: '请补充预算' } }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp()
+
+    fireEvent.click(await screen.findByRole('button', { name: /模拟受灾/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /帮我选一处/ }))
+    expect(await screen.findByText('中山市实验小学')).toBeInTheDocument()
+    expect(screen.getByText('附近可扩容场所')).toBeInTheDocument()
+
+    const runButton = screen.getByRole('button', { name: '生成恢复方案' })
+    await waitFor(() => expect(runButton).not.toBeDisabled())
+    fireEvent.click(runButton)
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      '/api/c/v1/sessions/session-test/turns',
+      expect.objectContaining({ method: 'POST', body: expect.stringContaining('停用场所 zs_7c10257791') }),
+    ))
+    expect(await screen.findByText('请补充预算')).toBeInTheDocument()
+  })
+
+  it('lets the user customize walk time and demand ratio and passes them in the assessment prompt', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/c/v1/sessions/session-test/reset' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ session_id: 'session-test', region_id: 'shiqi', data_version: regionMetadata.data_version, data_status: 'DEMO_ONLY' }), { status: 200 })
+      }
+      if (url === '/api/c/v1/sessions/session-test/turns' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { text: string }
+        return new Response(JSON.stringify({
+          turn_id: 't-assess',
+          session_id: 'session-test',
+          status: 'SUCCEEDED',
+          task_type: 'assess',
+          user_text: body.text,
+          metrics: { served_demand: 18500, total_demand: 150000, coverage_ratio: 0.123 },
+        }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp()
+
+    const condBtn = await screen.findByRole('button', { name: /分析条件/ })
+    fireEvent.click(condBtn)
+    fireEvent.click(screen.getByRole('radio', { name: /20 分钟/ }))
+    fireEvent.change(screen.getByRole('slider', { name: '需求比例' }), { target: { value: '25' } })
+
+    const startBtn = screen.getByRole('button', { name: '开始评估' })
+    await waitFor(() => expect(startBtn).not.toBeDisabled())
+    fireEvent.click(startBtn)
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      '/api/c/v1/sessions/session-test/turns',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.stringContaining('需求比例为0.25，步行时间为20分钟'),
+      }),
+    ))
+    expect(useWorkspace.getState().walkMin).toBe(20)
+    expect(useWorkspace.getState().demandRatio).toBe(0.25)
+  })
+
+  it('starts demo mode from the top bar and cancels cleanly on Escape', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/c/v1/sessions/session-test/reset' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ session_id: 'session-test', region_id: 'shiqi', data_version: regionMetadata.data_version, data_status: 'DEMO_ONLY' }), { status: 200 })
+      }
+      if (url === '/api/c/v1/sessions/session-test/turns' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ turn_id: 't-demo', session_id: 'session-test', status: 'RUNNING' }), { status: 200 })
+      }
+      if (url === '/api/c/v1/turns/t-demo/cancel' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ turn_id: 't-demo', session_id: 'session-test', status: 'CANCELLED' }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp()
+
+    const demoBtn = await screen.findByRole('button', { name: /演示模式/ })
+    await waitFor(() => expect(demoBtn).not.toBeDisabled())
+    fireEvent.click(demoBtn)
+
+    expect(await screen.findByRole('status')).toHaveTextContent(/01 看现状/)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
+  })
+
+  it('renders the results page from a real composite recovery turn', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const result = mockFetch(String(input), init)
+      const url = String(input)
+      if (url.startsWith('/api/c/v1/results/')) return new Response(JSON.stringify({ result_id: 'res-1', variant: 'auto', layers: [], deficits: { count: 0, sample: [] }, data_version: '', data_status: '' }), { status: 200 })
+      const result = mockFetch(url, init)
       return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
     }))
     useWorkspace.setState({
       sessionId: 'session-test',
-      introOpen: false,
-      messages: [
-        {
-          id: 't-opt-1',
-          role: 'assistant',
-          text: '',
-          createdAt: '2026-11-25T00:00:00Z',
-          turn: {
-            turn_id: 't-opt-1',
-            session_id: 'session-test',
-            status: 'SUCCEEDED',
-            task_type: 'optimize_budget',
-            result_id: 'res-opt-1',
-            message: '预算优化完成，优先扩容 zs_ba9e4c3236 与 zs_f1e6d13f73。',
-            metrics: {
-              optimized_coverage_ratio: 0.168,
-              coverage_delta_persons: 870,
-              optimized_served_demand: 12904,
-              weighted_walk_time_min: 9.2,
-            },
-            greedy_comparison: {
-              status: 'available',
-              greedy_served_demand: 12634,
-              mip_served_demand: 12904,
-              served_demand_gap: 270,
-            },
-            monotonicity_check: {
-              status: 'PASS',
+      page: 'results',
+      recoveryPlan: {
+        budget: 5,
+        damagedIds: ['zs_7c10257791'],
+        candidates: [{ shelterId: 'zs_ba9e4c3236', capacity: 400, cost: 3 }],
+      },
+      messages: [{
+        id: 't-rec',
+        role: 'assistant',
+        text: '',
+        createdAt: '2026-12-05T00:00:00Z',
+        turn: {
+          turn_id: 't-rec',
+          session_id: 'session-test',
+          status: 'SUCCEEDED',
+          task_type: 'disaster_recovery',
+          result_id: 'res-1',
+          timings: { run_ms: 8535 },
+          composite: {
+            status: 'COMPLETED',
+            constraint_checks: [{ check_id: 'a', passed: true }, { check_id: 'b', passed: true }],
+            comparison: {
+              baseline: { served_demand: 11957.97, total_demand: 120343 },
+              damaged: { served_demand: 11947.97 },
+              recovered: { optimized_served_demand: 12647.97, total_demand: 120343, total_cost_units: 3 },
+              budget_units: 5,
+              selected_option_ids: ['RECOVERY_zs_ba9e4c3236'],
+              greedy_comparison: { status: 'available', greedy_served_demand: 12607.97, mip_served_demand: 12647.97 },
             },
           },
         },
-      ],
+      }],
     })
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>)
+    renderApp()
 
-    const ratios = await screen.findAllByText('16.8%')
-    expect(ratios.length).toBeGreaterThanOrEqual(2)
-    expect(screen.getByText('+870 人')).toBeInTheDocument()
-    expect(screen.getByText('9.2 min')).toBeInTheDocument()
-    expect(screen.getByText('全局规划 (MIP) vs 经验贪心 (Greedy)')).toBeInTheDocument()
-    expect(screen.getByText('+270 人')).toBeInTheDocument()
-    expect(screen.getByText('单调性通过')).toBeInTheDocument()
-  })
-
-  it('shows frozen evaluation outcomes separately from unrun Agent arms and disabled Xiaolan data', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const result = mockFetch(String(input), init)
-      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
-    }))
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>)
-
-    fireEvent.click(await screen.findByRole('button', { name: '打开评测与集成状态' }))
-    expect(await screen.findByText('B Solver 结构化实测')).toBeInTheDocument()
-    expect(screen.getAllByText('6', { exact: true })).toHaveLength(2)
-    expect(screen.getByText('真实 Agent 未计分')).toBeInTheDocument()
-    expect(screen.getByText('普通 Tool Agent')).toBeInTheDocument()
-    expect(screen.getByText('小榄镇')).toBeInTheDocument()
-    expect(screen.getByText('30 待审核')).toBeInTheDocument()
-    expect(screen.getByText('VERIFIED 0')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: /恢复后可多安置/ })).toBeInTheDocument()
+    expect(screen.getAllByText('+700').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('2/2 项校验通过')).toBeInTheDocument()
+    expect(screen.getByText('中山市华侨中学高中部')).toBeInTheDocument()
+    expect(screen.getByText(/全局优化多服务/)).toBeInTheDocument()
+    expect(screen.getByText('为什么要用结构化流程？')).toBeInTheDocument()
   })
 
   it('keeps Xiaolan viewable but does not open a planning session when admission is disabled', async () => {
@@ -257,12 +342,11 @@ describe('ShelterPlan Map-First Resilience Workbench', () => {
       return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
     })
     vi.stubGlobal('fetch', fetchMock)
-    useWorkspace.setState({ regionId: 'xiaolan', introOpen: false, sessionId: null })
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(<QueryClientProvider client={queryClient}><MemoryRouter><App /></MemoryRouter></QueryClientProvider>)
+    useWorkspace.setState({ regionId: 'xiaolan', sessionId: null })
+    renderApp()
 
     expect(await screen.findByTestId('map-view')).toHaveTextContent('小榄镇')
-    expect(screen.getByText('规划已禁用')).toBeInTheDocument()
+    expect(screen.getByText('暂不支持规划')).toBeInTheDocument()
     expect(await screen.findByText(/EXCLUDED_GEO_DRIFT/)).toBeInTheDocument()
     expect(fetchMock).not.toHaveBeenCalledWith('/api/c/v1/sessions', expect.anything())
   })
