@@ -6,6 +6,7 @@ import {
 } from 'lucide-react'
 import type { CCapabilities, CStatus, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 import { useWorkspace, type WorkspaceMessage } from '../state/workspace'
+import { parseOptionTier, stripOptionPrefix } from '../utils/plan'
 
 type Props = {
   region: RegionMetadata
@@ -306,12 +307,19 @@ export function AgentCopilot({
 }
 
 export function humanizeText(text: string, shelterById: Map<string, ShelterRecord>): string {
-  const resolveShelter = (id: string) => {
+  const resolveShelter = (id: string, tierNum?: string) => {
     const s = shelterById.get(id.toLowerCase())
-    return s ? `「${s.name}」` : id
+    const tierTag = tierNum === '1' ? ' · Ⅰ档' : tierNum === '2' ? ' · Ⅱ档' : tierNum ? ` · ${tierNum}档` : ''
+    return s ? `「${s.name}${tierTag}」` : `${id}${tierTag}`
   }
-  let out = text.replace(/(?:RECOVERY|OPT)_(zs_[a-f0-9]{6,12})/gi, (_full, id: string) => resolveShelter(id))
-  out = out.replace(/zs_[a-f0-9]{6,12}/gi, (id) => resolveShelter(id))
+  let out = text.replace(
+    /(?:RECOVERY|OPT)_(zs_[a-f0-9]{6,12})(?:_(?:T|TIER)(\d+))?/gi,
+    (_full, id: string, tierNum?: string) => resolveShelter(id, tierNum),
+  )
+  out = out.replace(
+    /(zs_[a-f0-9]{6,12})(?:_(?:T|TIER)(\d+))?/gi,
+    (_full, id: string, tierNum?: string) => resolveShelter(id, tierNum),
+  )
   out = out.replace(/CAP_\d+_([A-F0-9]{6})/gi, (code, suffix: string) => {
     const low = suffix.toLowerCase()
     for (const s of shelterById.values()) {
@@ -353,6 +361,7 @@ export function humanizeText(text: string, shelterById: Map<string, ShelterRecor
     [/主目标阶段最优核验\s*=\s*TRUE/gi, '主目标已证明达到全局最优'],
     [/主目标阶段最优核验\s*=\s*FALSE/gi, '主目标为当前时间内的可行解'],
     [/主目标阶段最优核验\s*=\s*UNKNOWN/gi, '主目标最优性待确认'],
+    [/Greedy\s*选中项目：?/gi, '经验贪心选中：'],
     [/Greedy对照\s*=\s*available（Greedy\s*已服务\s*([\d,.]+)\s*人[，,]\s*恢复优化已服务\s*([\d,.]+)\s*人）/gi, '经验贪心算法服务 $1 人，全局优化方案服务 $2 人'],
     [/Greedy对照\s*=\s*available（Greedy\s*已服务\s*([\d,.]+)\s*人[，,]\s*MIP\s*差值\s*([+\-]?[\d,.]+)\s*人）/gi, '经验贪心算法服务 $1 人，全局优化多覆盖 $2 人'],
     [/Greedy对照\s*=\s*available（([^）]*)）/gi, '与经验贪心算法对照：$1'],
@@ -429,6 +438,72 @@ function parseBottleneck(rawText: string): BottleneckBreakdown | null {
   }
 }
 
+export type SelectedOptionMeta = {
+  optionId: string
+  shelter: ShelterRecord
+  tierLabel: 'Ⅰ档' | 'Ⅱ档' | null
+  capacity: number | null
+  cost: number | null
+}
+
+export function extractSelectedOptions(
+  turn: TurnEnvelope,
+  rawText: string,
+  shelterById: Map<string, ShelterRecord>,
+): SelectedOptionMeta[] {
+  const out: SelectedOptionMeta[] = []
+  const seen = new Set<string>()
+  const addOption = (
+    optionId: string,
+    shelterIdRaw?: string | null,
+    capacity: number | null = null,
+    cost: number | null = null,
+  ) => {
+    const cleanShelterId = (shelterIdRaw ? stripOptionPrefix(shelterIdRaw) : stripOptionPrefix(optionId)).toLowerCase()
+    const shelter = shelterById.get(cleanShelterId)
+    if (!shelter) return
+    const key = optionId.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({
+      optionId,
+      shelter,
+      tierLabel: parseOptionTier(optionId),
+      capacity,
+      cost,
+    })
+  }
+
+  const comp = turn.composite?.comparison as (Record<string, unknown> | null | undefined)
+  const richOptions = Array.isArray(comp?.selected_options) ? comp.selected_options : []
+  for (const row of richOptions) {
+    if (!row || typeof row !== 'object') continue
+    const rec = row as Record<string, unknown>
+    const optId = typeof rec.option_id === 'string' ? rec.option_id : ''
+    const sid = typeof rec.shelter_id === 'string' ? rec.shelter_id : null
+    const cap = typeof rec.delta_capacity_persons === 'number' ? rec.delta_capacity_persons : null
+    const cost = typeof rec.cost_units === 'number' ? rec.cost_units : null
+    if (optId) addOption(optId, sid, cap, cost)
+  }
+
+  if (out.length === 0) {
+    const compTyped = turn.composite?.comparison
+    for (const optId of compTyped?.selected_option_ids ?? compTyped?.recovered?.selected_option_ids ?? []) {
+      addOption(optId)
+    }
+  }
+
+  // Fallback for explain_result / raw message prose containing RECOVERY_zs_xxx_T1 / _T2
+  if (out.length === 0 && rawText) {
+    const matches = rawText.match(/(?:RECOVERY|OPT)_zs_[a-f0-9]{6,12}(?:_(?:T|TIER)\d+)?/gi) ?? []
+    for (const optId of matches) {
+      addOption(optId)
+    }
+  }
+
+  return out
+}
+
 export function extractMentionedShelters(
   turn: TurnEnvelope,
   rawText: string,
@@ -437,7 +512,7 @@ export function extractMentionedShelters(
   const matchedShelters: ShelterRecord[] = []
   const seen = new Set<string>()
   const pushById = (id: string) => {
-    const clean = id.replace(/^(?:RECOVERY|OPT)_/i, '').toLowerCase()
+    const clean = stripOptionPrefix(id).toLowerCase()
     const s = shelterById.get(clean)
     if (s && !seen.has(s.shelter_id)) {
       seen.add(s.shelter_id)
@@ -446,9 +521,11 @@ export function extractMentionedShelters(
   }
 
   // Prefer selected recovery options first so primary map target is the expanded/featured shelter
-  const comp = turn.composite?.comparison
-  for (const optId of comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []) {
-    pushById(optId)
+  for (const opt of extractSelectedOptions(turn, rawText, shelterById)) {
+    if (!seen.has(opt.shelter.shelter_id)) {
+      seen.add(opt.shelter.shelter_id)
+      matchedShelters.push(opt.shelter)
+    }
   }
 
   // Match full zs_ IDs or 6-char suffix inside CAP_3_D13F73 across message and user_text
@@ -512,11 +589,15 @@ export function buildExecutiveSummary(
     const ratio = cmp.recovery_ratio?.status === 'APPLICABLE' && typeof cmp.recovery_ratio.value === 'number'
       ? `${(cmp.recovery_ratio.value * 100).toFixed(1)}%`
       : null
-    const selectedIds = cmp.selected_option_ids ?? cmp.recovered?.selected_option_ids ?? []
-    const selectedNames = selectedIds
-      .map((id) => shelterById.get(id.replace(/^(?:RECOVERY|OPT)_/i, '').toLowerCase()))
-      .filter((s): s is ShelterRecord => Boolean(s))
-      .map((s) => `「${s.name}」`)
+    const selectedMeta = extractSelectedOptions(turn, rawText, shelterById)
+    const selectedNames = selectedMeta.map((opt) =>
+      opt.tierLabel ? `「${opt.shelter.name} · ${opt.tierLabel}」` : `「${opt.shelter.name}」`,
+    )
+    const disabledCountMatch = rawText.match(/停用场所\s*(\d+)\s*个/)
+    const promptBeforeCand = (turn.user_text ?? '').split('候选项目')[0] ?? ''
+    const promptDmgCount = (promptBeforeCand.match(/zs_[a-f0-9]{6,12}/gi) ?? []).length
+    const disabledCount = disabledCountMatch ? Number(disabledCountMatch[1]) : promptDmgCount
+
     const headline = recS !== null && dmgS !== null
       ? `恢复规划完成：服务人数由受灾后的 ${intFmt.format(dmgS)} 人提升至 ${intFmt.format(recS)} 人（新增覆盖 +${intFmt.format(gain ?? Math.max(0, recS - dmgS))} 人${ratio ? `，恢复受损能力的 ${ratio}` : ''}）。`
       : '灾后恢复规划已完成，已生成最优扩容方案。'
@@ -528,19 +609,31 @@ export function buildExecutiveSummary(
       bullets.push(`**建议优先扩容**：${selectedNames.join('、')}${costText}。`)
     }
     if (baseS !== null && loss !== null && loss > 0) {
-      bullets.push(`**灾损对照**：灾前基线服务 ${intFmt.format(baseS)} 人，停用关键场所后减少 ${intFmt.format(loss)} 人。`)
+      const dmgLabel = disabledCount >= 2 ? `同时停用 **${disabledCount} 处场所**后` : '停用关键场所后'
+      bullets.push(`**灾损对照**：灾前基线服务 ${intFmt.format(baseS)} 人，${dmgLabel}减少 ${intFmt.format(loss)} 人。`)
     }
     const greedy = cmp.greedy_comparison ?? turn.greedy_comparison
     if (greedy?.status === 'available') {
+      const gRec = greedy as Record<string, unknown>
       const gServed = typeof greedy.greedy_served_demand === 'number'
         ? greedy.greedy_served_demand
-        : typeof (greedy as Record<string, unknown>).served_demand === 'number'
-          ? Number((greedy as Record<string, unknown>).served_demand)
+        : typeof gRec.served_demand === 'number'
+          ? Number(gRec.served_demand)
           : null
+      const gWalk = typeof gRec.weighted_walk_time_min === 'number' ? Number(gRec.weighted_walk_time_min) : null
+      const recRaw = cmp.recovered as (Record<string, unknown> | undefined)
+      const mipWalk = typeof recRaw?.optimized_weighted_walk_time_min === 'number'
+        ? Number(recRaw.optimized_weighted_walk_time_min)
+        : typeof turn.metrics?.optimized_weighted_walk_time_min === 'number'
+          ? Number(turn.metrics.optimized_weighted_walk_time_min)
+          : null
+      const walkBonus = gWalk !== null && mipWalk !== null && gWalk - mipWalk >= 0.1
+        ? `，平均步行缩短 **${(gWalk - mipWalk).toFixed(1)} 分钟**`
+        : ''
       if (gServed !== null && recS !== null) {
         const diff = Math.round(recS - gServed)
         if (diff > 0) {
-          bullets.push(`**全局优化优势**：相比经验贪心算法（${intFmt.format(Math.round(gServed))} 人），全局规划多安置 **+${intFmt.format(diff)} 人**。`)
+          bullets.push(`**全局优化优势**：相比经验贪心算法（${intFmt.format(Math.round(gServed))} 人），全局规划多安置 **+${intFmt.format(diff)} 人**${walkBonus}。`)
         }
       }
     }
@@ -660,7 +753,7 @@ export function buildExecutiveSummary(
   const cleanParamsLine = (raw: string | null): string | null => {
     if (!raw) return null
     const parts = humanizeText(raw, shelterById)
-      .split(/[；;]/)
+      .split(/[；;。]/)
       .map((p) => p.trim())
       .filter((p) => p && !/^预算\s*未设置$/.test(p) && !/^停用场所\s*0\s*个$/.test(p))
     return parts.length ? parts.join(' · ') : null
@@ -715,7 +808,8 @@ export function buildExecutiveSummary(
 
     const disabledCap = matchedShelters.reduce((sum, s) => sum + (Number.isFinite(s.capacity) ? s.capacity : 0), 0)
     if (namesText && disabledCap > 0) {
-      bullets.push(`**受灾容量**：停用 ${namesText} 直接影响设计容量 **${intFmt.format(disabledCap)} 人**。`)
+      const capSubject = matchedShelters.length >= 2 ? `停用这 ${matchedShelters.length} 处场所` : `停用 ${namesText}`
+      bullets.push(`**受灾容量**：${capSubject}直接影响设计容量 **${intFmt.format(disabledCap)} 人**。`)
     }
     if (paramsSummary) bullets.push(`**模拟条件**：${paramsSummary}。`)
     if (verifyLine && bullets.length < 4) bullets.push(`**核验结论**：${verifyLine}`)

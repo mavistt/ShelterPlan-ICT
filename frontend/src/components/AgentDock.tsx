@@ -22,8 +22,10 @@ import { resolveNaturalLanguageCommand } from '../utils/nlIntent'
 import {
   buildExecutiveSummary,
   extractMentionedShelters,
+  extractSelectedOptions,
   humanizeText,
   type BottleneckBreakdown,
+  type SelectedOptionMeta,
 } from './AgentCopilot'
 
 export type AgentDockProps = {
@@ -99,7 +101,11 @@ function humanizeUserPrompt(text: string, shelterById: Map<string, ShelterRecord
     const names = ids
       .map((id) => shelterById.get(id.toLowerCase())?.name)
       .filter((n): n is string => Boolean(n))
-    const target = names.length ? `停用「${names.join('」「')}」` : '停用受灾场所'
+    const target = names.length > 2
+      ? `停用「${names[0]}」「${names[1]}」等 ${names.length} 处`
+      : names.length
+        ? `停用「${names.join('」「')}」`
+        : '停用受灾场所'
     return `受灾模拟：${target}${condSuffix}`
   }
   if (/^请分析.+灾后恢复规划/.test(trimmed)) {
@@ -108,8 +114,13 @@ function humanizeUserPrompt(text: string, shelterById: Map<string, ShelterRecord
     const dmgNames = dmgIds
       .map((id) => shelterById.get(id.toLowerCase())?.name)
       .filter((n): n is string => Boolean(n))
+    const dmgLabel = dmgNames.length > 2
+      ? `停用「${dmgNames[0]}」「${dmgNames[1]}」等 ${dmgNames.length} 处`
+      : dmgNames.length
+        ? `停用「${dmgNames.join('」「')}」`
+        : null
     const parts = [
-      dmgNames.length ? `停用「${dmgNames.join('」「')}」` : null,
+      dmgLabel,
       budgetMatch ? `预算 ${budgetMatch[1]} 单位` : null,
       condParts.length ? condParts.join(' · ') : null,
     ].filter(Boolean)
@@ -398,10 +409,17 @@ function MiniRecoveryStrip({
 
 function compactShelterLabel(name: string): string {
   let short = name
+    .replace(/^广东省/, '')
     .replace(/^中山市/, '')
+    .replace(/^中山(?=石岐|漫画)/, '')
     .replace(/^(?:石岐|东区)街道/, '')
-    .replace(/应急避难场所$|应急避难所$|避难场所$/, '')
+    .replace(/(?:室内)?应急避[护难](?:场所|中心)$/, '')
+    .replace(/避护中心$/, '')
+    .replace(/党群服务中心办公楼.*$/, '')
+    .replace(/经联社办公楼.*$/, '')
+    .replace(/（[^）]*）$/, '')
     .replace(/^孙中山纪念堂前广场$/, '纪念堂广场')
+    .replace(/^石岐厚兴/, '')
     .replace(/华侨中学初中部$/, '华侨初中')
     .replace(/华侨中学高中部$/, '华侨高中')
     .replace(/市第一中学/, '中山一中')
@@ -515,7 +533,16 @@ function AssistantBubble({
     [rawText, shelterById, turn],
   )
 
-  // Inherit shelters from the explained planning turn when explain_result refers to an earlier run
+  // Inherit shelters & multi-tier option metadata from explained planning turn when explain_result refers to an earlier run
+  const selectedOptions = useMemo<SelectedOptionMeta[]>(() => {
+    const direct = extractSelectedOptions(turn, rawText || '', shelterById)
+    if (direct.length > 0) return direct
+    if (turn.task_type === 'explain_result' && prevSubstantiveTurn) {
+      return extractSelectedOptions(prevSubstantiveTurn, prevSubstantiveTurn.message ?? '', shelterById)
+    }
+    return []
+  }, [prevSubstantiveTurn, rawText, shelterById, turn])
+
   const relatedShelters = useMemo(() => {
     if (summary.selectedShelters.length > 0) return summary.selectedShelters
     if (turn.task_type === 'explain_result' && prevSubstantiveTurn) {
@@ -523,6 +550,21 @@ function AssistantBubble({
     }
     return []
   }, [prevSubstantiveTurn, shelterById, summary.selectedShelters, turn.task_type])
+
+  const actionTargets = useMemo<Array<{ key: string; shelter: ShelterRecord; tierLabel: 'Ⅰ档' | 'Ⅱ档' | null }>>(() => {
+    if (selectedOptions.length > 0) {
+      return selectedOptions.slice(0, 4).map((opt) => ({
+        key: opt.optionId,
+        shelter: opt.shelter,
+        tierLabel: opt.tierLabel,
+      }))
+    }
+    return relatedShelters.slice(0, 3).map((s) => ({
+      key: s.shelter_id,
+      shelter: s,
+      tierLabel: null,
+    }))
+  }, [relatedShelters, selectedOptions])
 
   // Detect recovery 3-state comparison either on the turn itself or when explaining a recovery turn
   const recoveryComp = useMemo(() => {
@@ -600,7 +642,7 @@ function AssistantBubble({
             )}
 
             {showMapAction && (
-              <div className="ad-map-actions">
+              <div className={`ad-map-actions ${actionTargets.length >= 3 || (recoveryComp && actionTargets.some((t) => t.tierLabel)) ? 'is-multi' : ''}`}>
                 {recoveryComp && (
                   <button
                     type="button"
@@ -619,16 +661,21 @@ function AssistantBubble({
                   <MapPin size={12} />
                   <span>显示在地图</span>
                 </button>
-                {relatedShelters.slice(0, 2).map((s) => (
+                {actionTargets.map((item) => (
                   <button
-                    key={s.shelter_id}
+                    key={item.key}
                     type="button"
                     className="ad-map-btn shelter"
-                    title={`定位到「${s.name}」`}
-                    aria-label={`定位到 ${s.name}`}
-                    onClick={() => onFocusShelter(s)}
+                    title={item.tierLabel ? `定位到「${item.shelter.name} · ${item.tierLabel}」` : `定位到「${item.shelter.name}」`}
+                    aria-label={item.tierLabel ? `定位到 ${item.shelter.name} ${item.tierLabel}` : `定位到 ${item.shelter.name}`}
+                    onClick={() => onFocusShelter(item.shelter)}
                   >
-                    <span>{compactShelterLabel(s.name)}</span>
+                    <span>{compactShelterLabel(item.shelter.name)}</span>
+                    {item.tierLabel && (
+                      <em className={`ad-tier-tag ${item.tierLabel === 'Ⅱ档' ? 'is-t2' : 'is-t1'}`}>
+                        {item.tierLabel}
+                      </em>
+                    )}
                   </button>
                 ))}
               </div>
@@ -867,8 +914,16 @@ export function AgentDock({
         walkMin: cmd.walkMin,
         demandRatio: cmd.demandRatio,
       })
-      const target = cmd.damagedShelters[0]
-      if (target) {
+      if (cmd.damagedShelters.length >= 2) {
+        const avgLon = cmd.damagedShelters.reduce((sum, s) => sum + s.lon, 0) / cmd.damagedShelters.length
+        const avgLat = cmd.damagedShelters.reduce((sum, s) => sum + s.lat, 0) / cmd.damagedShelters.length
+        flyTo(avgLon, avgLat, undefined, cmd.damagedShelters.length >= 3 ? 13.45 : 13.75, {
+          pitch: 50,
+          bearing: -18,
+          duration: 950,
+        })
+      } else if (cmd.damagedShelters[0]) {
+        const target = cmd.damagedShelters[0]
         flyTo(target.lon, target.lat, undefined, 14.1, { pitch: 52, bearing: -18, duration: 950 })
       }
       void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })
@@ -881,8 +936,16 @@ export function AgentDock({
       setWalkMin(cmd.walkMin)
       setDemandRatio(cmd.demandRatio)
       setStressedShelterIds(cmd.damagedIds)
-      const target = cmd.damagedShelters[0]
-      if (target) {
+      if (cmd.damagedShelters.length >= 2) {
+        const avgLon = cmd.damagedShelters.reduce((sum, s) => sum + s.lon, 0) / cmd.damagedShelters.length
+        const avgLat = cmd.damagedShelters.reduce((sum, s) => sum + s.lat, 0) / cmd.damagedShelters.length
+        flyTo(avgLon, avgLat, undefined, cmd.damagedShelters.length >= 3 ? 13.5 : 13.85, {
+          pitch: 52,
+          bearing: -20,
+          duration: 950,
+        })
+      } else if (cmd.damagedShelters[0]) {
+        const target = cmd.damagedShelters[0]
         flyTo(target.lon, target.lat, undefined, 14.5, { pitch: 54, bearing: -24, duration: 950 })
       }
       void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })

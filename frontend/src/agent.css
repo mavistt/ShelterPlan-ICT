@@ -1079,6 +1079,31 @@
   scrollbar-width: none;
 }
 
+.ad-map-actions.is-multi {
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+
+.ad-tier-tag {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+
+.ad-tier-tag.is-t1 {
+  background: rgba(14, 122, 101, 0.12);
+  color: var(--dx-pine-deep, #0A5E4D);
+}
+
+.ad-tier-tag.is-t2 {
+  background: rgba(47, 107, 255, 0.13);
+  color: var(--dx-blue-deep, #1E54DB);
+}
+
 .ad-map-actions::-webkit-scrollbar {
   display: none;
 }

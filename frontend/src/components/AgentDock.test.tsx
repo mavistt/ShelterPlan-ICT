@@ -84,6 +84,30 @@ const shelters: ShelterRecord[] = [
     lon: 113.385,
     lat: 22.522,
   },
+  {
+    shelter_id: 'zs_ba9e4c3236',
+    name: '中山市华侨中学高中部',
+    address: '大沙南路',
+    community: '市教体局',
+    capacity: 7600,
+    area_sqm: 31000,
+    phone: null,
+    capacity_level: 'high',
+    lon: 113.3885,
+    lat: 22.5365,
+  },
+  {
+    shelter_id: 'zs_c8867d526a',
+    name: '中山市石岐中学',
+    address: '石岐街道',
+    community: '市教体局',
+    capacity: 300,
+    area_sqm: 3200,
+    phone: null,
+    capacity_level: 'medium',
+    lon: 113.392,
+    lat: 22.526,
+  },
 ]
 
 const shelterById = new Map(shelters.map((s) => [s.shelter_id, s]))
@@ -111,13 +135,14 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     })
   })
 
-  it('humanizes raw shelter IDs, RECOVERY prefixes, and Python bottleneck dicts', () => {
-    const raw = "【诊断证据】选中 RECOVERY_zs_9886d2ef6a；按原因分组 {'NO_LEGAL_CONNECTION': 5293, 'CAPACITY_COMPETITION_OR_INSUFFICIENCY': 1497}。"
+  it('humanizes raw shelter IDs, multi-tier RECOVERY_T1/T2 prefixes, and Python bottleneck dicts', () => {
+    const raw = "【诊断证据】选中 RECOVERY_zs_9886d2ef6a_T2、RECOVERY_zs_16e73eb7d2_T1；按原因分组 {'NO_LEGAL_CONNECTION': 5293, 'CAPACITY_COMPETITION_OR_INSUFFICIENCY': 1497}。"
     const clean = humanizeText(raw, shelterById)
-    expect(clean).toContain('「中山市华侨中学初中部」')
+    expect(clean).toContain('「中山市华侨中学初中部 · Ⅱ档」')
+    expect(clean).toContain('「石岐街道烟墩社区应急避难场所 · Ⅰ档」')
     expect(clean).toContain('步行距离盲区 5,293 个')
     expect(clean).toContain('场所容量不足 1,497 个')
-    expect(clean).not.toMatch(/zs_[a-f0-9]+|RECOVERY_|NO_LEGAL_CONNECTION/)
+    expect(clean).not.toMatch(/zs_[a-f0-9]+|RECOVERY_|_T[12]|NO_LEGAL_CONNECTION/)
   })
 
   it('extracts substantive headline and bullets for explain_result instead of bare lead-in', () => {
@@ -149,18 +174,27 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(summary.selectedShelters.map((s) => s.shelter_id)).toContain('zs_9886d2ef6a')
   })
 
-  it('fuzzy-matches colloquial shelter names and resolves all 3 NL workflows while preserving explain passthrough', () => {
+  it('fuzzy-matches colloquial single & multi-shelter names and resolves all 3 NL workflows while preserving explain passthrough', () => {
     expect(matchSheltersInText('孙中山纪念堂受损了，给个解决方案', shelters)[0]?.shelter_id).toBe('zs_a0d74bfdf1')
     expect(matchSheltersInText('实验小学坏了，预算充足给个恢复方案', shelters)[0]?.shelter_id).toBe('zs_7c10257791')
     expect(matchSheltersInText('石岐实验小学停用了怎么办', shelters)[0]?.shelter_id).toBe('zs_5418f17c8e')
+    expect(
+      matchSheltersInText('纪念堂、华侨高中、石岐中学同时停用怎么办', shelters).map((s) => s.shelter_id),
+    ).toEqual(['zs_a0d74bfdf1', 'zs_ba9e4c3236', 'zs_c8867d526a'])
 
     const baseCtx = {
       town: '石岐街道',
       shelters,
-      resultRows: [],
+      resultRows: [
+        { shelter_id: 'zs_a0d74bfdf1', load_persons: 4800, utilization: 1 },
+        { shelter_id: 'zs_7c10257791', load_persons: 2732, utilization: 0.34 },
+        { shelter_id: 'zs_c8867d526a', load_persons: 300, utilization: 1 },
+        { shelter_id: 'zs_9886d2ef6a', load_persons: 100, utilization: 1 },
+        { shelter_id: 'zs_16e73eb7d2', load_persons: 10, utilization: 1 },
+      ],
       walkMin: 15,
       demandRatio: 0.2,
-      budgetId: 'mid' as const,
+      budgetId: 'high' as const,
       selectedShelterId: null,
       stressedShelterIds: [],
     }
@@ -169,17 +203,40 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(rec.kind).toBe('recover')
     if (rec.kind === 'recover') {
       expect(rec.damagedIds).toEqual(['zs_7c10257791'])
-      expect(rec.budget).toBe(10)
+      expect(rec.budget).toBe(12)
       expect(rec.budgetId).toBe('high')
-      expect(rec.candidates.length).toBeGreaterThan(0)
+      expect(rec.candidates.length).toBeGreaterThanOrEqual(4)
       expect(rec.displayText).toBe('实验小学坏了，预算充足给个恢复方案')
     }
 
-    const dmg = resolveNaturalLanguageCommand({ ...baseCtx, text: '把孙中山纪念堂停用看看影响' })
+    const compound2 = resolveNaturalLanguageCommand({
+      ...baseCtx,
+      text: '孙中山纪念堂和实验小学都受损了，预算充裕给个解决方案',
+    })
+    expect(compound2.kind).toBe('recover')
+    if (compound2.kind === 'recover') {
+      expect(compound2.damagedIds).toEqual(['zs_a0d74bfdf1', 'zs_7c10257791'])
+      expect(compound2.budget).toBe(16)
+      expect(compound2.budgetId).toBe('max')
+      expect(compound2.prompt).toContain('停用场所 zs_a0d74bfdf1、zs_7c10257791')
+      expect(compound2.candidates.some((c) => c.tier === 1)).toBe(true)
+      expect(compound2.candidates.some((c) => c.tier === 2)).toBe(true)
+    }
+
+    const top3 = resolveNaturalLanguageCommand({
+      ...baseCtx,
+      text: '如果负载最高的三处同时停用怎么恢复',
+    })
+    expect(top3.kind).toBe('recover')
+    if (top3.kind === 'recover') {
+      expect(top3.damagedIds).toEqual(['zs_a0d74bfdf1', 'zs_7c10257791', 'zs_c8867d526a'])
+    }
+
+    const dmg = resolveNaturalLanguageCommand({ ...baseCtx, text: '把孙中山纪念堂和华侨高中同时停用看看影响' })
     expect(dmg.kind).toBe('damage')
     if (dmg.kind === 'damage') {
-      expect(dmg.damagedIds).toEqual(['zs_a0d74bfdf1'])
-      expect(dmg.prompt).toContain('压力测试：停用场所 zs_a0d74bfdf1')
+      expect(dmg.damagedIds).toEqual(['zs_a0d74bfdf1', 'zs_ba9e4c3236'])
+      expect(dmg.prompt).toContain('压力测试：停用场所 zs_a0d74bfdf1、zs_ba9e4c3236')
     }
 
     const assess = resolveNaturalLanguageCommand({ ...baseCtx, text: '看看20分钟步行、25%需求能覆盖多少人' })
@@ -250,13 +307,13 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
           recovered: { optimized_served_demand: 8058, total_cost_units: 6 },
           damage_service_loss: 4800,
           recovery_service_gain: 900,
-          budget_units: 6,
-          selected_option_ids: ['RECOVERY_zs_9886d2ef6a', 'RECOVERY_zs_16e73eb7d2'],
+          budget_units: 16,
+          selected_option_ids: ['RECOVERY_zs_9886d2ef6a_T2', 'RECOVERY_zs_16e73eb7d2_T1'],
         },
       },
       message: [
         '【复合任务】灾后恢复流程已执行。',
-        '【恢复方案】选中项目 RECOVERY_zs_9886d2ef6a、RECOVERY_zs_16e73eb7d2；实际成本 6.00 / 预算 6.00。',
+        '【恢复方案】选中项目 RECOVERY_zs_9886d2ef6a_T2、RECOVERY_zs_16e73eb7d2_T1；实际成本 8.00 / 预算 16.00。',
       ].join('\n'),
     }
     const explainTurn: TurnEnvelope = {
@@ -270,7 +327,7 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
       message: [
         '【结论】对上一条结果的解释如下（全部来自该结果的投影，不含推断）。',
         '【灾后恢复解释】灾前基线已服务 11,957.97 人；受灾停用后降至 7,157.97 人（服务损失 4,800.00 人）；恢复优化后提升至 8,057.97 人（恢复新增服务 900.00 人，恢复比例 18.7%）。',
-        '【恢复方案明细】选中项目：RECOVERY_zs_9886d2ef6a、RECOVERY_zs_16e73eb7d2。实际成本 6.00 / 预算 6.00。',
+        '【恢复方案明细】选中项目：RECOVERY_zs_9886d2ef6a_T2、RECOVERY_zs_16e73eb7d2_T1。实际成本 8.00 / 预算 16.00。',
         '【求解与验证】求解状态 OPTIMAL，且最优性已证明。 verification_status=PASS_DEMO。',
       ].join('\n'),
     }
@@ -313,9 +370,10 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(toolChip).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('约束核验通过')).toBeInTheDocument()
 
-    // Both compact expanded shelter pills appear with zero ellipsis truncation
-    expect(screen.getAllByRole('button', { name: '定位到 中山市华侨中学初中部' })[0]).toHaveTextContent('华侨初中')
-    expect(screen.getAllByRole('button', { name: '定位到 石岐街道烟墩社区应急避难场所' })[0]).toHaveTextContent('烟墩社区')
+    // Both compact expanded shelter pills appear with Ⅱ档 / Ⅰ档 tier badges and zero raw _T1/_T2 leakage
+    expect(dialog.textContent).not.toMatch(/_T[12]/)
+    expect(screen.getAllByRole('button', { name: '定位到 中山市华侨中学初中部 Ⅱ档' })[0]).toHaveTextContent('华侨初中Ⅱ档')
+    expect(screen.getAllByRole('button', { name: '定位到 石岐街道烟墩社区应急避难场所 Ⅰ档' })[0]).toHaveTextContent('烟墩社区Ⅰ档')
 
     // 「显示在地图」 flies to midpoint of the two expanded shelters
     const mapBtns = screen.getAllByRole('button', { name: '显示在地图' })
@@ -324,7 +382,7 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(useWorkspace.getState().flyToTarget?.lon).toBeCloseTo(113.38645, 4)
 
     // Clicking the compact 「华侨初中」 pill flies directly to its exact coordinates
-    fireEvent.click(screen.getAllByRole('button', { name: '定位到 中山市华侨中学初中部' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: '定位到 中山市华侨中学初中部 Ⅱ档' })[0])
     expect(useWorkspace.getState().flyToTarget?.lon).toBeCloseTo(113.3879, 4)
 
     // 「查看效果简报」 navigates straight to ResultsPage
