@@ -19,8 +19,9 @@ const INK = '#111827'
 const INK_2 = '#334155'
 const INK_3 = '#5A6474'
 const PINE = '#0E7A65'
+const PINE_DEEP = '#0A5E4D'
 const VERMILION = '#D9472B'
-const SLATE_BAR = '#94A3B8'
+const SLATE_BAR = '#64748B'
 const NEUTRAL_BAR = '#CBD5E1'
 const HAIRLINE = 'rgba(15, 23, 42, 0.16)'
 
@@ -39,9 +40,12 @@ function compactShelterLabel(name: string): string {
     .replace(/^中山市/, '')
     .replace(/^石岐街道|^石岐区|^东区街道|^东区|^小榄镇/, '')
     .replace(/室内应急避护场所$|应急避难场所$|应急避护场所$|避护中心$/, '')
+    .replace(/华侨中学初中部/, '华侨初中')
+    .replace(/华侨中学高中部/, '华侨高中')
+    .replace(/孙中山纪念堂前广场/, '纪念堂广场')
     .trim()
   const base = trimmed || name
-  return base.length > 8 ? `${base.slice(0, 8)}…` : base
+  return base.length > 6 ? `${base.slice(0, 6)}…` : base
 }
 
 let cachedGlPromise: Promise<boolean> | null = null
@@ -167,19 +171,19 @@ function build3DBarOption(
         value: [xi, 0, s.damagedLoad],
         fullName: s.fullName,
         stageName: '受灾后',
-        itemStyle: { color: SLATE_BAR, opacity: 0.92 },
+        itemStyle: { color: SLATE_BAR, opacity: 0.96 },
         label: {
           show: true,
-          distance: 2,
+          distance: 5,
           formatter: () => `${intFmt.format(s.damagedLoad)}`,
           textStyle: {
-            color: INK_2,
-            fontSize: 10.5,
-            fontWeight: 600,
+            color: '#0F172A',
+            fontSize: 11,
+            fontWeight: 700,
             fontFamily: NUM_FONT,
-            backgroundColor: 'rgba(255,255,255,0.82)',
-            borderRadius: 3,
-            padding: [1, 4],
+            backgroundColor: 'rgba(255,255,255,0.90)',
+            borderRadius: 4,
+            padding: [2, 5],
           },
         },
       })
@@ -187,19 +191,19 @@ function build3DBarOption(
         value: [xi, 1, s.recoveredLoad],
         fullName: s.fullName,
         stageName: '恢复后',
-        itemStyle: { color: s.recoveredLoad >= s.damagedLoad ? PINE : VERMILION, opacity: 0.96 },
+        itemStyle: { color: s.recoveredLoad >= s.damagedLoad ? PINE : VERMILION, opacity: 0.98 },
         label: {
           show: true,
-          distance: 4,
+          distance: 5,
           formatter: () => `${intFmt.format(s.recoveredLoad)}人`,
           textStyle: {
-            color: INK,
-            fontSize: 11.5,
+            color: PINE_DEEP,
+            fontSize: 12,
             fontWeight: 700,
             fontFamily: NUM_FONT,
-            backgroundColor: 'rgba(255,255,255,0.92)',
+            backgroundColor: 'rgba(255,255,255,0.94)',
             borderRadius: 4,
-            padding: [2, 5],
+            padding: [2, 6],
           },
         },
       })
@@ -221,58 +225,69 @@ function build3DBarOption(
         type: 'category',
         name: '',
         data: xNames,
-        axisLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.22)', width: 1.2 } },
+        axisLine: { show: true, lineStyle: { color: 'rgba(15, 23, 42, 0.24)', width: 1.3 } },
         axisTick: { show: false },
-        axisLabel: { color: INK_2, fontSize: 11, fontWeight: 600, fontFamily: UI_FONT, margin: 20, interval: 0 },
-        splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.07)' } },
+        axisLabel: {
+          show: true,
+          margin: 12,
+          interval: 0,
+          textStyle: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT },
+        },
+        splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
       },
       yAxis3D: {
         type: 'category',
         name: '',
         data: yStages,
-        axisLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.22)', width: 1.2 } },
+        axisLine: { show: true, lineStyle: { color: 'rgba(15, 23, 42, 0.24)', width: 1.3 } },
         axisTick: { show: false },
-        axisLabel: { color: INK_2, fontSize: 11, fontWeight: 600, fontFamily: UI_FONT, margin: 14 },
-        splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.07)' } },
+        axisLabel: {
+          show: true,
+          margin: 10,
+          interval: 0,
+          textStyle: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT },
+        },
+        splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
       },
       zAxis3D: {
         type: 'value',
         name: '',
         min: 0,
         splitNumber: 3,
-        axisLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.18)', width: 1 } },
+        axisLine: { show: true, lineStyle: { color: 'rgba(15, 23, 42, 0.18)', width: 1.1 } },
         axisTick: { show: false },
         axisLabel: {
-          color: INK_3,
-          fontSize: 10.5,
-          fontFamily: NUM_FONT,
+          show: true,
           margin: 8,
           formatter: (v: number) => intFmt.format(v),
+          textStyle: { color: INK_3, fontSize: 10.5, fontFamily: NUM_FONT },
         },
         splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
       },
       grid3D: {
-        boxWidth: shifts.length <= 2 ? 102 : 120,
-        boxDepth: 66,
-        boxHeight: 64,
-        top: -12,
-        bottom: 6,
+        boxWidth: shifts.length <= 2 ? 112 : 128,
+        boxDepth: 58,
+        boxHeight: 68,
+        top: -28,
+        bottom: 14,
         left: 0,
         right: 0,
         environment: 'none',
+        axisPointer: { show: false },
         splitArea: {
           show: true,
-          areaStyle: { color: ['rgba(241, 245, 249, 0.62)', 'rgba(255, 255, 255, 0.32)'] },
+          areaStyle: { color: ['rgba(241, 245, 249, 0.72)', 'rgba(255, 255, 255, 0.42)'] },
         },
         light: {
-          main: { color: '#FFFFFF', intensity: 1.18, shadow: true, shadowQuality: 'medium', alpha: 38, beta: 40 },
-          ambient: { color: '#F8FAFC', intensity: 0.62 },
+          main: { color: '#FFFFFF', intensity: 1.05, shadow: true, shadowQuality: 'high', alpha: 38, beta: 40 },
+          ambient: { color: '#F8FAFC', intensity: 0.46 },
         },
         viewControl: {
           projection: 'perspective',
-          alpha: 20,
-          beta: 34,
-          distance: 170,
+          alpha: 22,
+          beta: 30,
+          distance: 158,
+          center: [0, -2, 0],
           minAlpha: 8,
           maxAlpha: 52,
           damping: 0.86,
@@ -284,7 +299,7 @@ function build3DBarOption(
       series: [{
         type: 'bar3D',
         shading: 'lambert',
-        barSize: 18,
+        barSize: 22,
         bevelSize: 0.16,
         bevelSmoothness: 2,
         data,
@@ -311,10 +326,15 @@ function build3DBarOption(
       type: 'category',
       name: '',
       data: stageLabels,
-      axisLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.22)', width: 1.2 } },
+      axisLine: { show: true, lineStyle: { color: 'rgba(15, 23, 42, 0.24)', width: 1.3 } },
       axisTick: { show: false },
-      axisLabel: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT, margin: 8 },
-      splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.07)' } },
+      axisLabel: {
+        show: true,
+        margin: 12,
+        interval: 0,
+        textStyle: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT },
+      },
+      splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
     },
     yAxis3D: {
       type: 'category',
@@ -330,36 +350,37 @@ function build3DBarOption(
       name: '',
       min: 0,
       splitNumber: 3,
-      axisLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.18)', width: 1 } },
+      axisLine: { show: true, lineStyle: { color: 'rgba(15, 23, 42, 0.18)', width: 1.1 } },
       axisTick: { show: false },
       axisLabel: {
-        color: INK_3,
-        fontSize: 10.5,
-        fontFamily: NUM_FONT,
+        show: true,
+        margin: 8,
         formatter: (v: number) => intFmt.format(v),
+        textStyle: { color: INK_3, fontSize: 10.5, fontFamily: NUM_FONT },
       },
       splitLine: { lineStyle: { color: 'rgba(15, 23, 42, 0.08)' } },
     },
     grid3D: {
-      boxWidth: 108,
-      boxDepth: 42,
-      boxHeight: 68,
-      top: -14,
-      bottom: -6,
+      boxWidth: 124,
+      boxDepth: 48,
+      boxHeight: 74,
+      top: -22,
+      bottom: 2,
       environment: 'none',
+      axisPointer: { show: false },
       splitArea: {
         show: true,
-        areaStyle: { color: ['rgba(241, 245, 249, 0.62)', 'rgba(255, 255, 255, 0.32)'] },
+        areaStyle: { color: ['rgba(241, 245, 249, 0.72)', 'rgba(255, 255, 255, 0.42)'] },
       },
       light: {
-        main: { color: '#FFFFFF', intensity: 1.16, shadow: true, alpha: 36, beta: 36 },
-        ambient: { color: '#F8FAFC', intensity: 0.62 },
+        main: { color: '#FFFFFF', intensity: 1.05, shadow: true, shadowQuality: 'high', alpha: 36, beta: 36 },
+        ambient: { color: '#F8FAFC', intensity: 0.46 },
       },
       viewControl: {
         projection: 'perspective',
         alpha: 20,
         beta: 26,
-        distance: 150,
+        distance: 132,
         zoomSensitivity: 0,
         panSensitivity: 0,
       },
@@ -367,7 +388,7 @@ function build3DBarOption(
     series: [{
       type: 'bar3D',
       shading: 'lambert',
-      barSize: 20,
+      barSize: 22,
       bevelSize: 0.16,
       bevelSmoothness: 2,
       data: stages.map((val, idx) => ({
@@ -539,8 +560,12 @@ function ThreeDPrismCard({
           <ReactECharts
             key={glReady ? 'gl-3d' : 'fallback-25d'}
             option={option}
-            style={{ width: '100%', height: '100%', minHeight: 196 }}
+            style={{ width: '100%', height: '100%', minHeight: 214 }}
             notMerge
+            onChartReady={(instance) => {
+              requestAnimationFrame(() => { try { instance.resize() } catch { /* noop */ } })
+              window.setTimeout(() => { try { instance.resize() } catch { /* noop */ } }, 320)
+            }}
           />
         )}
       </div>
@@ -591,7 +616,7 @@ function greedyOption(greedyGain: number, mipGain: number) {
       splitNumber: 3,
       axisLine: { show: true, lineStyle: { color: HAIRLINE, width: 1 } },
       axisTick: { show: false },
-      splitLine: { show: false },
+      splitLine: { show: true, lineStyle: { color: 'rgba(15, 23, 42, 0.055)', type: 'dashed' } },
       axisLabel: {
         color: INK_3,
         fontSize: 11,
@@ -613,10 +638,42 @@ function greedyOption(greedyGain: number, mipGain: number) {
     },
     series: [{
       type: 'bar',
-      barWidth: 20,
+      barWidth: 22,
       data: [
-        { value: g, itemStyle: { color: NEUTRAL_BAR, borderRadius: [0, 6, 6, 0] } },
-        { value: m, itemStyle: { color: PINE, borderRadius: [0, 6, 6, 0] } },
+        {
+          value: g,
+          itemStyle: {
+            color: {
+              type: 'linear',
+              x: 0,
+              y: 0,
+              x2: 1,
+              y2: 0,
+              colorStops: [
+                { offset: 0, color: NEUTRAL_BAR },
+                { offset: 1, color: '#B6C2D1' },
+              ],
+            },
+            borderRadius: [0, 6, 6, 0],
+          },
+        },
+        {
+          value: m,
+          itemStyle: {
+            color: {
+              type: 'linear',
+              x: 0,
+              y: 0,
+              x2: 1,
+              y2: 0,
+              colorStops: [
+                { offset: 0, color: PINE },
+                { offset: 1, color: '#159A80' },
+              ],
+            },
+            borderRadius: [0, 6, 6, 0],
+          },
+        },
       ],
       label: {
         show: true,
@@ -872,11 +929,11 @@ function RecoveryResults({
 
           <div className="rp-hero-copy">
             <h1 className="rp-headline">
-              恢复后可多安置{' '}
+              <span className="rp-headline-lead">恢复后可多安置</span>
               <span className={`rp-headline-gain num ${gain <= 0 ? 'is-zero' : ''}`}>
                 +{intFmt.format(Math.round(animatedGain))}
-              </span>{' '}
-              人
+              </span>
+              <span className="rp-headline-unit">人</span>
             </h1>
             <p className="rp-sublead">
               {loss > 0.5
@@ -969,11 +1026,19 @@ function RecoveryResults({
             </span>
           </div>
           <b className="rp-fact-figure tone-pine num">
-            {recoveryRatio !== null
-              ? `${ratioFmt.format(recoveryRatio * 100)}%`
-              : total !== null && total > 0
-                ? pct(recovered / total)
-                : '—'}
+            {recoveryRatio !== null ? (
+              <>
+                {ratioFmt.format(recoveryRatio * 100)}
+                <em className="rp-unit">%</em>
+              </>
+            ) : total !== null && total > 0 ? (
+              <>
+                {((recovered / total) * 100).toFixed(1)}
+                <em className="rp-unit">%</em>
+              </>
+            ) : (
+              '—'
+            )}
           </b>
           <div className="rp-fact-meter" aria-hidden="true">
             <i style={{ width: `${meterRatioPct}%` }} />
@@ -985,25 +1050,59 @@ function RecoveryResults({
           </span>
         </div>
 
-        <div className="rp-card rp-fact-card">
-          <span className="rp-fact-label">结果校验</span>
-          <button
-            type="button"
-            className={`rp-audit-btn ${allChecksPassed ? '' : 'has-warn'}`}
-            onClick={() => onOpenEvidence(turn.result_id ?? null)}
-          >
-            <span className="rp-audit-main">
-              <ShieldCheck size={17} />
-              <span className="num">{checks.length ? `${passed}/${checks.length} 项校验通过` : '查看校验详情'}</span>
+        <button
+          type="button"
+          className={`rp-card rp-fact-card is-audit-card ${allChecksPassed ? '' : 'has-warn'}`}
+          onClick={() => onOpenEvidence(turn.result_id ?? null)}
+        >
+          <span className="rp-sr-only">
+            {checks.length ? `${passed}/${checks.length} 项校验通过` : '查看校验详情'}
+          </span>
+          <div className="rp-fact-top" aria-hidden="true">
+            <span className="rp-fact-label">
+              <ShieldCheck size={14} className="rp-shield-inline" />
+              结果校验
             </span>
-            <span className="rp-audit-cta">查看明细 <ArrowUpRight size={13} /></span>
-          </button>
-          <span className="rp-fact-sub">容量上限与预算约束逐项自动核验</span>
-        </div>
+            <span className="rp-audit-pill">
+              查看明细 <ArrowUpRight size={12} />
+            </span>
+          </div>
+          <b className="rp-fact-figure tone-pine num" aria-hidden="true">
+            {checks.length ? (
+              <>
+                {passed}
+                <em className="rp-slash">/</em>
+                {checks.length}
+              </>
+            ) : (
+              '核验'
+            )}
+          </b>
+          <div className="rp-fact-meter" aria-hidden="true">
+            <i style={{ width: `${checks.length ? (passed / checks.length) * 100 : 100}%` }} />
+          </div>
+          <span className="rp-fact-sub" aria-hidden="true">
+            {checks.length ? '项约束全部通过 · 容量与预算自动核验' : '点击查看计算审计证据'}
+          </span>
+        </button>
 
         <div className="rp-card rp-fact-card">
-          <span className="rp-fact-label">计算用时</span>
-          <b className="rp-fact-figure num">{runMs !== null ? `${(runMs / 1000).toFixed(1)}s` : '—'}</b>
+          <div className="rp-fact-top">
+            <span className="rp-fact-label">计算用时</span>
+          </div>
+          <b className="rp-fact-figure num">
+            {runMs !== null ? (
+              <>
+                {(runMs / 1000).toFixed(1)}
+                <em className="rp-unit">s</em>
+              </>
+            ) : (
+              '—'
+            )}
+          </b>
+          <div className="rp-fact-meter is-neutral" aria-hidden="true">
+            <i style={{ width: '100%' }} />
+          </div>
           <span className="rp-fact-sub">自动完成现状评估、受灾模拟与全局求解</span>
         </div>
       </section>
