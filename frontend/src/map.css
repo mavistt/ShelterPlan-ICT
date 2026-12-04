@@ -19,15 +19,16 @@
   --mp-ink-2: var(--dx-ink-2, #334155);
   --mp-ink-3: var(--dx-ink-3, #5A6474);
   --mp-line: var(--dx-line, rgba(15, 23, 42, 0.09));
-  --mp-vermilion: var(--dx-vermilion, #D9472B);
-  --mp-vermilion-soft: rgba(217, 71, 43, 0.1);
+  --mp-vermilion: var(--dx-vermilion, #D92D20);
+  --mp-vermilion-soft: rgba(217, 45, 32, 0.1);
   --mp-pine: var(--dx-pine, #0E7A65);
   --mp-pine-soft: rgba(14, 122, 101, 0.1);
+  --mp-teal: #0D9488;
   --mp-blue: var(--dx-blue, #2F6BFF);
   --mp-blue-soft: rgba(47, 107, 255, 0.11);
-  --mp-ochre: var(--dx-ochre, #C28222);
-  --mp-ochre-soft: rgba(194, 130, 34, 0.12);
-  --mp-full: var(--dx-slate-full, #3A3F4A);
+  --mp-ochre: var(--dx-ochre, #D97706);
+  --mp-ochre-soft: rgba(217, 119, 6, 0.12);
+  --mp-full: #253858;
   --mp-slate-gap: #3E547A;
   --mp-ease: var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1));
   --mp-dur: var(--dx-dur, 240ms);
@@ -67,10 +68,10 @@
   }
 }
 
-/* ---------- MapLibre Scale Bar (glides cleanly away from bottom-right AgentDock) ---------- */
+/* ---------- MapLibre Scale Bar (glides cleanly away from 256px collapsed / 400px expanded AgentDock) ---------- */
 .dx-map .maplibregl-ctrl-bottom-right,
 .map-stage.mp-stage .maplibregl-ctrl-bottom-right {
-  right: 250px !important;
+  right: 288px !important;
   bottom: 22px !important;
   z-index: 18;
   transition: right var(--mp-dur) var(--mp-ease);
@@ -543,11 +544,11 @@
 }
 
 .mp-dot.is-unsolved {
-  background: #64748B;
+  background: #31476B;
 }
 
 .mp-dot.is-pine {
-  background: var(--mp-pine);
+  background: var(--mp-teal, #0D9488);
 }
 
 .mp-dot.is-ochre {
@@ -943,5 +944,304 @@
   .mp-shelter-card,
   .mp-layer-panel {
     left: 376px;
+  }
+}
+
+/* ==================== ROUND 4: FLOATING 3D SHELTER CALLOUTS ==================== */
+.mp-callouts-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 16;
+  pointer-events: none;
+  overflow: hidden;
+  contain: layout style;
+}
+
+.mp-callout {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+  pointer-events: auto;
+  will-change: transform;
+  outline: none;
+  user-select: none;
+}
+
+.mp-callout:focus-visible .mp-co-pill {
+  box-shadow:
+    0 0 0 2px var(--mp-blue),
+    0 6px 18px rgba(47, 107, 255, 0.25);
+}
+
+.mp-co-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.91);
+  backdrop-filter: blur(12px) saturate(1.45);
+  -webkit-backdrop-filter: blur(12px) saturate(1.45);
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 0 0 1px rgba(15, 23, 42, 0.085),
+    0 4px 12px rgba(15, 23, 42, 0.12);
+  color: var(--mp-ink);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    transform 180ms var(--mp-ease),
+    box-shadow 180ms var(--mp-ease),
+    background 180ms var(--mp-ease),
+    padding 160ms var(--mp-ease),
+    height 160ms var(--mp-ease);
+}
+
+.mp-co-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: #31476B;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.92);
+}
+
+.mp-callout.tone-ok .mp-co-dot {
+  background: #0D9488;
+}
+
+.mp-callout.tone-amber .mp-co-dot {
+  background: #D97706;
+}
+
+.mp-callout.tone-full .mp-co-dot {
+  background: #253858;
+}
+
+.mp-callout.tone-damaged .mp-co-dot {
+  background: #D92D20;
+}
+
+.mp-callout.tone-expanded .mp-co-dot {
+  background: #0E7A65;
+}
+
+.mp-co-dot.is-double {
+  width: 6.5px;
+  height: 6.5px;
+  box-shadow: 0 0 0 1.4px #FFFFFF, 0 0 0 2.7px #0E7A65;
+}
+
+@keyframes mp-dot-breathe {
+  0%, 100% {
+    box-shadow: 0 0 0 1.4px #FFFFFF, 0 0 0 3px rgba(217, 45, 32, 0.42);
+  }
+  50% {
+    box-shadow: 0 0 0 1.4px #FFFFFF, 0 0 0 5.5px rgba(217, 45, 32, 0.12);
+  }
+}
+
+.mp-co-dot.is-pulse {
+  animation: mp-dot-breathe 1.7s ease-in-out infinite;
+}
+
+.mp-co-name {
+  font-weight: 600;
+  color: var(--mp-ink);
+  letter-spacing: -0.01em;
+}
+
+.mp-co-val {
+  font-weight: 700;
+  font-size: 11px;
+  color: var(--mp-ink-2);
+}
+
+.mp-co-delta {
+  display: none;
+  align-items: center;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+
+.mp-co-delta.is-visible {
+  display: inline-flex;
+}
+
+.mp-co-delta.is-pos {
+  background: rgba(14, 122, 101, 0.14);
+  color: #0B6B58;
+}
+
+.mp-co-delta.is-neg {
+  background: rgba(217, 45, 32, 0.13);
+  color: #B91C1C;
+}
+
+@keyframes mp-delta-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  20% {
+    opacity: 1;
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.mp-co-delta.is-flash {
+  animation: mp-delta-pop 340ms var(--mp-ease);
+  box-shadow: 0 0 0 1px currentColor;
+}
+
+.mp-co-stem {
+  width: 1.5px;
+  height: 12px;
+  border-radius: 1px;
+  background: linear-gradient(180deg, rgba(17, 24, 39, 0.36) 0%, rgba(17, 24, 39, 0.06) 100%);
+  pointer-events: none;
+  transition: height 160ms var(--mp-ease);
+}
+
+/* Focal hero tone styling: Damaged crimson & Expanded pine stand out immediately */
+.mp-callout.tone-damaged .mp-co-pill {
+  height: 26px;
+  padding: 0 9px 0 7px;
+  background: rgba(255, 247, 246, 0.96);
+  border-color: rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 0 1.2px rgba(217, 45, 32, 0.36),
+    0 6px 18px rgba(217, 45, 32, 0.18);
+}
+
+.mp-callout.tone-damaged .mp-co-val {
+  color: #C4251A;
+}
+
+.mp-callout.tone-damaged .mp-co-stem {
+  width: 2px;
+  background: linear-gradient(180deg, rgba(217, 45, 32, 0.72) 0%, rgba(217, 45, 32, 0.14) 100%);
+}
+
+.mp-callout.tone-expanded .mp-co-pill {
+  height: 26px;
+  padding: 0 9px 0 8px;
+  background: rgba(242, 253, 249, 0.96);
+  border-color: rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 0 0 1.2px rgba(14, 122, 101, 0.38),
+    0 6px 18px rgba(14, 122, 101, 0.18);
+}
+
+.mp-callout.tone-expanded .mp-co-val {
+  color: #0B6B58;
+}
+
+.mp-callout.tone-expanded .mp-co-stem {
+  width: 2px;
+  background: linear-gradient(180deg, rgba(14, 122, 101, 0.74) 0%, rgba(14, 122, 101, 0.14) 100%);
+}
+
+/* Compact micro-tag for crowded routine shelters (auto-expands on hover or zoom-in) */
+.mp-callout.is-compact .mp-co-pill {
+  height: 19px;
+  padding: 0 6px 0 5px;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.86);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 2px 6px rgba(15, 23, 42, 0.09);
+}
+
+.mp-callout.is-compact .mp-co-name,
+.mp-callout.is-compact .mp-co-delta {
+  display: none;
+}
+
+.mp-callout.is-compact .mp-co-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.mp-callout.is-compact .mp-co-val {
+  font-size: 10px;
+  color: var(--mp-ink);
+}
+
+/* Ultra-crowded luminous anchor dot (expands to full pill instantly on hover or zoom-in) */
+.mp-callout.is-dot .mp-co-pill {
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.12),
+    0 2px 5px rgba(15, 23, 42, 0.14);
+}
+
+.mp-callout.is-dot .mp-co-name,
+.mp-callout.is-dot .mp-co-val,
+.mp-callout.is-dot .mp-co-delta {
+  display: none;
+}
+
+.mp-callout.is-dot .mp-co-dot {
+  width: 6.5px;
+  height: 6.5px;
+  box-shadow: none;
+}
+
+.mp-callout.is-dot .mp-co-stem {
+  width: 1px;
+  opacity: 0.65;
+}
+
+/* Selected & Hovered tactile lift + glow */
+.mp-callout.is-selected .mp-co-pill {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 0 0 1.6px #111827,
+    0 8px 20px rgba(15, 23, 42, 0.2);
+}
+
+.mp-callout.is-hovered .mp-co-pill {
+  transform: scale(1.06);
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow:
+    inset 0 1px 0 #FFFFFF,
+    0 0 0 1.8px rgba(47, 107, 255, 0.72),
+    0 10px 24px rgba(47, 107, 255, 0.24);
+}
+
+.mp-callout.is-rolling .mp-co-val {
+  color: var(--mp-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-co-dot.is-pulse,
+  .mp-co-delta.is-flash {
+    animation: none;
   }
 }

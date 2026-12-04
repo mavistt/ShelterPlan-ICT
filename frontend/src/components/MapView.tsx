@@ -23,9 +23,115 @@ type Props = {
 
 type StatusBucket = 'ok' | 'amber' | 'full' | 'damaged' | 'unsolved'
 
+type RippleSpec = {
+  progress: number
+  tone: 'damaged' | 'expanded' | 'restored'
+}
+
+type CalloutItem = {
+  sid: string
+  lon: number
+  lat: number
+  name: string
+  shortName: string
+  bucket: StatusBucket
+  isStressed: boolean
+  isExpanded: boolean
+  hasResult: boolean
+  origCap: number
+  solvedCap: number | null
+  capRaw: number
+  loadPersons: number | null
+  targetH: number
+  targetVal: number
+  expansionGain: number
+  radius2d: number
+}
+
 const DEFAULT_3D_PITCH = 50
 const DEFAULT_3D_BEARING = -18
+const MORPH_DURATION_MS = 1050
+const DELTA_FLASH_HOLD_MS = 2200
 const FIT_PADDING = { top: 96, bottom: 92, left: 404, right: 88 }
+
+const INT_FMT = new Intl.NumberFormat('zh-CN')
+
+function compactShelterName(rawName: string): string {
+  const s = (rawName || '').trim()
+  if (!s) return '避难场所'
+  if (s.includes('孙中山纪念堂')) return '纪念堂广场'
+  if (s.includes('华侨中学初中部')) return '华侨初中'
+  if (s.includes('华侨中学高中部')) return '华侨高中'
+  if (s.includes('技师学院')) return '技师学院'
+  if (s.includes('纪念图书馆')) return '纪念图书馆'
+
+  let cleaned = s
+    .replace(/^中山市?石岐街道?/, '')
+    .replace(/^中山市?/, '')
+    .replace(/^石岐街道/, '')
+    .replace(/（[^）]*）/g, '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/室内应急避[护难]场所$/, '')
+    .replace(/应急避[护难]场所$/, '')
+    .replace(/应急避护中心$/, '')
+    .replace(/避护中心$/, '')
+    .replace(/党群服务中心办公楼$/, '')
+    .replace(/党群服务中心$/, '')
+    .replace(/经联社办公楼$/, '经联社')
+    .replace(/福利楼$/, '')
+    .trim()
+
+  if (cleaned.startsWith('石岐') && cleaned.length > 6) {
+    cleaned = cleaned.slice(2)
+  }
+  if (cleaned === '厚兴郑伟权学校') cleaned = '郑伟权学校'
+  if (cleaned === '中心小学' && s.includes('石岐')) cleaned = '石岐中心小学'
+  if (cleaned === '中学' && s.includes('石岐')) cleaned = '石岐中学'
+  if (cleaned === '文化公园' && s.includes('石岐')) cleaned = '石岐文化公园'
+  if (cleaned === '实验小学' && s.startsWith('石岐')) cleaned = '石岐实验小学'
+
+  // Strip redundant community prefix when a specific sub-village/unit name follows (e.g. 东裕社区库充经联社 -> 库充经联社)
+  const subMatch = cleaned.match(/^.{2,4}社区(.{3,})$/)
+  if (subMatch) cleaned = subMatch[1]
+
+  if (cleaned === '体育馆' && s.includes('石岐')) cleaned = '石岐体育馆'
+  if (!cleaned) cleaned = s
+  return cleaned.length > 6 ? `${cleaned.slice(0, 6)}` : cleaned
+}
+
+function formatCompactVal(val: number, isStressed: boolean, rolling: boolean): string {
+  if (isStressed) {
+    if (rolling && val > 0) return val >= 1000 ? `${(val / 1000).toFixed(1)}k` : `${Math.round(val)}`
+    return '停用'
+  }
+  const n = Math.max(0, Math.round(val))
+  if (n >= 1000) {
+    const k = n / 1000
+    return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1)}k`
+  }
+  return `${n}`
+}
+
+function formatFullVal(val: number, isStressed: boolean, rolling: boolean): string {
+  if (isStressed) {
+    return rolling && val > 0 ? `${INT_FMT.format(Math.round(val))}人` : '停用'
+  }
+  return `${INT_FMT.format(Math.max(0, Math.round(val)))}人`
+}
+
+function formatDeltaBadge(delta: number): string {
+  const n = Math.round(delta)
+  if (n === 0) return ''
+  return n > 0 ? `+${INT_FMT.format(n)}` : `−${INT_FMT.format(Math.abs(n))}`
+}
+
+function estimatePillWidth(shortName: string, valText: string, deltaText: string, compact: boolean): number {
+  const valW = valText.length * 6.8
+  if (compact) return Math.max(36, 18 + valW)
+  const nameW = shortName.length * 11.4
+  const deltaW = deltaText ? deltaText.length * 6.4 + 14 : 0
+  return Math.max(76, 28 + nameW + valW + deltaW)
+}
 
 const SHELTER_RING_SUFFIXES = [
   'pulse',
@@ -54,17 +160,58 @@ function baseShelterRadius(capacity: number): number {
 
 function routineCylinderRadius(capacity: number): number {
   const c = Number.isFinite(capacity) ? Math.max(10, capacity) : 100
-  if (c <= 200) return 20 + ((c - 10) / 190) * 5
-  if (c <= 1500) return 25 + ((c - 200) / 1300) * 5
+  if (c <= 200) return 30 + ((c - 10) / 190) * 6
+  if (c <= 1500) return 36 + ((c - 200) / 1300) * 5
   const clamped = Math.min(c, 8000)
-  return 30 + ((clamped - 1500) / 6500) * 5
+  return 41 + ((clamped - 1500) / 6500) * 4
 }
 
-function routineCylinderHeight(capacity: number): number {
+function routineCylinderHeight(capacity: number, util: number | null = null): number {
   const c = Number.isFinite(capacity) ? Math.max(10, capacity) : 100
-  if (c <= 200) return Math.round(150 + ((c - 10) / 190) * 42)
-  if (c <= 1500) return Math.round(192 + ((c - 200) / 1300) * 46)
-  return Math.round(238 + ((Math.min(c, 8000) - 1500) / 6500) * 38)
+  let base: number
+  if (c <= 200) base = 242 + ((c - 10) / 190) * 44
+  else if (c <= 1500) base = 286 + ((c - 200) / 1300) * 46
+  else base = 332 + ((Math.min(c, 8000) - 1500) / 6500) * 46
+  if (util !== null) {
+    const loadScale = 0.9 + Math.min(1, Math.max(0, util)) * 0.14
+    return Math.round(Math.max(228, base * loadScale))
+  }
+  return Math.round(base)
+}
+
+function targetShelterHeight(capRaw: number, util: number | null, isStressed: boolean, isExpanded: boolean): number {
+  const capNorm = Math.min(1, Math.max(0, (Math.min(capRaw, 8000) - 10) / 7990))
+  if (isStressed) return Math.round(538 + capNorm * 34)
+  if (isExpanded) return Math.round(472 + capNorm * 48)
+  return routineCylinderHeight(capRaw, util)
+}
+
+function makeRingPolygon(
+  lon: number,
+  lat: number,
+  innerRadiusMeters: number,
+  outerRadiusMeters: number,
+  sides = 24,
+): Polygon {
+  const latRad = (lat * Math.PI) / 180
+  const cosLat = Math.max(0.25, Math.cos(latRad))
+  const dLatOut = outerRadiusMeters / 111320
+  const dLonOut = outerRadiusMeters / (111320 * cosLat)
+  const dLatIn = innerRadiusMeters / 111320
+  const dLonIn = innerRadiusMeters / (111320 * cosLat)
+  const outer: [number, number][] = []
+  const inner: [number, number][] = []
+  for (let i = 0; i < sides; i++) {
+    const a = (i / sides) * Math.PI * 2
+    outer.push([lon + Math.cos(a) * dLonOut, lat + Math.sin(a) * dLatOut])
+  }
+  outer.push(outer[0])
+  for (let i = sides - 1; i >= 0; i--) {
+    const a = (i / sides) * Math.PI * 2
+    inner.push([lon + Math.cos(a) * dLonIn, lat + Math.sin(a) * dLatIn])
+  }
+  inner.push(inner[0])
+  return { type: 'Polygon', coordinates: [outer, inner] }
 }
 
 function quantileSorted(sorted: number[], q: number): number {
@@ -180,6 +327,9 @@ function buildShelterExtrusionGeoJson(
   stressedSet: Set<string>,
   expandedSet: Set<string>,
   visibleBuckets: Set<StatusBucket>,
+  heightOverrides?: Map<string, number>,
+  rippleMap?: Map<string, RippleSpec>,
+  hoveredShelterId?: string | null,
 ): FeatureCollection {
   const features: Feature<Polygon>[] = []
 
@@ -191,6 +341,7 @@ function buildShelterExtrusionGeoJson(
     const isStressed = stressedSet.has(sid)
     const isExpanded = expandedSet.has(sid)
     const isSelected = sid === selectedShelterId
+    const isHovered = sid === hoveredShelterId
     const util = typeof result?.utilization === 'number' ? result.utilization : null
     const bucket: StatusBucket = isStressed
       ? 'damaged'
@@ -212,84 +363,124 @@ function buildShelterExtrusionGeoJson(
     const capRaw = solvedCap ?? origCap
     const [lon, lat] = feature.geometry.coordinates as [number, number]
 
-    // Role-first 3D focal hierarchy:
-    // - Routine (unsolved / full / amber / ok): restrained architectural pins (rm 20–35m, h 150–276m)
-    // - Recovery-expanded: dominant pine-crowned towers (rm 45–53m, h 418–468m)
-    // - Damaged (stressed): tallest vermilion focal beacon (rm 48–55m, h 495–535m)
     const capNorm = Math.min(1, Math.max(0, (Math.min(capRaw, 8000) - 10) / 7990))
     const rm = isStressed
-      ? Math.round(48 + capNorm * 7)
+      ? Math.round(52 + capNorm * 7)
       : isExpanded
-        ? Math.round(45 + capNorm * 8)
+        ? Math.round(48 + capNorm * 8)
         : Math.round(routineCylinderRadius(capRaw))
-    const h = isStressed
-      ? Math.round(495 + capNorm * 40)
-      : isExpanded
-        ? Math.round(418 + capNorm * 50)
-        : routineCylinderHeight(capRaw)
+    const targetH = targetShelterHeight(capRaw, util, isStressed, isExpanded)
+    const animatedH = heightOverrides?.get(sid)
+    const h = Math.max(60, Math.round((animatedH ?? targetH) + (isHovered ? 24 : 0)))
 
     const shaftColor = bucket === 'damaged'
       ? '#D92D20'
       : bucket === 'ok'
-        ? '#2A9D8F'
+        ? '#0D9488'
         : bucket === 'amber'
-          ? '#C28222'
+          ? '#D97706'
           : bucket === 'full'
-            ? '#3A3F4A'
-            : '#5B6577'
+            ? '#253858'
+            : '#31476B'
 
-    // 3D foreshortened selection ring on ground plane
-    if (isSelected) {
+    const crownColor = bucket === 'damaged'
+      ? '#FF4D3D'
+      : bucket === 'ok'
+        ? '#14B8A6'
+        : bucket === 'amber'
+          ? '#F59E0B'
+          : bucket === 'full'
+            ? '#3B5C94'
+            : '#4C6894'
+
+    // Dynamic hollow radar ripple ring at base while morphing
+    const ripple = rippleMap?.get(sid)
+    if (ripple && ripple.progress > 0.01 && ripple.progress < 0.99) {
+      const rippleOuter = rm + 28 + ripple.progress * 112
+      const ringThickness = Math.max(6, 18 * (1 - ripple.progress * 0.6))
+      const rippleInner = Math.max(rm + 16, rippleOuter - ringThickness)
+      const rippleH = Math.max(5, Math.round(22 * (1 - ripple.progress * 0.72)))
+      const rippleColor = ripple.tone === 'damaged'
+        ? '#EF4444'
+        : ripple.tone === 'expanded'
+          ? '#10B981'
+          : '#2F6BFF'
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'sel-ring', __base: 0, __h: 10, __color: '#111827' },
-        geometry: makeCirclePolygon(lon, lat, rm + (isExpanded ? 66 : isStressed ? 58 : 26), 24),
-      })
-      features.push({
-        type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'sel-gap', __base: 0, __h: 13, __color: '#FFFFFF' },
-        geometry: makeCirclePolygon(lon, lat, rm + (isExpanded ? 56 : isStressed ? 48 : 17), 24),
+        properties: { shelter_id: sid, __kind: 'morph-ripple', __base: 0, __h: rippleH, __color: rippleColor },
+        geometry: makeRingPolygon(lon, lat, rippleInner, rippleOuter, 26),
       })
     }
 
-    // 3D stepped concentric double-ring pedestal for recovery-expanded shelters
+    // 3D foreshortened selection or hover halo ring on ground plane
+    if (isSelected) {
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'sel-ring', __base: 0, __h: 11, __color: '#111827' },
+        geometry: makeCirclePolygon(lon, lat, rm + (isExpanded ? 70 : isStressed ? 64 : 34), 24),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'sel-gap', __base: 0, __h: 14, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + (isExpanded ? 59 : isStressed ? 53 : 24), 24),
+      })
+    } else if (isHovered) {
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'hover-ring', __base: 0, __h: 11, __color: '#2F6BFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + (isExpanded ? 68 : isStressed ? 62 : 32), 24),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'hover-gap', __base: 0, __h: 14, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + (isExpanded ? 57 : isStressed ? 51 : 23), 24),
+      })
+    }
+
+    // 3D stepped base plinth rings across ALL buckets so every tower pops cleanly off golden terrain
     if (isExpanded && !isStressed) {
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'exp-outer', __base: 0, __h: 16, __color: '#0E7A65' },
-        geometry: makeCirclePolygon(lon, lat, rm + 48, 24),
+        properties: { shelter_id: sid, __kind: 'exp-outer', __base: 0, __h: 17, __color: '#0E7A65' },
+        geometry: makeCirclePolygon(lon, lat, rm + 50, 24),
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'exp-gap', __base: 0, __h: 20, __color: '#FFFFFF' },
-        geometry: makeCirclePolygon(lon, lat, rm + 36, 24),
+        properties: { shelter_id: sid, __kind: 'exp-gap', __base: 0, __h: 21, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + 38, 24),
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'exp-inner', __base: 0, __h: 25, __color: '#10B981' },
-        geometry: makeCirclePolygon(lon, lat, rm + 25, 24),
+        properties: { shelter_id: sid, __kind: 'exp-inner', __base: 0, __h: 26, __color: '#10B981' },
+        geometry: makeCirclePolygon(lon, lat, rm + 26, 24),
       })
     } else if (isStressed) {
-      // 3D stepped vermilion alert pedestal with wide white moat so it pops over golden terrain
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'stress-outer', __base: 0, __h: 15, __color: '#D92D20' },
+        properties: { shelter_id: sid, __kind: 'stress-outer', __base: 0, __h: 16, __color: '#D92D20' },
         geometry: makeCirclePolygon(lon, lat, rm + 54, 24),
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'stress-gap', __base: 0, __h: 19, __color: '#FFFFFF' },
-        geometry: makeCirclePolygon(lon, lat, rm + 40, 24),
+        properties: { shelter_id: sid, __kind: 'stress-gap', __base: 0, __h: 20, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + 41, 24),
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'stress-ring', __base: 0, __h: 24, __color: '#EF4444' },
-        geometry: makeCirclePolygon(lon, lat, rm + 27, 24),
+        properties: { shelter_id: sid, __kind: 'stress-ring', __base: 0, __h: 25, __color: '#EF4444' },
+        geometry: makeCirclePolygon(lon, lat, rm + 28, 24),
+      })
+    } else {
+      // Routine color-coded base plinth halo ring
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'base-ring', __base: 0, __h: 15, __color: shaftColor },
+        geometry: makeCirclePolygon(lon, lat, rm + 18, 22),
       })
     }
 
     // Crisp white architectural rim plinth (lifts every shelter cleanly off terrain)
-    const plinthTop = isExpanded || isStressed ? 32 : 20
+    const plinthTop = isExpanded || isStressed ? 34 : 24
     features.push({
       type: 'Feature',
       properties: {
@@ -299,12 +490,13 @@ function buildShelterExtrusionGeoJson(
         __h: plinthTop,
         __color: '#FFFFFF',
       },
-      geometry: makeCirclePolygon(lon, lat, rm + (isExpanded || isStressed ? 16 : 9), 22),
+      geometry: makeCirclePolygon(lon, lat, rm + (isExpanded || isStressed ? 16 : 11), 22),
     })
 
     if (isExpanded && !isStressed) {
-      // Stacked 3D expansion column: base load shaft + crisp white collar + dominant pine expansion crown
-      const splitH = Math.round(plinthTop + (h - plinthTop) * 0.44)
+      // Double-crown pine expansion tower: base shaft -> white collar -> pine expansion tier -> white fillet -> emerald jewel cap
+      const splitH = Math.max(plinthTop + 34, Math.round(plinthTop + (h - plinthTop) * 0.42))
+      const upperFilletBase = Math.max(splitH + 36, h - 40)
       features.push({
         type: 'Feature',
         properties: { shelter_id: sid, __kind: 'shaft', __base: plinthTop - 2, __h: splitH, __color: shaftColor },
@@ -312,20 +504,31 @@ function buildShelterExtrusionGeoJson(
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'band', __base: splitH, __h: splitH + 16, __color: '#FFFFFF' },
-        geometry: makeCirclePolygon(lon, lat, rm + 2, 22),
+        properties: { shelter_id: sid, __kind: 'band', __base: splitH, __h: splitH + 18, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + 4, 22),
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'exp-cap', __base: splitH + 16, __h: h, __color: '#0E7A65' },
+        properties: { shelter_id: sid, __kind: 'exp-tier', __base: splitH + 18, __h: upperFilletBase, __color: '#0E7A65' },
         geometry: makeCirclePolygon(lon, lat, rm + 3, 22),
       })
-    } else if (isStressed) {
-      // Deep crimson-vermilion alert beacon with bold white mid-collar + crisp white crown cap
-      const bandH = h - 92
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'shaft-white-sleeve', __base: plinthTop - 2, __h: 165, __color: '#FFFFFF' },
+        properties: { shelter_id: sid, __kind: 'exp-fillet', __base: upperFilletBase, __h: upperFilletBase + 11, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(lon, lat, rm + 5, 22),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'exp-cap', __base: upperFilletBase + 11, __h: h, __color: '#10B981' },
+        geometry: makeCirclePolygon(lon, lat, rm + 2, 22),
+      })
+    } else if (isStressed) {
+      // Deep crimson-vermilion alert lighthouse with white lower sleeve, bold upper collar, and luminous crimson beacon crown
+      const bandH = Math.max(plinthTop + 80, h - 96)
+      const capTop = h - 22
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'shaft-white-sleeve', __base: plinthTop - 2, __h: Math.min(180, bandH - 12), __color: '#FFFFFF' },
         geometry: makeCirclePolygon(lon, lat, rm + 5, 22),
       })
       features.push({
@@ -335,26 +538,67 @@ function buildShelterExtrusionGeoJson(
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'stress-band', __base: bandH, __h: bandH + 22, __color: '#FFFFFF' },
+        properties: { shelter_id: sid, __kind: 'stress-band', __base: bandH, __h: bandH + 24, __color: '#FFFFFF' },
         geometry: makeCirclePolygon(lon, lat, rm + 5, 22),
       })
       features.push({
         type: 'Feature',
-        properties: { shelter_id: sid, __kind: 'stress-cap', __base: bandH + 22, __h: h + 16, __color: '#D92D20' },
+        properties: { shelter_id: sid, __kind: 'stress-upper', __base: bandH + 24, __h: Math.max(bandH + 40, capTop), __color: '#D92D20' },
         geometry: makeCirclePolygon(lon, lat, rm + 3, 22),
       })
+      features.push({
+        type: 'Feature',
+        properties: { shelter_id: sid, __kind: 'stress-cap', __base: Math.max(bandH + 40, capTop), __h: h, __color: '#FF5A4E' },
+        geometry: makeCirclePolygon(lon, lat, rm + 1, 22),
+      })
     } else {
-      // Main load-colored 3D shelter cylinder
+      // Prominent crowned routine architectural tower: shaft -> bright #FFFFFF collar -> luminous crown cap
+      const collarBase = Math.max(plinthTop + 48, h - 62)
+      const collarTop = collarBase + 22
+      const finialBase = Math.max(collarTop + 14, h - 20)
       features.push({
         type: 'Feature',
         properties: {
           shelter_id: sid,
           __kind: 'shaft',
           __base: plinthTop - 2,
-          __h: h,
+          __h: collarBase,
           __color: shaftColor,
         },
         geometry: makeCirclePolygon(lon, lat, rm, 22),
+      })
+      features.push({
+        type: 'Feature',
+        properties: {
+          shelter_id: sid,
+          __kind: 'collar',
+          __base: collarBase,
+          __h: collarTop,
+          __color: '#FFFFFF',
+        },
+        geometry: makeCirclePolygon(lon, lat, rm + 5, 22),
+      })
+      features.push({
+        type: 'Feature',
+        properties: {
+          shelter_id: sid,
+          __kind: 'crown',
+          __base: collarTop,
+          __h: finialBase,
+          __color: crownColor,
+        },
+        geometry: makeCirclePolygon(lon, lat, rm + 1, 22),
+      })
+      features.push({
+        type: 'Feature',
+        properties: {
+          shelter_id: sid,
+          __kind: 'finial',
+          __base: finialBase,
+          __h: h,
+          __color: isHovered ? '#60A5FA' : (bucket === 'full' || bucket === 'unsolved' ? '#FFFFFF' : crownColor),
+        },
+        geometry: makeCirclePolygon(lon, lat, rm - 1, 20),
       })
     }
   }
@@ -727,11 +971,11 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string, is
           'circle-color': [
             'match',
             ['get', '__status_bucket'],
-            'damaged', '#D9472B',
-            'full', '#3A3F4A',
-            'amber', '#C28222',
-            'ok', '#0E7A65',
-            '#68707E',
+            'damaged', '#D92D20',
+            'full', '#253858',
+            'amber', '#D97706',
+            'ok', '#0D9488',
+            '#31476B',
           ],
           'circle-stroke-color': '#FFFFFF',
           'circle-stroke-width': is3DMode ? 0 : 2.2,
@@ -828,7 +1072,24 @@ export function MapView({
   const [pop3dEnabled, setPop3dEnabled] = useState(true)
   const [heatmapOpacity, setHeatmapOpacity] = useState(0.45)
   const [hiddenBuckets, setHiddenBuckets] = useState<Set<StatusBucket>>(() => new Set())
+  const [pillHoveredId, setPillHoveredId] = useState<string | null>(null)
+  const [canvasHoveredId, setCanvasHoveredId] = useState<string | null>(null)
+  const hoveredShelterId = pillHoveredId ?? canvasHoveredId
   const fittedRegionRef = useRef<string | null>(null)
+
+  const calloutLayerRef = useRef<HTMLDivElement>(null)
+  const calloutRefs = useRef<Map<string, { root: HTMLButtonElement; valEl: HTMLSpanElement | null; deltaEl: HTMLSpanElement | null; stemEl: HTMLSpanElement | null }>>(new Map())
+  const lastStemBySidRef = useRef<Map<string, number>>(new Map())
+  const currentHeightsRef = useRef<Map<string, number>>(new Map())
+  const currentValuesRef = useRef<Map<string, number>>(new Map())
+  const prevStatusRef = useRef<Map<string, { stressed: boolean; expanded: boolean; bucket: StatusBucket }>>(new Map())
+  const rippleMapRef = useRef<Map<string, RippleSpec>>(new Map())
+  const deltaFlashRef = useRef<Map<string, { delta: number; expiresAt: number }>>(new Map())
+  const morphingIdsRef = useRef<Set<string>>(new Set())
+  const morphRafRef = useRef<number>(0)
+  const deltaTimerRef = useRef<number>(0)
+  const lastMorphedRegionRef = useRef<string | null>(null)
+  const syncCalloutPositionsRef = useRef<() => void>(() => {})
 
   const visibleBucketSet = useMemo(() => {
     const next = new Set<StatusBucket>(['ok', 'amber', 'full', 'damaged'])
@@ -909,6 +1170,7 @@ export function MapView({
   const interactiveRef = useRef({
     resultByShelterId,
     selectedShelterId,
+    hoveredShelterId,
     stressedSet,
     expandedSet,
     visibleBucketSet,
@@ -919,6 +1181,7 @@ export function MapView({
   interactiveRef.current = {
     resultByShelterId,
     selectedShelterId,
+    hoveredShelterId,
     stressedSet,
     expandedSet,
     visibleBucketSet,
@@ -943,6 +1206,17 @@ export function MapView({
 
   // Reset cached region layers on region change
   useEffect(() => {
+    window.cancelAnimationFrame(morphRafRef.current)
+    window.clearTimeout(deltaTimerRef.current)
+    currentHeightsRef.current.clear()
+    currentValuesRef.current.clear()
+    prevStatusRef.current.clear()
+    rippleMapRef.current.clear()
+    deltaFlashRef.current.clear()
+    morphingIdsRef.current.clear()
+    lastMorphedRegionRef.current = null
+    setPillHoveredId(null)
+    setCanvasHoveredId(null)
     setLayerData({})
     setLoadedRegionId(region.region_id)
     setLoadErrors({})
@@ -987,17 +1261,27 @@ export function MapView({
     let lastHoverTs = 0
     map.on('mousemove', (event) => {
       const now = performance.now()
-      if (now - lastHoverTs < 80) return
+      if (now - lastHoverTs < 65) return
       lastHoverTs = now
       const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
-        [event.point.x - 5, event.point.y - 5],
-        [event.point.x + 5, event.point.y + 5],
+        [event.point.x - 6, event.point.y - 6],
+        [event.point.x + 6, event.point.y + 6],
       ]
-      const hit = map.queryRenderedFeatures(bbox).some(
+      const hitFeature = map.queryRenderedFeatures(bbox).find(
         (f) => f.layer.id.includes('shelter') && Boolean(f.properties?.shelter_id),
       )
-      map.getCanvas().style.cursor = hit ? 'pointer' : ''
+      const hitId = hitFeature?.properties?.shelter_id ? String(hitFeature.properties.shelter_id) : null
+      map.getCanvas().style.cursor = hitId ? 'pointer' : ''
+      setCanvasHoveredId((prev) => (prev === hitId ? prev : hitId))
     })
+    const onCanvasLeave = () => setCanvasHoveredId(null)
+    map.getCanvas().addEventListener('mouseleave', onCanvasLeave)
+
+    const onMapFrame = () => syncCalloutPositionsRef.current()
+    map.on('render', onMapFrame)
+    map.on('move', onMapFrame)
+    map.on('resize', onMapFrame)
+
     map.on('click', (event) => {
       const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
         [event.point.x - 6, event.point.y - 6],
@@ -1012,6 +1296,12 @@ export function MapView({
       setSelectedShelterId(String(feature.properties.shelter_id))
     })
     return () => {
+      window.cancelAnimationFrame(morphRafRef.current)
+      window.clearTimeout(deltaTimerRef.current)
+      map.getCanvas().removeEventListener('mouseleave', onCanvasLeave)
+      map.off('render', onMapFrame)
+      map.off('move', onMapFrame)
+      map.off('resize', onMapFrame)
       map.remove()
       mapRef.current = null
       setMapReady(false)
@@ -1271,6 +1561,9 @@ export function MapView({
               interactiveRef.current.stressedSet,
               interactiveRef.current.expandedSet,
               interactiveRef.current.visibleBucketSet,
+              currentHeightsRef.current.size ? currentHeightsRef.current : undefined,
+              rippleMapRef.current.size ? rippleMapRef.current : undefined,
+              interactiveRef.current.hoveredShelterId,
             )
             : rawData
         map.addSource(sourceId, { type: 'geojson', data })
@@ -1332,21 +1625,453 @@ export function MapView({
     map.setPaintProperty(lid, 'circle-stroke-width', is3D ? 0 : 2.2)
   }, [is3D, mapReady, styleRevision])
 
-  // Effect B: In-place shelter GeoJSON data update on selection/stress/optimization/result/filter changes (0 flicker!)
-  useEffect(() => {
+  // Build visible shelter callout metadata (aligned 1:1 with GCJ-02 shelter coordinates & buckets)
+  const sheltersLayerVisible = activeLayers.includes('shelter_capacity') || activeLayers.includes('shelters')
+  const calloutItems = useMemo<CalloutItem[]>(() => {
+    if (!sheltersLayerVisible || loadedRegionId !== region.region_id) return []
+    const raw = projectedLayerData.shelter_capacity
+    if (!raw) return []
+    const items: CalloutItem[] = []
+    for (const feature of raw.features) {
+      if (!feature.geometry || feature.geometry.type !== 'Point') continue
+      const sid = String(feature.properties?.shelter_id ?? '')
+      if (!sid) continue
+      const result = resultByShelterId.get(sid)
+      const isStressed = stressedSet.has(sid)
+      const isExpanded = expandedSet.has(sid)
+      const util = typeof result?.utilization === 'number' ? result.utilization : null
+      const bucket: StatusBucket = isStressed
+        ? 'damaged'
+        : util !== null && util >= 0.995
+          ? 'full'
+          : util !== null && util >= 0.5
+            ? 'amber'
+            : util !== null
+              ? 'ok'
+              : 'unsolved'
+      const isVisible = bucket === 'unsolved' ? visibleBucketSet.has('ok') : visibleBucketSet.has(bucket)
+      if (!isVisible) continue
+
+      const origCap = Number(feature.properties?.capacity_persons_effective ?? feature.properties?.capacity_persons ?? 100)
+      const solvedCap = typeof result?.capacity_persons === 'number' && result.capacity_persons > 0
+        ? result.capacity_persons
+        : null
+      const capRaw = solvedCap ?? origCap
+      const loadPersons = typeof result?.load_persons === 'number' ? Math.max(0, Math.round(result.load_persons)) : null
+      const [lon, lat] = feature.geometry.coordinates as [number, number]
+      const shelterRec = shelterById.get(sid)
+      const fullName = shelterRec?.name
+        || String(feature.properties?.shelter_name_demo ?? feature.properties?.confirmed_shelter_name ?? feature.properties?.shelter_name ?? sid)
+      const targetH = targetShelterHeight(capRaw, util, isStressed, isExpanded)
+      const targetVal = isStressed ? 0 : (loadPersons ?? Math.round(capRaw))
+      const effectiveAfterCap = Math.max(solvedCap ?? 0, loadPersons ?? 0)
+      const expansionGain = isExpanded && !isStressed && effectiveAfterCap > origCap
+        ? Math.round(effectiveAfterCap - origCap)
+        : 0
+      items.push({
+        sid,
+        lon,
+        lat,
+        name: fullName,
+        shortName: compactShelterName(fullName),
+        bucket,
+        isStressed,
+        isExpanded,
+        hasResult: Boolean(result),
+        origCap,
+        solvedCap,
+        capRaw,
+        loadPersons,
+        targetH,
+        targetVal,
+        expansionGain,
+        radius2d: baseShelterRadius(capRaw) + (isStressed || isExpanded ? 1.2 : 0),
+      })
+    }
+    return items
+  }, [
+    expandedSet,
+    loadedRegionId,
+    projectedLayerData.shelter_capacity,
+    region.region_id,
+    resultByShelterId,
+    shelterById,
+    sheltersLayerVisible,
+    stressedSet,
+    visibleBucketSet,
+  ])
+
+  const calloutItemsRef = useRef(calloutItems)
+  calloutItemsRef.current = calloutItems
+
+  // Direct DOM-ref 3D projection + priority-sorted screen-space de-collision (<0.2ms/frame, 0 React re-renders)
+  const syncCalloutPositions = useCallback(() => {
+    const map = mapRef.current
+    const items = calloutItemsRef.current
+    if (!map || !items.length) return
+    const canvas = map.getCanvas()
+    const viewW = canvas.clientWidth || window.innerWidth
+    const viewH = canvas.clientHeight || window.innerHeight
+    const pitchDeg = map.getPitch()
+    const sinPitch = Math.sin((pitchDeg * Math.PI) / 180)
+    const bearingRad = (map.getBearing() * Math.PI) / 180
+    const cosB = Math.cos(bearingRad)
+    const sinB = Math.sin(bearingRad)
+    const zoom = map.getZoom()
+    const now = performance.now()
+    const selId = interactiveRef.current.selectedShelterId
+    const hovId = interactiveRef.current.hoveredShelterId
+
+    const sorted = [...items].sort((a, b) => {
+      const score = (it: CalloutItem) =>
+        (it.sid === hovId ? 100000 : 0)
+        + (it.sid === selId ? 50000 : 0)
+        + (it.isStressed ? 30000 : 0)
+        + (it.isExpanded ? 25000 : 0)
+        + (morphingIdsRef.current.has(it.sid) ? 15000 : 0)
+        + Math.min(10000, it.capRaw)
+      return score(b) - score(a)
+    })
+
+    const placed: Array<[number, number, number, number]> = []
+    const collides = (l: number, t: number, r: number, b: number) => {
+      for (let i = 0; i < placed.length; i++) {
+        const p = placed[i]
+        if (l < p[2] && r > p[0] && t < p[3] && b > p[1]) return true
+      }
+      return false
+    }
+
+    for (let i = 0; i < sorted.length; i++) {
+      const item = sorted[i]
+      const dom = calloutRefs.current.get(item.sid)
+      if (!dom) continue
+      const root = dom.root
+      const isHovered = item.sid === hovId
+      const isSelected = item.sid === selId
+      const isFocal = isHovered || isSelected || item.isStressed || item.isExpanded || morphingIdsRef.current.has(item.sid)
+
+      const pt = map.project([item.lon, item.lat])
+      const cosLat = Math.max(0.25, Math.cos((item.lat * Math.PI) / 180))
+      const dxLon = (100 * cosB) / (111320 * cosLat)
+      const dxLat = (-100 * sinB) / 111320
+      const ptSide = map.project([item.lon + dxLon, item.lat + dxLat])
+      const pxPerMeter = Math.hypot(ptSide.x - pt.x, ptSide.y - pt.y) / 100
+
+      const liveH = currentHeightsRef.current.get(item.sid) ?? item.targetH
+      const liftPx = pitchDeg > 1 ? liveH * pxPerMeter * sinPitch : (item.radius2d + 5)
+      const tipX = pt.x
+      const tipY = pt.y - liftPx
+
+      // Hide callouts outside safe viewport inner frame so labels are never sliced by window bezels
+      if (tipX < 32 || tipX > viewW - 32 || tipY < 58 || tipY > viewH - 52) {
+        root.style.visibility = 'hidden'
+        root.style.pointerEvents = 'none'
+        continue
+      }
+
+      const liveVal = currentValuesRef.current.get(item.sid) ?? item.targetVal
+      const isRolling = morphingIdsRef.current.has(item.sid)
+      const flash = deltaFlashRef.current.get(item.sid)
+      const hasLiveFlash = Boolean(flash && flash.expiresAt > now)
+      const deltaNum = hasLiveFlash
+        ? flash!.delta
+        : (item.expansionGain > 0 ? item.expansionGain : 0)
+      const deltaText = formatDeltaBadge(deltaNum)
+
+      const fullValText = formatFullVal(liveVal, item.isStressed, isRolling)
+      const compactValText = formatCompactVal(liveVal, item.isStressed, isRolling)
+      const fullW = estimatePillWidth(item.shortName, fullValText, deltaText, false)
+      const compactW = estimatePillWidth(item.shortName, compactValText, '', true)
+      const fullH = item.isStressed || item.isExpanded ? 26 : 24
+      const compactH = 19
+
+      const fitsInFrame = (l: number, t: number, r: number, b: number) =>
+        l >= 8 && r <= viewW - 8 && t >= 10 && b <= viewH - 8
+
+      let mode: 'full' | 'compact' | 'dot' = 'full'
+      let stemH = pitchDeg > 1 ? 12 : 8
+      let placedBox: [number, number, number, number] | null = null
+
+      if (isHovered) {
+        // Keep hovered pill anchored strictly where the user's cursor entered (zero jump/flicker!)
+        mode = 'full'
+        stemH = lastStemBySidRef.current.get(item.sid) ?? (pitchDeg > 1 ? 10 : 8)
+        placedBox = [tipX - fullW / 2 - 4, tipY - stemH - fullH - 3, tipX + fullW / 2 + 4, tipY - stemH + 3]
+      } else if (isFocal) {
+        const focalStems = pitchDeg > 1 ? [12, 38, 64] : [8, 34, 60]
+        for (const s of focalStems) {
+          const l = tipX - fullW / 2 - 4
+          const r = tipX + fullW / 2 + 4
+          const b = tipY - s + 3
+          const t = tipY - s - fullH - 3
+          if (!collides(l, t, r, b)) {
+            stemH = s
+            placedBox = [l, t, r, b]
+            break
+          }
+        }
+        if (!placedBox) {
+          stemH = focalStems[1]
+          placedBox = [tipX - fullW / 2 - 3, tipY - stemH - fullH - 2, tipX + fullW / 2 + 3, tipY - stemH + 2]
+        }
+      } else {
+        // Routine shelter: try full pill (normal, then staggered +22px), then compact micro-tag, then dot (strictly zero overlap!)
+        const allowStaggerFull = zoom >= 12.6 || item.capRaw >= 600
+        const fullCandidates = allowStaggerFull
+          ? (pitchDeg > 1 ? [10, 32] : [7, 29])
+          : (pitchDeg > 1 ? [10] : [7])
+        for (const s of fullCandidates) {
+          const l = tipX - fullW / 2 - 4
+          const r = tipX + fullW / 2 + 4
+          const b = tipY - s + 3
+          const t = tipY - s - fullH - 3
+          if (fitsInFrame(l, t, r, b) && !collides(l, t, r, b)) {
+            mode = 'full'
+            stemH = s
+            placedBox = [l, t, r, b]
+            break
+          }
+        }
+        if (!placedBox) {
+          const compactCandidates = pitchDeg > 1 ? [8, 26] : [6, 24]
+          for (const s of compactCandidates) {
+            const l = tipX - compactW / 2 - 3
+            const r = tipX + compactW / 2 + 3
+            const b = tipY - s + 2
+            const t = tipY - s - compactH - 2
+            if (fitsInFrame(l, t, r, b) && !collides(l, t, r, b)) {
+              mode = 'compact'
+              stemH = s
+              placedBox = [l, t, r, b]
+              break
+            }
+          }
+        }
+        if (!placedBox) {
+          const dotCandidates = pitchDeg > 1 ? [6, 20, 34] : [4, 18]
+          for (const s of dotCandidates) {
+            const l = tipX - 8
+            const r = tipX + 8
+            const b = tipY - s + 2
+            const t = tipY - s - 15
+            if (fitsInFrame(l, t, r, b) && !collides(l, t, r, b)) {
+              mode = 'dot'
+              stemH = s
+              placedBox = [l, t, r, b]
+              break
+            }
+          }
+        }
+        // If even a 13px dot sits directly underneath a higher-priority pill, hide cleanly (3D tower remains directly hoverable on canvas!)
+        if (!placedBox) {
+          root.style.visibility = 'hidden'
+          root.style.pointerEvents = 'none'
+          continue
+        }
+      }
+
+      if (placedBox) placed.push(placedBox)
+      if (!isHovered) lastStemBySidRef.current.set(item.sid, stemH)
+
+      root.style.visibility = 'visible'
+      root.style.pointerEvents = 'auto'
+      root.style.transform = `translate3d(${tipX.toFixed(1)}px, ${tipY.toFixed(1)}px, 0) translate(-50%, -100%)`
+      root.style.zIndex = String(
+        isHovered ? 65
+          : isSelected ? 52
+            : item.isStressed ? 44
+              : item.isExpanded ? 42
+                : isRolling ? 38
+                  : mode === 'full' ? 24
+                    : mode === 'compact' ? 16
+                      : 10,
+      )
+      root.classList.toggle('is-compact', mode === 'compact')
+      root.classList.toggle('is-dot', mode === 'dot')
+      root.classList.toggle('is-rolling', isRolling)
+      if (dom.stemEl) dom.stemEl.style.height = `${stemH}px`
+      if (dom.valEl) {
+        const nextValStr = mode === 'compact' ? compactValText : fullValText
+        if (dom.valEl.textContent !== nextValStr) dom.valEl.textContent = nextValStr
+      }
+      if (dom.deltaEl) {
+        const showDelta = mode === 'full' && Boolean(deltaText)
+        if (dom.deltaEl.textContent !== (showDelta ? deltaText : '')) {
+          dom.deltaEl.textContent = showDelta ? deltaText : ''
+        }
+        dom.deltaEl.classList.toggle('is-visible', showDelta)
+        dom.deltaEl.classList.toggle('is-pos', deltaNum > 0)
+        dom.deltaEl.classList.toggle('is-neg', deltaNum < 0)
+        dom.deltaEl.classList.toggle('is-flash', hasLiveFlash)
+      }
+    }
+  }, [])
+
+  syncCalloutPositionsRef.current = syncCalloutPositions
+
+  // Helper to push current live heights + selection/hover/ripples into MapLibre GeoJSON sources
+  const flushShelterGeoJson = useCallback(() => {
     const map = mapRef.current
     if (!map || !mapReady || !styleReadyRef.current) return
     const raw = loadedRegionId === region.region_id ? projectedLayerData.shelter_capacity : undefined
     if (!raw) return
+    const cur = interactiveRef.current
     const src2d = map.getSource('sp-source-shelter_capacity') as GeoJSONSource | undefined
     if (src2d) {
-      src2d.setData(enrichShelterFeatures(raw, resultByShelterId, selectedShelterId, stressedSet, expandedSet, visibleBucketSet))
+      src2d.setData(enrichShelterFeatures(raw, cur.resultByShelterId, cur.selectedShelterId, cur.stressedSet, cur.expandedSet, cur.visibleBucketSet))
     }
     const src3d = map.getSource('sp-source-shelter_3d') as GeoJSONSource | undefined
     if (src3d) {
-      src3d.setData(buildShelterExtrusionGeoJson(raw, resultByShelterId, selectedShelterId, stressedSet, expandedSet, visibleBucketSet))
+      src3d.setData(
+        buildShelterExtrusionGeoJson(
+          raw,
+          cur.resultByShelterId,
+          cur.selectedShelterId,
+          cur.stressedSet,
+          cur.expandedSet,
+          cur.visibleBucketSet,
+          currentHeightsRef.current.size ? currentHeightsRef.current : undefined,
+          rippleMapRef.current.size ? rippleMapRef.current : undefined,
+          cur.hoveredShelterId,
+        ),
+      )
     }
-  }, [expandedSet, is3D, loadedRegionId, mapReady, projectedLayerData.shelter_capacity, region.region_id, resultByShelterId, selectedShelterId, stressedSet, styleRevision, visibleBucketSet])
+  }, [loadedRegionId, mapReady, projectedLayerData.shelter_capacity, region.region_id])
+
+  // Effect B1: Smooth slow dynamic 3D height morph + rolling numbers (~1,050ms ease-out) on real data/state transitions
+  useEffect(() => {
+    if (!mapReady || loadedRegionId !== region.region_id) return
+    const raw = projectedLayerData.shelter_capacity
+    if (!raw || !calloutItems.length) return
+
+    window.cancelAnimationFrame(morphRafRef.current)
+    window.clearTimeout(deltaTimerRef.current)
+
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    const isInitialForRegion = lastMorphedRegionRef.current !== region.region_id
+
+    if (isInitialForRegion || reducedMotion) {
+      currentHeightsRef.current.clear()
+      currentValuesRef.current.clear()
+      prevStatusRef.current.clear()
+      rippleMapRef.current.clear()
+      deltaFlashRef.current.clear()
+      morphingIdsRef.current.clear()
+      for (const item of calloutItems) {
+        currentHeightsRef.current.set(item.sid, item.targetH)
+        currentValuesRef.current.set(item.sid, item.targetVal)
+        prevStatusRef.current.set(item.sid, { stressed: item.isStressed, expanded: item.isExpanded, bucket: item.bucket })
+      }
+      lastMorphedRegionRef.current = region.region_id
+      if (calloutLayerRef.current) calloutLayerRef.current.dataset.morphing = 'false'
+      flushShelterGeoJson()
+      syncCalloutPositions()
+      return
+    }
+
+    const startHeights = new Map<string, number>()
+    const startValues = new Map<string, number>()
+    const changedTone = new Map<string, 'damaged' | 'expanded' | 'restored'>()
+    const now = performance.now()
+
+    for (const item of calloutItems) {
+      const prevH = currentHeightsRef.current.get(item.sid) ?? item.targetH
+      const prevV = currentValuesRef.current.get(item.sid) ?? item.targetVal
+      const prevSt = prevStatusRef.current.get(item.sid)
+      startHeights.set(item.sid, prevH)
+      startValues.set(item.sid, prevV)
+
+      const heightChanged = Math.abs(item.targetH - prevH) >= 8
+      const valChanged = Math.abs(item.targetVal - prevV) >= 1
+      const statusChanged = Boolean(
+        prevSt && (prevSt.stressed !== item.isStressed || prevSt.expanded !== item.isExpanded || prevSt.bucket !== item.bucket),
+      )
+
+      if (heightChanged || valChanged || statusChanged) {
+        const tone: 'damaged' | 'expanded' | 'restored' = item.isStressed
+          ? 'damaged'
+          : item.isExpanded
+            ? 'expanded'
+            : 'restored'
+        changedTone.set(item.sid, tone)
+        if (valChanged) {
+          deltaFlashRef.current.set(item.sid, {
+            delta: item.targetVal - prevV,
+            expiresAt: now + MORPH_DURATION_MS + DELTA_FLASH_HOLD_MS,
+          })
+        }
+      }
+      prevStatusRef.current.set(item.sid, { stressed: item.isStressed, expanded: item.isExpanded, bucket: item.bucket })
+    }
+
+    if (changedTone.size === 0) {
+      for (const item of calloutItems) {
+        currentHeightsRef.current.set(item.sid, item.targetH)
+        currentValuesRef.current.set(item.sid, item.targetVal)
+      }
+      flushShelterGeoJson()
+      syncCalloutPositions()
+      return
+    }
+
+    morphingIdsRef.current = new Set(changedTone.keys())
+    if (calloutLayerRef.current) calloutLayerRef.current.dataset.morphing = 'true'
+    const startTs = performance.now()
+    let lastGeoPush = 0
+
+    const step = (ts: number) => {
+      const u = Math.min(1, (ts - startTs) / MORPH_DURATION_MS)
+      // Smooth slow cubic-out glide (1,050ms)
+      const ease = 1 - Math.pow(1 - u, 3.2)
+
+      rippleMapRef.current.clear()
+      for (const item of calloutItems) {
+        const sH = startHeights.get(item.sid) ?? item.targetH
+        const sV = startValues.get(item.sid) ?? item.targetVal
+        currentHeightsRef.current.set(item.sid, sH + (item.targetH - sH) * ease)
+        currentValuesRef.current.set(item.sid, Math.round(sV + (item.targetVal - sV) * ease))
+        const tone = changedTone.get(item.sid)
+        if (tone && u < 1) {
+          rippleMapRef.current.set(item.sid, { progress: ease, tone })
+        }
+      }
+
+      if (u >= 1 || ts - lastGeoPush >= 24) {
+        lastGeoPush = ts
+        flushShelterGeoJson()
+      }
+      syncCalloutPositions()
+
+      if (u < 1) {
+        morphRafRef.current = window.requestAnimationFrame(step)
+      } else {
+        rippleMapRef.current.clear()
+        morphingIdsRef.current.clear()
+        if (calloutLayerRef.current) calloutLayerRef.current.dataset.morphing = 'false'
+        flushShelterGeoJson()
+        syncCalloutPositions()
+        deltaTimerRef.current = window.setTimeout(() => {
+          const cutoff = performance.now()
+          deltaFlashRef.current.forEach((entry, key) => {
+            if (entry.expiresAt <= cutoff + 60) deltaFlashRef.current.delete(key)
+          })
+          syncCalloutPositions()
+        }, DELTA_FLASH_HOLD_MS + 80)
+      }
+    }
+
+    morphRafRef.current = window.requestAnimationFrame(step)
+    return () => {
+      window.cancelAnimationFrame(morphRafRef.current)
+    }
+  }, [calloutItems, flushShelterGeoJson, loadedRegionId, mapReady, projectedLayerData.shelter_capacity, region.region_id, syncCalloutPositions])
+
+  // Effect B2: Instant zero-flicker update on selection / hover / style / 3D toggle (never interrupts active morph!)
+  useEffect(() => {
+    flushShelterGeoJson()
+    syncCalloutPositions()
+  }, [flushShelterGeoJson, hoveredShelterId, is3D, selectedShelterId, styleRevision, syncCalloutPositions])
 
   // Effect C: Live 60fps heatmap & 3D terrain opacity adjustment
   useEffect(() => {
@@ -1483,6 +2208,68 @@ export function MapView({
   return (
     <section className={`map-stage mp-stage ${agentOpen ? 'is-agent-open' : ''}`} aria-label={`${region.town} 空间决策地图`}>
       <div className="map-canvas" ref={container} />
+
+      {/* Floating visionOS micro-callouts anchored above every 3D shelter crown (0-lag DOM-ref projection) */}
+      {mapReady && calloutItems.length > 0 && (
+        <div
+          ref={calloutLayerRef}
+          className={`mp-callouts-layer ${is3D ? 'is-3d' : 'is-2d'}`}
+          data-morphing="false"
+          aria-label="避难场所实时标注"
+        >
+          {calloutItems.map((item) => {
+            const tone = item.isStressed
+              ? 'damaged'
+              : item.isExpanded
+                ? 'expanded'
+                : item.bucket
+            const isSel = item.sid === selectedShelterId
+            const isHov = item.sid === hoveredShelterId
+            const initialVal = formatFullVal(
+              currentValuesRef.current.get(item.sid) ?? item.targetVal,
+              item.isStressed,
+              false,
+            )
+            return (
+              <button
+                key={item.sid}
+                type="button"
+                data-shelter-id={item.sid}
+                className={`mp-callout tone-${tone} ${isSel ? 'is-selected' : ''} ${isHov ? 'is-hovered' : ''}`}
+                title={`${item.name} · 点击查看完整详情`}
+                aria-label={`${item.name} ${initialVal}`}
+                style={{ visibility: 'hidden' }}
+                ref={(el) => {
+                  if (el) {
+                    calloutRefs.current.set(item.sid, {
+                      root: el,
+                      valEl: el.querySelector('.mp-co-val'),
+                      deltaEl: el.querySelector('.mp-co-delta'),
+                      stemEl: el.querySelector('.mp-co-stem'),
+                    })
+                  } else {
+                    calloutRefs.current.delete(item.sid)
+                  }
+                }}
+                onMouseEnter={() => setPillHoveredId(item.sid)}
+                onMouseLeave={() => setPillHoveredId((prev) => (prev === item.sid ? null : prev))}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setSelectedShelterId(item.sid)
+                }}
+              >
+                <span className="mp-co-pill">
+                  <i className={`mp-co-dot ${item.isExpanded && !item.isStressed ? 'is-double' : ''} ${item.isStressed ? 'is-pulse' : ''}`} aria-hidden="true" />
+                  <span className="mp-co-name">{item.shortName}</span>
+                  <span className="mp-co-val num">{initialVal}</span>
+                  <span className="mp-co-delta num" aria-hidden="true" />
+                </span>
+                <span className="mp-co-stem" aria-hidden="true" />
+              </button>
+            )
+          })}
+        </div>
+      )}
 
       {!mapReady && (
         <div className="mp-status-banner" role="status">
