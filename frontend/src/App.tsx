@@ -458,7 +458,12 @@ export default function App() {
     if (!recoveryTurn || snapshotView !== 'recovered') return []
     const comp = recoveryTurn.composite?.comparison
     const raw = comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []
-    return Array.from(new Set(raw.map(stripOptionPrefix)))
+    const byShelter = new Map<string, string>()
+    for (const optId of raw) {
+      const sid = stripOptionPrefix(optId)
+      if (!byShelter.has(sid)) byShelter.set(sid, optId)
+    }
+    return Array.from(byShelter.values())
   }, [recoveryTurn, snapshotView])
 
   // Real-data top-right KPI cards synchronized with active scenario / 3-state view
@@ -588,19 +593,20 @@ export default function App() {
     const ws = useWorkspace.getState()
     const wm = ws.walkMin
     const dr = ws.demandRatio
-    const budget = BUDGET_PRESETS.find((b) => b.id === ws.budgetId)?.value ?? 6
+    const budget = BUDGET_PRESETS.find((b) => b.id === ws.budgetId)?.value ?? 12
 
     ws.setPage('plan')
     ws.setPlanTab('recover')
 
+    let rows = resultRows
+    if (!rows.length) {
+      const baseTurn = await flow.run(buildAssessPrompt(region.town, wm, dr), { fresh: true })
+      if (!baseTurn || baseTurn.status !== 'SUCCEEDED' || useWorkspace.getState().regionId !== targetRegionId) return
+      if (baseTurn.result_id) rows = await fetchResultRows(baseTurn.result_id)
+    }
+
     let damagedIds = ws.stressedShelterIds
     if (!damagedIds.length) {
-      let rows = resultRows
-      if (!rows.length) {
-        const baseTurn = await flow.run(buildAssessPrompt(region.town, wm, dr), { fresh: true })
-        if (!baseTurn || baseTurn.status !== 'SUCCEEDED' || useWorkspace.getState().regionId !== targetRegionId) return
-        if (baseTurn.result_id) rows = await fetchResultRows(baseTurn.result_id)
-      }
       const target = pickMostLoadedShelter(shelters, rows)
       if (!target || useWorkspace.getState().regionId !== targetRegionId) return
       damagedIds = [target.shelter_id]
@@ -608,7 +614,7 @@ export default function App() {
       useWorkspace.getState().flyTo(target.lon, target.lat, target.shelter_id, 14.5, { pitch: 52, bearing: -20, duration: 900 })
     }
 
-    const candidates = pickCandidates(shelters, damagedIds)
+    const candidates = pickCandidates(shelters, damagedIds, rows)
     if (!candidates.length || useWorkspace.getState().regionId !== targetRegionId) return
     useWorkspace.getState().setRecoveryPlan({
       budget,
@@ -756,6 +762,7 @@ export default function App() {
               demoRunning={director.demoRunning}
               localError={flow.localError}
               resultRows={resultRows}
+              baselineRows={layerMap.shelter_utilization_baseline?.rows}
               onRun={(prompt, options) => flow.run(prompt, options)}
               onFetchResultRows={fetchResultRows}
             />

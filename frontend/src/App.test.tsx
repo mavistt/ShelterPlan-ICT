@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { useWorkspace } from './state/workspace'
-import { parseOptionTier, stripOptionPrefix } from './utils/plan'
+import { buildRecoveryPrompt, parseOptionTier, pickCandidates, stripOptionPrefix } from './utils/plan'
 
 vi.mock('./components/MapView', () => ({
   MapView: ({ region, shelters }: { region: { town: string }; shelters: Array<{ name: string }> }) => (
@@ -136,7 +136,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       activeResultId: null,
       walkMin: 15,
       demandRatio: 0.2,
-      budgetId: 'mid',
+      budgetId: 'high',
       is3D: true,
       mapCamera: null,
       agentOpen: false,
@@ -489,11 +489,36 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     fireEvent.click(screen.getByRole('button', { name: '清空' }))
     expect(useWorkspace.getState().stressedShelterIds).toEqual([])
 
-    // Verify multi-tier option ID helpers
+    // Verify multi-tier option ID helpers & calibrated multi-tier prompt format
     expect(stripOptionPrefix('RECOVERY_zs_7c10257791_T1')).toBe('zs_7c10257791')
     expect(stripOptionPrefix('OPT_zs_ba9e4c3236_T2')).toBe('zs_ba9e4c3236')
     expect(parseOptionTier('RECOVERY_zs_7c10257791_T1')).toBe('Ⅰ档')
     expect(parseOptionTier('RECOVERY_zs_7c10257791_T2')).toBe('Ⅱ档')
     expect(parseOptionTier('RECOVERY_zs_7c10257791')).toBeNull()
+
+    const mockShelters = shelterGeoJson.features.map((f) => ({
+      shelter_id: f.properties.shelter_id,
+      name: f.properties.shelter_name_demo,
+      address: f.properties.address_demo,
+      community: f.properties.community_name,
+      capacity: f.properties.capacity_persons_effective,
+      area_sqm: f.properties.area_sqm,
+      phone: null,
+      capacity_level: 'high',
+      lon: f.geometry.coordinates[0],
+      lat: f.geometry.coordinates[1],
+    }))
+    const cands = pickCandidates(mockShelters, ['zs_7c10257791'], [
+      { shelter_id: 'zs_ba9e4c3236', utilization: 0.02, load_persons: 152 },
+      { shelter_id: 'zs_f1e6d13f73', utilization: 1.0, load_persons: 1400 },
+    ])
+    // Saturated site (zs_f1e6d13f73) ranked ahead of spare site (zs_ba9e4c3236), emitting T1 & T2 tiers each
+    expect(cands.length).toBe(4)
+    expect(cands[0]).toMatchObject({ optionId: 'RECOVERY_zs_f1e6d13f73_T1', tier: 1, tierLabel: 'Ⅰ档', capacity: 680, cost: 3, policy: 'standalone' })
+    expect(cands[1]).toMatchObject({ optionId: 'RECOVERY_zs_f1e6d13f73_T2', tier: 2, tierLabel: 'Ⅱ档', capacity: 1200, cost: 5, policy: 'standalone' })
+    const prompt = buildRecoveryPrompt('石岐街道', ['zs_7c10257791', 'zs_ba9e4c3236'], 12, cands, 15, 0.2)
+    expect(prompt).toContain('停用场所 zs_7c10257791、zs_ba9e4c3236')
+    expect(prompt).toContain('方案 RECOVERY_zs_f1e6d13f73_T1：zs_f1e6d13f73（Ⅰ档）扩容680人，成本为3，不可叠加')
+    expect(prompt).toContain('方案 RECOVERY_zs_f1e6d13f73_T2：zs_f1e6d13f73（Ⅱ档）扩容1200人，成本为5，不可叠加')
   })
 })

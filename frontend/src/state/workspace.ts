@@ -153,7 +153,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   activeResultId: null,
   walkMin: DEFAULT_WALK_MIN,
   demandRatio: DEFAULT_DEMAND_RATIO,
-  budgetId: 'mid',
+  budgetId: 'high',
   planTab: 'assess',
   is3D: true,
   mapCamera: null,

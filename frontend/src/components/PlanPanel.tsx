@@ -21,6 +21,7 @@ type Props = {
   demoRunning?: boolean
   localError: string | null
   resultRows: AssignmentRow[]
+  baselineRows?: AssignmentRow[]
   onRun: (prompt: string, options?: { fresh?: boolean }) => Promise<TurnEnvelope | null>
   onFetchResultRows: (resultId: string) => Promise<AssignmentRow[]>
 }
@@ -46,7 +47,7 @@ function turnNotice(turn: TurnEnvelope | null, shelterById: Map<string, ShelterR
 
 export function PlanPanel({
   region, shelters, ready, sessionError, submitting, demoRunning = false,
-  localError, resultRows, onRun, onFetchResultRows,
+  localError, resultRows, baselineRows, onRun, onFetchResultRows,
 }: Props) {
   const messages = useWorkspace((s) => s.messages)
   const stressedShelterIds = useWorkspace((s) => s.stressedShelterIds)
@@ -78,13 +79,14 @@ export function PlanPanel({
   const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
   const loadById = useMemo(() => {
     const m = new Map<string, number>()
-    for (const r of resultRows) {
-      if (typeof r.load_persons === 'number' && Number.isFinite(r.load_persons)) {
+    const source = baselineRows?.length ? baselineRows : resultRows
+    for (const r of source) {
+      if (typeof r.load_persons === 'number' && Number.isFinite(r.load_persons) && r.load_persons > 0) {
         m.set(r.shelter_id, r.load_persons)
       }
     }
     return m
-  }, [resultRows])
+  }, [baselineRows, resultRows])
 
   const assessTurn = latestTurn(messages, isAssessTurn)
   const stressTurn = latestTurn(messages, isStressTurn)
@@ -92,8 +94,11 @@ export function PlanPanel({
   const lastTurn = latestTurn(messages, () => true)
   const running = submitting || Boolean(busyLabel) || lastTurn?.status === 'RUNNING'
 
-  const budget = BUDGET_PRESETS.find((b) => b.id === budgetId)?.value ?? BUDGET_PRESETS[1]?.value ?? 6
-  const candidates = useMemo(() => pickCandidates(shelters, stressedShelterIds), [shelters, stressedShelterIds])
+  const budget = BUDGET_PRESETS.find((b) => b.id === budgetId)?.value ?? BUDGET_PRESETS[2]?.value ?? 12
+  const candidates = useMemo(
+    () => pickCandidates(shelters, stressedShelterIds, resultRows),
+    [resultRows, shelters, stressedShelterIds],
+  )
 
   const candidateGroups = useMemo(() => {
     const groups: Array<{ shelterId: string; name: string; items: typeof candidates }> = []
@@ -215,7 +220,9 @@ export function PlanPanel({
     const selectFrom = (rows: AssignmentRow[]) => {
       if (mode === 'single') return pickTopLoadedShelters(shelters, rows, 1)
       if (mode === 'dual') return pickTopLoadedShelters(shelters, rows, 2)
-      return pickClusteredHighLoadShelters(shelters, rows, 3)
+      return rows.length > 0
+        ? pickTopLoadedShelters(shelters, rows, 3)
+        : pickClusteredHighLoadShelters(shelters, rows, 3)
     }
     if (resultRows.length > 0 || !ready) {
       const targets = selectFrom(resultRows)
@@ -277,18 +284,23 @@ export function PlanPanel({
     if (disabled || !shelters.length) return
     setPendingAction('recover')
     try {
-      let damagedIds = useWorkspace.getState().stressedShelterIds
-      if (!damagedIds.length) {
+      let activeRows = resultRows
+      if (!activeRows.length) {
         const { turn: baseTurn, rows } = await computeBaselineIfMissing()
         if (baseTurn && baseTurn.status !== 'SUCCEEDED') return
-        const target = pickMostLoadedShelter(shelters, rows.length ? rows : resultRows)
+        activeRows = rows
+      }
+
+      let damagedIds = useWorkspace.getState().stressedShelterIds
+      if (!damagedIds.length) {
+        const target = pickMostLoadedShelter(shelters, activeRows)
         if (!target) return
         damagedIds = [target.shelter_id]
         setStressedShelterIds(damagedIds)
         focusShelter(target)
       }
 
-      const nextCandidates = pickCandidates(shelters, damagedIds)
+      const nextCandidates = pickCandidates(shelters, damagedIds, activeRows)
       if (!nextCandidates.length) return
       setRecoveryPlan({
         budget,
@@ -368,24 +380,24 @@ export function PlanPanel({
       </div>
 
       {stressedShelterIds.length > 0 ? (
-        <ul className={`dx-damage-list ${stressedShelterIds.length >= 3 ? 'is-compact' : ''}`}>
+        <ul className={`dx-damage-list ${stressedShelterIds.length >= 4 ? 'is-compact' : ''}`}>
           {stressedShelterIds.map((id) => {
             const s = shelterById.get(id)
-            const liveLoad = loadById.get(id)
+            const baseLoad = loadById.get(id)
             return (
               <li key={id}>
                 <button
                   type="button"
                   className="dx-damage-copy"
                   onClick={() => { if (s) focusShelter(s) }}
-                  title="在地图定位该场所"
+                  title={s ? `${s.name} · 容量 ${intFmt.format(s.capacity)} 人` : id}
                 >
-                  <span>{s?.name ?? id}</span>
+                  <span className="dx-damage-name">{s?.name ?? id}</span>
                   {s && (
-                    <small className="num">
-                      {liveLoad !== undefined
-                        ? `负载 ${intFmt.format(Math.round(liveLoad))} / 容量 ${intFmt.format(s.capacity)} 人`
-                        : `容量 ${intFmt.format(s.capacity)} 人`}
+                    <small className="dx-damage-meta num">
+                      {baseLoad !== undefined && baseLoad > 0
+                        ? `负载 ${intFmt.format(Math.round(baseLoad))}`
+                        : `容量 ${intFmt.format(s.capacity)}`}
                     </small>
                   )}
                 </button>

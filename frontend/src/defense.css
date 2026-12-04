@@ -813,52 +813,61 @@ body {
 }
 
 .dx-damage-list.is-compact {
-  max-height: 138px;
+  max-height: 162px;
   overflow-y: auto;
   padding-right: 2px;
 }
 
 .dx-damage-list li {
+  height: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 7px 9px 7px 10px;
-  border-radius: var(--dx-radius-md);
+  gap: 6px;
+  padding: 0 7px 0 10px;
+  border-radius: 10px;
   background: var(--dx-vermilion-soft);
   border: 1px solid rgba(217, 71, 43, 0.18);
+  flex: none;
 }
 
 .dx-damage-copy {
   flex: 1;
   min-width: 0;
+  height: 100%;
   border: 0;
   padding: 0;
   background: transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   text-align: left;
   cursor: pointer;
 }
 
-.dx-damage-copy span {
-  display: block;
+.dx-damage-name {
+  min-width: 0;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--dx-ink);
-  line-height: 1.3;
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.dx-damage-copy:hover span {
+.dx-damage-copy:hover .dx-damage-name {
   color: var(--dx-vermilion-deep);
 }
 
-.dx-damage-copy small {
-  display: block;
+.dx-damage-meta {
+  flex: none;
   font-size: 10.5px;
-  color: var(--dx-vermilion);
-  margin-top: 2px;
+  font-weight: 600;
+  color: var(--dx-vermilion-deep);
+  opacity: 0.9;
+  white-space: nowrap;
 }
 
 .dx-damage-remove {
@@ -1094,10 +1103,11 @@ body {
 
 .dx-segment button {
   height: 44px;
+  padding: 0 4px;
   border: 0;
   border-radius: 9px;
   background: transparent;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--dx-ink-2);
   display: flex;
@@ -1105,11 +1115,12 @@ body {
   align-items: center;
   justify-content: center;
   gap: 1px;
+  white-space: nowrap;
   transition: all 160ms var(--dx-ease);
 }
 
 .dx-segment button small {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   color: var(--dx-ink-3);
 }

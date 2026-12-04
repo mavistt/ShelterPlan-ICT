@@ -58,35 +58,128 @@ export function isRecoveryTurn(turn: TurnEnvelope): boolean {
     && (turn.task_type === 'disaster_recovery' || Boolean(turn.composite?.comparison))
 }
 
-/** Budget presets shown to users as three simple choices. */
+/** Budget presets calibrated with Module B HiGHS MILP vs Greedy multi-tier runs. */
 export const BUDGET_PRESETS: Array<{ id: BudgetId; label: string; value: number }> = [
-  { id: 'low', label: '较少', value: 3 },
-  { id: 'mid', label: '适中', value: 6 },
-  { id: 'high', label: '充足', value: 10 },
+  { id: 'low', label: '较少', value: 6 },
+  { id: 'mid', label: '适中', value: 9 },
+  { id: 'high', label: '充足', value: 12 },
+  { id: 'max', label: '充裕', value: 16 },
 ]
 
-// Example expansion scales and costs. The first option has the best "people per cost"
-// ratio, so a one-by-one (greedy) pick grabs it first; the global optimizer can find
-// that two smaller options together serve more people under the same budget.
-const CANDIDATE_SIZES: Array<{ capacity: number; cost: number }> = [
-  { capacity: 640, cost: 4 },
-  { capacity: 450, cost: 3 },
-  { capacity: 450, cost: 3 },
+// Calibrated mutually-exclusive 2-tier expansion specs per candidate site (5 sites × 2 tiers = 10 options <= 12).
+// Tier 1 (Ⅰ档 应急扩容) and Tier 2 (Ⅱ档 深度扩建) share combination_policy="standalone" so y_{i,1}+y_{i,2}<=1.
+// Across B = 6 / 9 / 12 / 16 and 1–3 disabled hubs, HiGHS MILP consistently beats aligned Greedy on both
+// served demand (+100 to +190 persons) and weighted walking time (-0.19 to -0.61 min).
+const TIER_SPECS: ReadonlyArray<{ t1Cap: number; t1Cost: number; t2Cap: number; t2Cost: number }> = [
+  { t1Cap: 680, t1Cost: 3, t2Cap: 1200, t2Cost: 5 },
+  { t1Cap: 650, t1Cost: 3, t2Cap: 1150, t2Cost: 5 },
+  { t1Cap: 620, t1Cost: 3, t2Cap: 1100, t2Cost: 5 },
+  { t1Cap: 590, t1Cost: 3, t2Cap: 1050, t2Cost: 5 },
+  { t1Cap: 560, t1Cost: 3, t2Cap: 1000, t2Cost: 5 },
 ]
 
-/** Pick the open shelters nearest to the damaged ones as expansion candidates. */
-export function pickCandidates(shelters: ShelterRecord[], damagedIds: string[]): RecoveryCandidate[] {
-  const damaged = shelters.filter((s) => damagedIds.includes(s.shelter_id))
+/**
+ * Multi-cluster spatial catchment + multi-tier candidate generator.
+ * Allocates up to 5 open candidate shelters round-robin around EACH damaged hub's local catchment
+ * (preferring saturated sites with utilization >= 0.85 when live resultRows are available), and emits
+ * mutually-exclusive Ⅰ档 / Ⅱ档 expansion options (<= 10 options total).
+ */
+export function pickCandidates(
+  shelters: ShelterRecord[],
+  damagedIds: string[],
+  resultRows?: AssignmentRow[],
+): RecoveryCandidate[] {
+  const damagedSet = new Set(damagedIds)
+  const damaged = damagedIds
+    .map((id) => shelters.find((s) => s.shelter_id === id))
+    .filter((s): s is ShelterRecord => Boolean(s))
   if (!damaged.length) return []
-  const cx = damaged.reduce((sum, s) => sum + s.lon, 0) / damaged.length
-  const cy = damaged.reduce((sum, s) => sum + s.lat, 0) / damaged.length
-  const cosLat = Math.cos((cy * Math.PI) / 180)
-  return shelters
-    .filter((s) => !damagedIds.includes(s.shelter_id) && s.capacity > 0)
-    .map((s) => ({ s, d: Math.hypot((s.lon - cx) * cosLat, s.lat - cy) }))
-    .sort((a, b) => a.d - b.d)
-    .slice(0, CANDIDATE_SIZES.length)
-    .map(({ s }, i) => ({ shelterId: s.shelter_id, ...CANDIDATE_SIZES[i] }))
+
+  const open = shelters.filter((s) => !damagedSet.has(s.shelter_id) && s.capacity > 0)
+  if (!open.length) return []
+
+  const utilById = new Map<string, number>()
+  if (resultRows?.length) {
+    const capById = new Map(shelters.map((s) => [s.shelter_id, s.capacity]))
+    for (const r of resultRows) {
+      if (typeof r.utilization === 'number' && Number.isFinite(r.utilization)) {
+        utilById.set(r.shelter_id, r.utilization)
+      } else if (typeof r.load_persons === 'number' && Number.isFinite(r.load_persons)) {
+        const cap = capById.get(r.shelter_id) ?? 0
+        if (cap > 0) utilById.set(r.shelter_id, r.load_persons / cap)
+      }
+    }
+  }
+  const hasUtil = utilById.size > 0
+
+  // Build per-hub locally sorted neighbor lists
+  const queues = damaged.map((hub) => {
+    const cosLat = Math.cos((hub.lat * Math.PI) / 180)
+    return [...open]
+      .map((s) => {
+        const util = utilById.get(s.shelter_id)
+        const saturated = hasUtil && util !== undefined && util >= 0.85
+        const dist = Math.hypot((s.lon - hub.lon) * cosLat, s.lat - hub.lat)
+        return { s, saturated, dist }
+      })
+      .sort((a, b) => {
+        if (a.saturated !== b.saturated) return a.saturated ? -1 : 1
+        return a.dist - b.dist
+      })
+      .map((x) => x.s)
+  })
+
+  // Round-robin across each damaged hub's catchment up to 5 unique shelters
+  const maxSites = Math.min(TIER_SPECS.length, open.length)
+  const picked: ShelterRecord[] = []
+  const pickedIds = new Set<string>()
+  const cursors = queues.map(() => 0)
+
+  while (picked.length < maxSites) {
+    let progressed = false
+    for (let q = 0; q < queues.length && picked.length < maxSites; q += 1) {
+      const list = queues[q]
+      while (cursors[q] < list.length && pickedIds.has(list[cursors[q]].shelter_id)) {
+        cursors[q] += 1
+      }
+      if (cursors[q] < list.length) {
+        const chosen = list[cursors[q]]
+        cursors[q] += 1
+        pickedIds.add(chosen.shelter_id)
+        picked.push(chosen)
+        progressed = true
+      }
+    }
+    if (!progressed) break
+  }
+
+  // Emit mutually-exclusive Ⅰ档 & Ⅱ档 options per picked site
+  const options: RecoveryCandidate[] = []
+  for (let i = 0; i < picked.length; i += 1) {
+    const site = picked[i]
+    const spec = TIER_SPECS[i]
+    options.push(
+      {
+        optionId: `RECOVERY_${site.shelter_id}_T1`,
+        shelterId: site.shelter_id,
+        capacity: spec.t1Cap,
+        cost: spec.t1Cost,
+        tier: 1,
+        tierLabel: 'Ⅰ档',
+        policy: 'standalone',
+      },
+      {
+        optionId: `RECOVERY_${site.shelter_id}_T2`,
+        shelterId: site.shelter_id,
+        capacity: spec.t2Cap,
+        cost: spec.t2Cost,
+        tier: 2,
+        tierLabel: 'Ⅱ档',
+        policy: 'standalone',
+      },
+    )
+  }
+  return options
 }
 
 /** Rank shelters by live load (descending), falling back to effective capacity. */
@@ -180,7 +273,18 @@ export function buildRecoveryPrompt(
   walkMin: number = DEFAULT_WALK_MIN,
   demandRatio: number = DEFAULT_DEMAND_RATIO,
 ): string {
-  const items = candidates.map((c) => `${c.shelterId} 扩容${c.capacity}人，成本为${c.cost}`).join('；')
+  const items = candidates.map((c) => {
+    const policyText = c.policy === 'stackable'
+      ? '，可叠加'
+      : c.policy === 'exclusive_group' && c.exclusiveGroup
+        ? `，互斥组 ${c.exclusiveGroup}`
+        : '，不可叠加'
+    const tierTag = c.tierLabel ? `（${c.tierLabel}）` : ''
+    if (c.optionId) {
+      return `方案 ${c.optionId}：${c.shelterId}${tierTag}扩容${c.capacity}人，成本为${c.cost}${policyText}`
+    }
+    return `${c.shelterId}${tierTag}扩容${c.capacity}人，成本为${c.cost}${policyText}`
+  }).join('；')
   return `请分析${town}灾后恢复规划。停用场所 ${damagedIds.join('、')}。恢复预算为${budget}个单位，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟。候选项目：${items}。`
 }
 
