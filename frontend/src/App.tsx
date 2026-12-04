@@ -222,7 +222,7 @@ function useWorkflow() {
 
   const run = useCallback(async (
     prompt: string,
-    options?: { fresh?: boolean; signal?: AbortSignal },
+    options?: { fresh?: boolean; signal?: AbortSignal; displayText?: string },
   ): Promise<TurnEnvelope | null> => {
     const text = prompt.trim()
     const sid = useWorkspace.getState().sessionId ?? sessionId
@@ -237,7 +237,7 @@ function useWorkflow() {
       const ack = await api.submitTurn(sid, text, crypto.randomUUID())
       activeTurnIdRef.current = ack.turn_id
       const now = new Date().toISOString()
-      addMessage({ id: `${ack.turn_id}-user`, role: 'user', text, createdAt: now })
+      addMessage({ id: `${ack.turn_id}-user`, role: 'user', text: options?.displayText?.trim() || text, createdAt: now })
       addMessage({ id: ack.turn_id, role: 'assistant', text: '', createdAt: now, turn: ack })
       updateTurn(ack)
       setActive(ack.turn_id, ack.status)
@@ -753,7 +753,7 @@ export default function App() {
           submitting={flow.submitting}
           demoRunning={director.demoRunning}
           localError={flow.localError}
-          onRun={(prompt, options) => flow.run(prompt, options)}
+          onRun={flow.run}
           onCancel={flow.cancel}
           onResetSession={resetSession}
           onOpenEvidence={(rid) => {

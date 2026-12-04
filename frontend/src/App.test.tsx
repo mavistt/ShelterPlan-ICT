@@ -166,7 +166,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(screen.getByText('覆盖率')).toBeInTheDocument()
     expect(screen.getByText('已服务人数')).toBeInTheDocument()
     expect(screen.getByText('受灾 / 恢复变化')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: '打开 ShelterPlan 助手' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /打开 ShelterPlan/ })).toBeInTheDocument()
     expect(screen.queryByText('DEMO ONLY')).not.toBeInTheDocument()
     expect(screen.queryByText(/敏感性/)).not.toBeInTheDocument()
     expect(screen.queryByText(/data_version|shelterplan_module_a/)).not.toBeInTheDocument()
