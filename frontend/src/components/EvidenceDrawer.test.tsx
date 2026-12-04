@@ -245,6 +245,7 @@ describe('EvidenceDrawer (visionOS Deterministic Audit Sheet)', () => {
     expect(dialog.textContent).not.toContain('zs_a0d74bfdf1')
     expect(dialog.textContent).not.toContain('RECOVERY_zs_')
     expect(dialog.textContent).not.toContain('DAMAGE_STATE_LOST')
+    expect(dialog.textContent).not.toContain('门控')
     expect(dialog.textContent).not.toContain('749a248e-b7a3-42fa-b762-c51078812a56')
   })
 

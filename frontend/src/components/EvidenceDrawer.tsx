@@ -121,7 +121,7 @@ const SKILL_LABELS: Record<string, { title: string; desc: string }> = {
   S09: { title: '受灾停用压力测试', desc: '对比固定方案承压与自适应重分配' },
   S10: { title: '参数敏感性扫描', desc: '沿参数梯度逐点求解并核验单调性' },
   S11: { title: '多情景并列对比', desc: '同口径数据版本下的多情景横向对照' },
-  S12: { title: '证据链与证书封装', desc: '打包指标、哈希指纹与独立 Verifier 证书' },
+  S12: { title: '证据链与证书封装', desc: '打包指标、哈希指纹与独立核验证书' },
 }
 
 const CHECK_CATALOG: Record<string, { title: string; category: CheckCategoryId; defaultDesc: string }> = {
@@ -226,9 +226,9 @@ const CHECK_CATALOG: Record<string, { title: string; category: CheckCategoryId; 
     defaultDesc: '同版本最优解之间的反事实对比满足单调性定理。',
   },
   STAGE_VERIFICATION_FAILED: {
-    title: '子阶段独立校验门控',
+    title: '各阶段独立核验',
     category: 'stage_gate',
-    defaultDesc: '该阶段已通过独立 Verifier 校验门控，允许继续下游求解。',
+    defaultDesc: '已通过独立校验引擎复算确认，进入下一环节。',
   },
   PARAMETER_DRIFT: {
     title: '情景参数防漂移核验',
@@ -275,7 +275,7 @@ const CHECK_CATALOG: Record<string, { title: string; category: CheckCategoryId; 
 const CATEGORY_ORDER: Array<{ id: CheckCategoryId; label: string }> = [
   { id: 'failed', label: '未通过项告警' },
   { id: 'budget_damage', label: '受灾隔离与预算红线' },
-  { id: 'stage_gate', label: '子阶段独立校验门控' },
+  { id: 'stage_gate', label: '各阶段独立核验' },
   { id: 'capacity_flow', label: '容量、需求守恒与可达约束' },
   { id: 'binding_params', label: '情景参数防漂移与指纹绑定' },
   { id: 'scope_data', label: '数据口径与行政区划一致性' },
@@ -543,9 +543,9 @@ function normalizeCheckItem(
     const statusStr = String(observed ?? '')
     const readable = statusStr === 'PASS_VERIFIED' ? '实测核验通过' : statusStr === 'PASS_DEMO' ? '演示口径通过' : statusStr
     detail = passed === false
-      ? `阶段独立校验未通过（状态：${readable || 'FAIL'}），已阻断发布。`
-      : `子阶段通过独立 Verifier 校验（${readable || 'PASS'}），放行进入下一环节。`
-    metricBadge = passed === false ? '已阻断' : '校验放行'
+      ? `阶段独立核验未通过（状态：${readable || 'FAIL'}），已中止发布。`
+      : `该阶段已通过独立校验引擎复算确认（${readable || 'PASS'}），进入下一环节。`
+    metricBadge = passed === false ? '核验未通过' : '核验通过'
   } else if (upperCode === 'DATA_QUALITY') {
     detail = '当前数据源质量与演示分析模式匹配，已附带口径声明。'
     metricBadge = '模式合规'
@@ -1127,7 +1127,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
           <div className="ev-empty">
             <span className="ev-empty-orb"><FileCheck2 size={22} /></span>
             <strong>尚未产生可审计的求解结果</strong>
-            <p>运行现状评估、受灾模拟或恢复规划后，这里将展示独立 Verifier 的逐项约束核验、场所实时负荷与技能执行轨迹。</p>
+            <p>运行现状评估、受灾模拟或恢复规划后，这里将展示独立校验引擎的逐项约束核验、场所实时负荷与技能执行轨迹。</p>
           </div>
         ) : (
           <>
@@ -1162,8 +1162,8 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
                       </strong>
                       <span>
                         {checkStats.isSampled
-                          ? `独立 Verifier 校验共 ${intFmt.format(checkStats.total)} 项（当前抽样展示）`
-                          : 'HiGHS 求解输出经独立 Verifier 复算确认'}
+                          ? `独立校验引擎共核验 ${intFmt.format(checkStats.total)} 项（当前抽样展示）`
+                          : 'HiGHS 求解输出经独立校验引擎逐项复算确认'}
                       </span>
                     </div>
                   </div>
@@ -1302,7 +1302,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
               {rawJson ? (
                 <div className="ev-json-wrap">
                   <div className="ev-json-bar">
-                    <span>原始求解器与 Verifier 证明（未经格式转换）</span>
+                    <span>原始求解器与独立校验证明（未经格式转换）</span>
                     <div className="ev-json-bar-right">
                       <span className="ev-json-id" title={`求解结果编号：${effectiveResultId}`}>
                         #{effectiveResultId.slice(0, 8)}
@@ -1643,7 +1643,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
                   ) : compositeStages.length === 0 ? (
                     <div className="ev-soft-note">
                       <GitBranch size={15} />
-                      <span>当前结果未附带详细技能步进轨迹，主求解与 Verifier 校验已正常完成。</span>
+                      <span>当前结果未附带详细技能步进轨迹，主求解与独立校验已正常完成。</span>
                     </div>
                   ) : null}
 
