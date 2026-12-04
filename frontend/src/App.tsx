@@ -10,8 +10,8 @@ import { EvidenceDrawer } from './components/EvidenceDrawer'
 import { useWorkspace, type WorkspaceMessage } from './state/workspace'
 import {
   BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt, buildStressPrompt,
-  intFmt, isRecoveryTurn, latestTurn, num, pct, pickCandidates,
-  pickMostLoadedShelter, stripOptionPrefix,
+  intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num, pct,
+  pickCandidates, pickMostLoadedShelter, stripOptionPrefix,
 } from './utils/plan'
 
 const BASE_LAYERS = ['boundary', 'population_heatmap', 'shelter_capacity']
@@ -20,7 +20,7 @@ type DemoBanner = {
   step: number
   total: number
   caption: string
-  tone: 'ink' | 'vermilion' | 'pine'
+  tone: 'blue' | 'vermilion' | 'pine'
 }
 
 function waitWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
@@ -36,6 +36,43 @@ function waitWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
     }
     signal.addEventListener('abort', onAbort, { once: true })
   })
+}
+
+function useAnimatedNumber(target: number | null, duration = 620): number | null {
+  const [display, setDisplay] = useState<number | null>(target)
+  const prevRef = useRef<number | null>(target)
+
+  useEffect(() => {
+    if (target === null) {
+      prevRef.current = null
+      setDisplay(null)
+      return
+    }
+    if (typeof window === 'undefined' || !window.requestAnimationFrame) {
+      prevRef.current = target
+      setDisplay(target)
+      return
+    }
+    const from = prevRef.current ?? 0
+    if (Math.abs(target - from) < 1e-6) {
+      setDisplay(target)
+      return
+    }
+    let frame = 0
+    const start = performance.now()
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / duration)
+      const eased = 1 - Math.pow(1 - t, 3)
+      const val = from + (target - from) * eased
+      prevRef.current = val
+      setDisplay(val)
+      if (t < 1) frame = window.requestAnimationFrame(tick)
+    }
+    frame = window.requestAnimationFrame(tick)
+    return () => window.cancelAnimationFrame(frame)
+  }, [duration, target])
+
+  return display
 }
 
 function useCurrentRegion() {
@@ -185,7 +222,6 @@ function useWorkflow() {
     setSubmitting(true)
     setLocalError(null)
     try {
-      // Clear disabled shelters from earlier turns so each standalone run starts clean.
       if (options?.fresh) await api.resetSession(sid)
       if (options?.signal?.aborted) return null
       const ack = await api.submitTurn(sid, text, crypto.randomUUID())
@@ -207,7 +243,8 @@ function useWorkflow() {
           return null
         }
         current = await api.getTurn(ack.turn_id)
-        if (current.status === 'SUCCEEDED' && current.result_id) {
+        const isExplain = current.task_type === 'explain_result' || current.intent === 'explain_result'
+        if (current.status === 'SUCCEEDED' && current.result_id && !isExplain) {
           const rid = current.result_id
           await queryClient.fetchQuery({
             queryKey: ['result-layers', sid, rid],
@@ -220,7 +257,8 @@ function useWorkflow() {
         setLocalError('计算超时，请稍后重试。')
         return current
       }
-      if (current.status === 'SUCCEEDED' && current.result_id) {
+      const isExplain = current.task_type === 'explain_result' || current.intent === 'explain_result'
+      if (current.status === 'SUCCEEDED' && current.result_id && !isExplain) {
         const rid = current.result_id
         await queryClient.fetchQuery({
           queryKey: ['result-layers', sid, rid],
@@ -242,6 +280,61 @@ function useWorkflow() {
   return { run, submitting, localError }
 }
 
+type FloatingKpisProps = {
+  coverage: number | null
+  served: number | null
+  total: number | null
+  delta: number | null
+  deltaTone: 'neutral' | 'damage' | 'recovery'
+  deltaLabel: string
+  deltaSub: string
+  stageLabel: string
+  walkMin: number
+}
+
+function FloatingKpiCards({
+  coverage, served, total, delta, deltaTone, deltaLabel, deltaSub, stageLabel, walkMin,
+}: FloatingKpisProps) {
+  const animCov = useAnimatedNumber(coverage !== null ? (coverage <= 1 ? coverage * 100 : coverage) : null)
+  const animServed = useAnimatedNumber(served)
+  const animDelta = useAnimatedNumber(delta)
+
+  return (
+    <section className="dx-kpi-strip" aria-label="关键规划指标">
+      <div className="dx-kpi-card">
+        <span className="dx-kpi-label">覆盖率</span>
+        <strong className="num">
+          {animCov !== null ? `${animCov.toFixed(1)}%` : '—'}
+        </strong>
+        <small>{coverage !== null ? `${stageLabel} · ${walkMin}分钟` : `${walkMin} 分钟步行`}</small>
+      </div>
+
+      <div className="dx-kpi-card">
+        <span className="dx-kpi-label">已服务人数</span>
+        <strong className="num">
+          {animServed !== null ? intFmt.format(Math.round(animServed)) : '—'}
+          {animServed !== null && <em>人</em>}
+        </strong>
+        <small className="num">{total !== null ? `总需求 ${intFmt.format(total)}` : '等待评估'}</small>
+      </div>
+
+      <div className={`dx-kpi-card tone-${deltaTone}`}>
+        <span className="dx-kpi-label">
+          {deltaTone !== 'neutral' && <i className={`dx-kpi-dot tone-${deltaTone}`} aria-hidden="true" />}
+          {deltaLabel}
+        </span>
+        <strong className="num">
+          {animDelta !== null
+            ? `${animDelta > 0 ? '+' : animDelta < 0 ? '−' : ''}${intFmt.format(Math.round(Math.abs(animDelta)))}`
+            : '—'}
+          {animDelta !== null && <em>人</em>}
+        </strong>
+        <small>{deltaSub}</small>
+      </div>
+    </section>
+  )
+}
+
 export default function App() {
   const queryClient = useQueryClient()
   const { region, localRegions, cRegions } = useCurrentRegion()
@@ -258,6 +351,8 @@ export default function App() {
   const page = useWorkspace((s) => s.page)
   const setPage = useWorkspace((s) => s.setPage)
   const setPlanTab = useWorkspace((s) => s.setPlanTab)
+  const walkMin = useWorkspace((s) => s.walkMin)
+  const setIs3D = useWorkspace((s) => s.setIs3D)
   const evidenceOpen = useWorkspace((s) => s.evidenceOpen)
   const setEvidenceOpen = useWorkspace((s) => s.setEvidenceOpen)
   const clearSessionMessages = useWorkspace((s) => s.clearSessionMessages)
@@ -266,6 +361,7 @@ export default function App() {
   const setBudgetId = useWorkspace((s) => s.setBudgetId)
   const setRecoveryPlan = useWorkspace((s) => s.setRecoveryPlan)
   const flyTo = useWorkspace((s) => s.flyTo)
+  const flyToOverview = useWorkspace((s) => s.flyToOverview)
 
   const [activeLayers, setActiveLayers] = useState<string[]>(BASE_LAYERS)
   const [regionMenuOpen, setRegionMenuOpen] = useState(false)
@@ -362,12 +458,111 @@ export default function App() {
     return layerMap.shelter_utilization?.rows ?? []
   }, [hasThreeState, layerMap, snapshotView])
 
+  const assessTurn = latestTurn(messages, isAssessTurn)
+  const stressTurn = latestTurn(messages, isStressTurn)
   const recoveryTurn = latestTurn(messages, isRecoveryTurn)
+
   const expandedShelterIds = useMemo(() => {
     if (!recoveryTurn || snapshotView !== 'recovered') return []
     const comp = recoveryTurn.composite?.comparison
     return (comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []).map(stripOptionPrefix)
   }, [recoveryTurn, snapshotView])
+
+  // Real-data top-right KPI cards synchronized with active scenario / 3-state view
+  const kpi = useMemo<FloatingKpisProps>(() => {
+    const comp = recoveryTurn?.composite?.comparison
+    const recBase = num(comp?.baseline?.served_demand)
+    const recDmg = num(comp?.damaged?.served_demand)
+    const recOpt = num(comp?.recovered?.optimized_served_demand)
+    const recTotal = num(comp?.recovered?.total_demand) ?? num(comp?.baseline?.total_demand)
+
+    if (recoveryTurn && recOpt !== null && recDmg !== null) {
+      if (hasThreeState && snapshotView === 'baseline' && recBase !== null) {
+        return {
+          coverage: recTotal ? recBase / recTotal : null,
+          served: recBase,
+          total: recTotal,
+          delta: 0,
+          deltaTone: 'neutral',
+          deltaLabel: '受灾 / 恢复变化',
+          deltaSub: '灾前基准状态',
+          stageLabel: '灾前',
+          walkMin,
+        }
+      }
+      if (hasThreeState && snapshotView === 'damaged') {
+        const loss = recBase !== null ? -(recBase - recDmg) : null
+        return {
+          coverage: recTotal ? recDmg / recTotal : null,
+          served: recDmg,
+          total: recTotal,
+          delta: loss,
+          deltaTone: 'damage',
+          deltaLabel: '受灾损失',
+          deltaSub: '相对灾前基准',
+          stageLabel: '受灾后',
+          walkMin,
+        }
+      }
+      return {
+        coverage: recTotal ? recOpt / recTotal : null,
+        served: recOpt,
+        total: recTotal,
+        delta: recOpt - recDmg,
+        deltaTone: 'recovery',
+        deltaLabel: '恢复新增',
+        deltaSub: '全局优化净增',
+        stageLabel: '恢复后',
+        walkMin,
+      }
+    }
+
+    const lastSpatial = latestTurn(messages, (t) => isAssessTurn(t) || isStressTurn(t))
+    if (lastSpatial && isStressTurn(lastSpatial)) {
+      const dmgServed = num(lastSpatial.metrics?.served_demand)
+      const dmgTotal = num(lastSpatial.metrics?.total_demand)
+      const dmgCov = num(lastSpatial.metrics?.coverage_ratio)
+      const baseServed = num(assessTurn?.metrics?.served_demand)
+      const loss = baseServed !== null && dmgServed !== null ? -(baseServed - dmgServed) : null
+      return {
+        coverage: dmgCov,
+        served: dmgServed,
+        total: dmgTotal,
+        delta: loss,
+        deltaTone: loss !== null ? 'damage' : 'neutral',
+        deltaLabel: '受灾变化',
+        deltaSub: loss !== null ? '停用减少服务' : '受灾推演结果',
+        stageLabel: '受灾后',
+        walkMin,
+      }
+    }
+
+    if (assessTurn) {
+      return {
+        coverage: num(assessTurn.metrics?.coverage_ratio),
+        served: num(assessTurn.metrics?.served_demand),
+        total: num(assessTurn.metrics?.total_demand),
+        delta: null,
+        deltaTone: 'neutral',
+        deltaLabel: '受灾 / 恢复变化',
+        deltaSub: '待受灾推演',
+        stageLabel: '现状',
+        walkMin,
+      }
+    }
+
+    return {
+      coverage: null,
+      served: null,
+      total: null,
+      delta: null,
+      deltaTone: 'neutral',
+      deltaLabel: '受灾 / 恢复变化',
+      deltaSub: '待运行推演',
+      stageLabel: '现状',
+      walkMin,
+    }
+  }, [assessTurn, hasThreeState, messages, recoveryTurn, snapshotView, stressTurn, walkMin])
 
   const regionOptions = useMemo(() => {
     const all = localRegions.data?.regions ?? []
@@ -393,74 +588,73 @@ export default function App() {
     const { signal } = controller
 
     try {
-      const { walkMin, demandRatio } = useWorkspace.getState()
+      const { walkMin: wm, demandRatio: dr } = useWorkspace.getState()
       setPage('plan')
       setPlanTab('assess')
+      setIs3D(true)
       setSelectedShelterId(null)
       setStressedShelterIds([])
       clearSessionMessages()
+      flyToOverview({ pitch: 50, bearing: -18, duration: 950 })
       setDemoBanner({
         step: 1,
         total: 4,
-        caption: `现状评估：计算 ${walkMin} 分钟步行可达（${Math.round(demandRatio * 100)}% 需求）…`,
-        tone: 'ink',
+        caption: `现状评估：3D 全景计算 ${wm} 分钟步行可达（${Math.round(dr * 100)}% 需求）…`,
+        tone: 'blue',
       })
-      if (!await waitWithAbort(400, signal)) return
+      if (!await waitWithAbort(500, signal)) return
 
-      const assessTurn = await flow.run(buildAssessPrompt(region.town, walkMin, demandRatio), { fresh: true, signal })
-      if (signal.aborted || !assessTurn || assessTurn.status !== 'SUCCEEDED') return
+      const aTurn = await flow.run(buildAssessPrompt(region.town, wm, dr), { fresh: true, signal })
+      if (signal.aborted || !aTurn || aTurn.status !== 'SUCCEEDED') return
 
-      const assessRows = assessTurn.result_id ? await fetchResultRows(assessTurn.result_id) : []
+      const assessRows = aTurn.result_id ? await fetchResultRows(aTurn.result_id) : []
       if (signal.aborted) return
 
-      const cov = num(assessTurn.metrics?.coverage_ratio)
-      const srv = num(assessTurn.metrics?.served_demand)
+      const cov = num(aTurn.metrics?.coverage_ratio)
+      const srv = num(aTurn.metrics?.served_demand)
       setDemoBanner({
         step: 1,
         total: 4,
         caption: cov !== null && srv !== null
           ? `现状评估完成：覆盖率 ${pct(cov)}，已服务 ${intFmt.format(srv)} 人`
           : '现状评估完成：已标注全区避难场所负载',
-        tone: 'ink',
+        tone: 'blue',
       })
       if (!await waitWithAbort(1400, signal)) return
 
-      // Step 2: 受灾模拟 tab
+      // Step 2: 受灾模拟 — smooth 3D angled glide to highest-load shelter
       setPlanTab('damage')
       const target = pickMostLoadedShelter(shelters, assessRows)
       if (!target) return
       setStressedShelterIds([target.shelter_id])
-      flyTo(target.lon, target.lat, target.shelter_id, 14.2)
+      flyTo(target.lon, target.lat, target.shelter_id, 14.6, { pitch: 54, bearing: -28, duration: 1100 })
       setDemoBanner({
         step: 2,
         total: 4,
         caption: `受灾模拟：停用负载最高的「${target.name}」…`,
         tone: 'vermilion',
       })
-      if (!await waitWithAbort(900, signal)) return
+      if (!await waitWithAbort(1000, signal)) return
 
-      const stressTurn = await flow.run(
-        buildStressPrompt(region.town, [target.shelter_id], walkMin, demandRatio),
-        { fresh: true, signal },
-      )
-      if (signal.aborted || !stressTurn || stressTurn.status !== 'SUCCEEDED') return
+      const sTurn = await flow.run(buildStressPrompt(region.town, [target.shelter_id], wm, dr), { fresh: true, signal })
+      if (signal.aborted || !sTurn || sTurn.status !== 'SUCCEEDED') return
 
-      if (stressTurn.result_id) await fetchResultRows(stressTurn.result_id)
+      if (sTurn.result_id) await fetchResultRows(sTurn.result_id)
       if (signal.aborted) return
 
-      const stressSrv = num(stressTurn.metrics?.served_demand)
+      const stressSrv = num(sTurn.metrics?.served_demand)
       const loss = srv !== null && stressSrv !== null ? Math.max(0, srv - stressSrv) : null
       setDemoBanner({
         step: 2,
         total: 4,
         caption: loss !== null
-          ? `受灾模拟完成：停用后少服务 ${intFmt.format(loss)} 人`
+          ? `受灾模拟完成：停用后减少服务 ${intFmt.format(loss)} 人`
           : `受灾模拟完成：已模拟「${target.name}」停用影响`,
         tone: 'vermilion',
       })
       if (!await waitWithAbort(1600, signal)) return
 
-      // Step 3: 恢复规划 tab
+      // Step 3: 恢复规划 — frame damaged + expanded shelters in 3D
       setPlanTab('recover')
       const midPreset = BUDGET_PRESETS.find((b) => b.id === 'mid') ?? BUDGET_PRESETS[1]
       const candidates = pickCandidates(shelters, [target.shelter_id])
@@ -470,28 +664,36 @@ export default function App() {
         budget: midPreset.value,
         damagedIds: [target.shelter_id],
         candidates,
-        walkMin,
-        demandRatio,
+        walkMin: wm,
+        demandRatio: dr,
       })
       setDemoBanner({
         step: 3,
         total: 4,
-        caption: `恢复规划：适中预算（${midPreset.value} 单位）求解最优扩容…`,
+        caption: `恢复规划：适中预算（${midPreset.value} 单位）求解全局最优扩容…`,
         tone: 'pine',
       })
-      const recTurn = await flow.run(
-        buildRecoveryPrompt(region.town, [target.shelter_id], midPreset.value, candidates, walkMin, demandRatio),
+      const rTurn = await flow.run(
+        buildRecoveryPrompt(region.town, [target.shelter_id], midPreset.value, candidates, wm, dr),
         { fresh: true, signal },
       )
-      if (signal.aborted || !recTurn || recTurn.status !== 'SUCCEEDED') return
+      if (signal.aborted || !rTurn || rTurn.status !== 'SUCCEEDED') return
 
-      if (recTurn.result_id) await fetchResultRows(recTurn.result_id)
+      if (rTurn.result_id) await fetchResultRows(rTurn.result_id)
       if (signal.aborted) return
 
       setSelectedShelterId(null)
-      const recGain = recTurn.composite?.comparison
-        ? (num(recTurn.composite.comparison.recovered?.optimized_served_demand) ?? 0)
-          - (num(recTurn.composite.comparison.damaged?.served_demand) ?? 0)
+      const comp = rTurn.composite?.comparison
+      const expIds = (comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []).map(stripOptionPrefix)
+      const focusPts = shelters.filter((s) => s.shelter_id === target.shelter_id || expIds.includes(s.shelter_id))
+      if (focusPts.length) {
+        const avgLon = focusPts.reduce((sum, s) => sum + s.lon, 0) / focusPts.length
+        const avgLat = focusPts.reduce((sum, s) => sum + s.lat, 0) / focusPts.length
+        flyTo(avgLon, avgLat, undefined, 13.9, { pitch: 50, bearing: 14, duration: 1100 })
+      }
+
+      const recGain = comp
+        ? (num(comp.recovered?.optimized_served_demand) ?? 0) - (num(comp.damaged?.served_demand) ?? 0)
         : null
       setDemoBanner({
         step: 3,
@@ -503,7 +705,7 @@ export default function App() {
       })
       if (!await waitWithAbort(2200, signal)) return
 
-      // Step 4: 效果 page
+      // Step 4: 效果页
       setPage('results')
       setDemoBanner({
         step: 4,
@@ -519,9 +721,9 @@ export default function App() {
       }
     }
   }, [
-    clearSessionMessages, fetchResultRows, flow, flyTo, ready, region, sessionId,
-    setBudgetId, setPage, setPlanTab, setRecoveryPlan, setSelectedShelterId,
-    setStressedShelterIds, shelters, stopDemo,
+    clearSessionMessages, fetchResultRows, flow, flyTo, flyToOverview, ready, region,
+    sessionId, setBudgetId, setIs3D, setPage, setPlanTab, setRecoveryPlan,
+    setSelectedShelterId, setStressedShelterIds, shelters, stopDemo,
   ])
 
   if (localRegions.isLoading || !region) {
@@ -536,55 +738,53 @@ export default function App() {
   return (
     <div className="dx-root">
       <header className="dx-topbar">
-        <div className="dx-top-left">
-          <div className="dx-brand">
-            <span className="dx-brand-mark" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
-                <rect x="1.5" y="1.5" width="17" height="17" stroke="currentColor" strokeWidth="1.5" />
-                <path d="M10 1.5V18.5M1.5 10H18.5" stroke="currentColor" strokeWidth="1" strokeOpacity="0.28" />
-                <rect x="6.5" y="6.5" width="7" height="7" fill="currentColor" />
-                <rect x="13.5" y="3.5" width="3" height="3" fill="#D9472B" />
-              </svg>
-            </span>
-            <div className="dx-brand-wordmark">
-              <strong>ShelterPlan</strong>
-              <span className="dx-brand-sep" aria-hidden="true" />
-              <small>城市韧性沙盘</small>
-            </div>
-          </div>
-
-          <div className="dx-region" ref={regionMenuRef}>
-            <button
-              type="button"
-              className="dx-region-btn"
-              onClick={() => setRegionMenuOpen((v) => !v)}
-              aria-expanded={regionMenuOpen}
-            >
-              <MapPin size={13} />
-              <span>中山 · {region.town}</span>
-              <ChevronDown size={13} />
-            </button>
-            {region.enabled === false && <span className="dx-region-badge">暂不支持规划</span>}
-            {regionMenuOpen && (
-              <div className="dx-popover">
-                {regionOptions.map((opt) => (
-                  <button
-                    key={opt.region_id}
-                    type="button"
-                    className={`dx-region-opt ${opt.region_id === region.region_id ? 'selected' : ''}`}
-                    onClick={() => { setRegion(opt.region_id); setRegionMenuOpen(false) }}
-                  >
-                    <div>
-                      <strong>{opt.town}</strong>
-                      <small>{opt.enabled === false ? '数据核验中，暂不支持规划' : `${opt.shelters} 处避难场所`}</small>
-                    </div>
-                    {opt.region_id === region.region_id && <Check size={14} />}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+        <div className="dx-brand">
+          <span className="dx-brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 20 20" fill="none">
+              <rect x="1.5" y="1.5" width="17" height="17" rx="5" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M10 4.5V15.5M4.5 10H15.5" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.3" strokeLinecap="round" />
+              <circle cx="10" cy="10" r="3" fill="currentColor" />
+              <circle cx="14.5" cy="5.5" r="2" fill="#2F6BFF" />
+            </svg>
+          </span>
+          <strong>ShelterPlan</strong>
         </div>
+
+        <span className="dx-top-sep" aria-hidden="true" />
+
+        <div className="dx-region" ref={regionMenuRef}>
+          <button
+            type="button"
+            className="dx-region-btn"
+            onClick={() => setRegionMenuOpen((v) => !v)}
+            aria-expanded={regionMenuOpen}
+          >
+            <MapPin size={13} />
+            <span>中山 · {region.town}</span>
+            <ChevronDown size={13} />
+          </button>
+          {region.enabled === false && <span className="dx-region-badge">暂不支持规划</span>}
+          {regionMenuOpen && (
+            <div className="dx-popover">
+              {regionOptions.map((opt) => (
+                <button
+                  key={opt.region_id}
+                  type="button"
+                  className={`dx-region-opt ${opt.region_id === region.region_id ? 'selected' : ''}`}
+                  onClick={() => { setRegion(opt.region_id); setRegionMenuOpen(false) }}
+                >
+                  <div>
+                    <strong>{opt.town}</strong>
+                    <small>{opt.enabled === false ? '数据核验中，暂不支持规划' : `${opt.shelters} 处避难场所`}</small>
+                  </div>
+                  {opt.region_id === region.region_id && <Check size={14} />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <span className="dx-top-sep" aria-hidden="true" />
 
         <nav className="dx-tabs" role="tablist" aria-label="页面">
           <button
@@ -607,20 +807,20 @@ export default function App() {
           </button>
         </nav>
 
-        <div className="dx-top-right">
-          <button
-            type="button"
-            className={`dx-demo-btn ${demoRunning ? 'is-active' : ''}`}
-            disabled={!demoRunning && (!ready || !shelters.length || flow.submitting)}
-            onClick={() => void toggleDemo()}
-            aria-pressed={demoRunning}
-          >
-            {demoRunning ? <><Square size={11} fill="currentColor" /> 停止演示</> : <><Play size={11} fill="currentColor" /> 演示模式</>}
-          </button>
-          <span className="dx-top-sep" aria-hidden="true" />
-          <div className={`dx-status ${online ? 'ok' : 'off'}`}>
-            <i />{online ? '服务在线' : '服务未连接'}
-          </div>
+        <span className="dx-top-sep" aria-hidden="true" />
+
+        <button
+          type="button"
+          className={`dx-demo-btn ${demoRunning ? 'is-active' : ''}`}
+          disabled={!demoRunning && (!ready || !shelters.length || flow.submitting)}
+          onClick={() => void toggleDemo()}
+          aria-pressed={demoRunning}
+        >
+          {demoRunning ? <><Square size={10} fill="currentColor" /> 停止演示</> : <><Play size={10} fill="currentColor" /> 演示模式</>}
+        </button>
+
+        <div className={`dx-status ${online ? 'ok' : 'off'}`} title={online ? '规划服务在线' : '规划服务未连接'}>
+          <i /><span>{online ? '服务在线' : '服务未连接'}</span>
         </div>
       </header>
 
@@ -634,50 +834,45 @@ export default function App() {
             resultRows={resultRows}
             expandedShelterIds={expandedShelterIds}
           />
-          {hasThreeState && (
-            <div className="tri-state-switcher dx-snapshot" role="group" aria-label="地图状态切换">
-              {([
-                { id: 'baseline', label: '灾前' },
-                { id: 'damaged', label: '受灾后' },
-                { id: 'recovered', label: '恢复后' },
-              ] as const).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`tss-btn ${snapshotView === item.id ? `active tone-${item.id}` : ''}`}
-                  onClick={() => setSnapshotView(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </div>
-          )}
-          {demoBanner && page === 'plan' && (
-            <div className={`dx-demo-chyron tone-${demoBanner.tone}`} role="status" aria-live="polite">
-              <div className="dx-demo-progress">
-                <i style={{ width: `${(demoBanner.step / demoBanner.total) * 100}%` }} />
-              </div>
-              <div className="dx-demo-row">
-                <span className="dx-demo-step num">0{demoBanner.step} / 0{demoBanner.total}</span>
-                <p className="dx-demo-text">{demoBanner.caption}</p>
-                <button type="button" className="dx-demo-stop" onClick={stopDemo}>ESC 停止</button>
-              </div>
-            </div>
-          )}
         </div>
 
-        <PlanPanel
-          region={region}
-          shelters={shelters}
-          ready={ready}
-          sessionError={sessionError}
-          submitting={flow.submitting}
-          demoRunning={demoRunning}
-          localError={flow.localError}
-          resultRows={resultRows}
-          onRun={(prompt, options) => flow.run(prompt, options)}
-          onFetchResultRows={fetchResultRows}
-        />
+        {page === 'plan' && (
+          <>
+            <PlanPanel
+              region={region}
+              shelters={shelters}
+              ready={ready}
+              sessionError={sessionError}
+              submitting={flow.submitting}
+              demoRunning={demoRunning}
+              localError={flow.localError}
+              resultRows={resultRows}
+              onRun={(prompt, options) => flow.run(prompt, options)}
+              onFetchResultRows={fetchResultRows}
+            />
+
+            <FloatingKpiCards {...kpi} />
+
+            {hasThreeState && (
+              <div className="tri-state-switcher dx-snapshot" role="group" aria-label="地图状态切换">
+                {([
+                  { id: 'baseline', label: '灾前' },
+                  { id: 'damaged', label: '受灾后' },
+                  { id: 'recovered', label: '恢复后' },
+                ] as const).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`tss-btn ${snapshotView === item.id ? `active tone-${item.id}` : ''}`}
+                    onClick={() => setSnapshotView(item.id)}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
+        )}
 
         {page === 'results' && (
           <ResultsPage
@@ -690,8 +885,8 @@ export default function App() {
           />
         )}
 
-        {demoBanner && page === 'results' && (
-          <div className={`dx-demo-chyron on-results tone-${demoBanner.tone}`} role="status" aria-live="polite">
+        {demoBanner && (
+          <div className={`dx-demo-chyron ${page === 'results' ? 'on-results' : ''} tone-${demoBanner.tone}`} role="status" aria-live="polite">
             <div className="dx-demo-progress">
               <i style={{ width: `${(demoBanner.step / demoBanner.total) * 100}%` }} />
             </div>

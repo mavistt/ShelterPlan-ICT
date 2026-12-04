@@ -136,6 +136,9 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       walkMin: 15,
       demandRatio: 0.2,
       budgetId: 'mid',
+      is3D: true,
+      mapCamera: null,
+      agentOpen: false,
     })
   })
 
@@ -157,6 +160,11 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(screen.getByRole('tab', { name: '现状评估' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '受灾模拟' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '恢复规划' })).toBeInTheDocument()
+    // Top-right 3 floating KPI glass cards render cleanly with '—' before any run
+    expect(screen.getByLabelText('关键规划指标')).toBeInTheDocument()
+    expect(screen.getByText('覆盖率')).toBeInTheDocument()
+    expect(screen.getByText('已服务人数')).toBeInTheDocument()
+    expect(screen.getByText('受灾 / 恢复变化')).toBeInTheDocument()
     expect(screen.queryByText('DEMO ONLY')).not.toBeInTheDocument()
     expect(screen.queryByText(/敏感性/)).not.toBeInTheDocument()
     expect(screen.queryByText(/data_version|shelterplan_module_a/)).not.toBeInTheDocument()
@@ -323,7 +331,18 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     ))
     expect(useWorkspace.getState().walkMin).toBe(20)
     expect(useWorkspace.getState().demandRatio).toBe(0.25)
-    expect(await screen.findByText('12.3%')).toBeInTheDocument()
+    expect(await screen.findAllByText('12.3%')).not.toHaveLength(0)
+
+    // Verify explain_result turns never overwrite activeResultId
+    useWorkspace.setState({ activeResultId: 'res-recovery-keep' })
+    useWorkspace.getState().updateTurn({
+      turn_id: 't-explain',
+      session_id: 'session-test',
+      status: 'SUCCEEDED',
+      task_type: 'explain_result',
+      result_id: 'res-explain-ignore',
+    })
+    expect(useWorkspace.getState().activeResultId).toBe('res-recovery-keep')
   })
 
   it('starts demo mode from the top bar and cancels cleanly on Escape', async () => {

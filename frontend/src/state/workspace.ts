@@ -33,6 +33,21 @@ export type FlyToTarget = {
   lat: number
   zoom?: number
   shelterId?: string
+  pitch?: number
+  bearing?: number
+  duration?: number
+  overview?: boolean
+  seq: number
+}
+
+export type MapCameraTarget = {
+  center?: [number, number]
+  zoom?: number
+  pitch?: number
+  bearing?: number
+  duration?: number
+  bounds?: [[number, number], [number, number]]
+  overview?: boolean
   seq: number
 }
 
@@ -50,6 +65,10 @@ export type WorkspaceState = {
   demandRatio: number
   budgetId: BudgetId
   planTab: PlanTab
+  // Round 3 3D camera & floating Agent Dock state
+  is3D: boolean
+  mapCamera: MapCameraTarget | null
+  agentOpen: boolean
   // Map-First UI state
   activeMode: TaskMode
   drawerOpen: boolean
@@ -77,6 +96,11 @@ export type WorkspaceState = {
   setDemandRatio: (demandRatio: number) => void
   setBudgetId: (budgetId: BudgetId) => void
   setPlanTab: (planTab: PlanTab) => void
+  setIs3D: (is3D: boolean) => void
+  toggleIs3D: () => void
+  toggle3D: () => void
+  setMapCamera: (target: Omit<MapCameraTarget, 'seq'>) => void
+  setAgentOpen: (open: boolean) => void
   setActiveMode: (mode: TaskMode) => void
   setDrawerOpen: (open: boolean) => void
   setCopilotOpen: (open: boolean) => void
@@ -85,7 +109,14 @@ export type WorkspaceState = {
   setBasemapStyle: (style: BasemapStyle) => void
   setTiandituToken: (token: string) => void
   setSelectedShelterId: (shelterId: string | null) => void
-  flyTo: (lon: number, lat: number, shelterId?: string, zoom?: number) => void
+  flyTo: (
+    lon: number,
+    lat: number,
+    shelterId?: string,
+    zoom?: number,
+    opts?: { pitch?: number; bearing?: number; duration?: number; overview?: boolean },
+  ) => void
+  flyToOverview: (opts?: { pitch?: number; bearing?: number; duration?: number }) => void
   toggleStressedShelter: (shelterId: string) => void
   setStressedShelterIds: (ids: string[]) => void
   addOptCandidate: (shelterId: string, capacity?: string, cost?: string) => void
@@ -111,6 +142,9 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   demandRatio: DEFAULT_DEMAND_RATIO,
   budgetId: 'mid',
   planTab: 'assess',
+  is3D: true,
+  mapCamera: null,
+  agentOpen: false,
   activeMode: 'assess',
   drawerOpen: true,
   copilotOpen: true,
@@ -145,7 +179,10 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   setSession: (sessionId) => set({ sessionId, sessionError: null }),
   setSessionBusy: (sessionBusy, sessionError = null) => set({ sessionBusy, sessionError }),
   setMessages: (messages) => {
-    const lastSucceeded = [...messages].reverse().find((m) => m.turn?.status === 'SUCCEEDED' && m.turn?.result_id)
+    const isSpatialResult = (t?: TurnEnvelope) => Boolean(
+      t && t.status === 'SUCCEEDED' && t.result_id && t.task_type !== 'explain_result' && t.intent !== 'explain_result',
+    )
+    const lastSucceeded = [...messages].reverse().find((m) => isSpatialResult(m.turn))
     const lastTurn = [...messages].reverse().find((m) => m.turn)
     set({
       messages,
@@ -155,11 +192,16 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
     })
   },
   addMessage: (message) => set((state) => ({ messages: [...state.messages, message] })),
-  updateTurn: (turn) => set((state) => ({
-    messages: state.messages.map((message) => message.id === turn.turn_id ? { ...message, turn } : message),
-    activeStatus: turn.status,
-    activeResultId: turn.status === 'SUCCEEDED' ? turn.result_id ?? state.activeResultId : state.activeResultId,
-  })),
+  updateTurn: (turn) => set((state) => {
+    const keepResult = turn.task_type === 'explain_result' || turn.intent === 'explain_result'
+    return {
+      messages: state.messages.map((message) => message.id === turn.turn_id ? { ...message, turn } : message),
+      activeStatus: turn.status,
+      activeResultId: !keepResult && turn.status === 'SUCCEEDED'
+        ? turn.result_id ?? state.activeResultId
+        : state.activeResultId,
+    }
+  }),
   setActive: (activeTurnId, activeStatus) => set({ activeTurnId, activeStatus }),
   clearSessionMessages: () => set({ messages: [], activeTurnId: null, activeStatus: null, activeResultId: null, recoveryPlan: null }),
   setWalkMin: (walkMin) => set({ walkMin }),
@@ -168,6 +210,13 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   }),
   setBudgetId: (budgetId) => set({ budgetId }),
   setPlanTab: (planTab) => set({ planTab }),
+  setIs3D: (is3D) => set({ is3D }),
+  toggleIs3D: () => set((state) => ({ is3D: !state.is3D })),
+  toggle3D: () => set((state) => ({ is3D: !state.is3D })),
+  setMapCamera: (target) => set((state) => ({
+    mapCamera: { ...target, seq: (state.mapCamera?.seq ?? 0) + 1 },
+  })),
+  setAgentOpen: (agentOpen) => set({ agentOpen }),
   setActiveMode: (activeMode) => set({ activeMode, drawerOpen: true }),
   setDrawerOpen: (drawerOpen) => set({ drawerOpen }),
   setCopilotOpen: (copilotOpen) => set({ copilotOpen }),
@@ -182,10 +231,47 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
     set({ tiandituToken })
   },
   setSelectedShelterId: (selectedShelterId) => set({ selectedShelterId }),
-  flyTo: (lon, lat, shelterId, zoom = 14.2) => set((state) => ({
+  flyTo: (lon, lat, shelterId, zoom = 14.3, opts) => set((state) => ({
     page: 'plan',
-    selectedShelterId: shelterId ?? state.selectedShelterId,
-    flyToTarget: { lon, lat, zoom, shelterId, seq: (state.flyToTarget?.seq ?? 0) + 1 },
+    selectedShelterId: shelterId !== undefined ? shelterId : state.selectedShelterId,
+    flyToTarget: {
+      lon,
+      lat,
+      zoom,
+      shelterId,
+      pitch: opts?.pitch,
+      bearing: opts?.bearing,
+      duration: opts?.duration,
+      overview: opts?.overview,
+      seq: (state.flyToTarget?.seq ?? 0) + 1,
+    },
+    mapCamera: {
+      center: [lon, lat],
+      zoom,
+      pitch: opts?.pitch,
+      bearing: opts?.bearing,
+      duration: opts?.duration ?? 850,
+      overview: opts?.overview,
+      seq: (state.mapCamera?.seq ?? 0) + 1,
+    },
+  })),
+  flyToOverview: (opts) => set((state) => ({
+    flyToTarget: {
+      lon: 0,
+      lat: 0,
+      overview: true,
+      pitch: opts?.pitch,
+      bearing: opts?.bearing,
+      duration: opts?.duration ?? 900,
+      seq: (state.flyToTarget?.seq ?? 0) + 1,
+    },
+    mapCamera: {
+      overview: true,
+      pitch: opts?.pitch,
+      bearing: opts?.bearing,
+      duration: opts?.duration ?? 900,
+      seq: (state.mapCamera?.seq ?? 0) + 1,
+    },
   })),
   toggleStressedShelter: (shelterId) => set((state) => ({
     stressedShelterIds: state.stressedShelterIds.includes(shelterId)

@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArrowRight, ChevronDown, Crosshair, LoaderCircle,
-  MessageSquareText, Send, X,
+  AlertCircle, ArrowRight, ChevronDown, Crosshair, LoaderCircle, X,
 } from 'lucide-react'
 import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 import { WALK_MIN_OPTIONS, useWorkspace, type PlanTab } from '../state/workspace'
-import { buildExecutiveSummary, humanizeText } from './AgentCopilot'
+import { humanizeText } from './AgentCopilot'
 import {
   BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt, buildStressPrompt,
   intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num,
@@ -31,24 +30,17 @@ const TABS: Array<{ id: PlanTab; label: string }> = [
   { id: 'recover', label: '恢复规划' },
 ]
 
-function replySummary(turn: TurnEnvelope, shelterById: Map<string, ShelterRecord>): string {
-  if (turn.status === 'RUNNING') return '正在计算，请稍候…'
-  if (turn.status === 'NEEDS_CLARIFICATION') return turn.clarification?.question ?? '还需要补充一些信息。'
+function turnNotice(turn: TurnEnvelope | null, shelterById: Map<string, ShelterRecord>): string | null {
+  if (!turn) return null
+  if (turn.status === 'NEEDS_CLARIFICATION') {
+    return turn.clarification?.question ?? '还需要补充一些条件才能继续计算。'
+  }
   if (turn.status === 'FAILED') {
     const err = turn.error
     const msg = typeof err === 'string' ? err : err?.message
-    return humanizeText(msg ?? turn.message ?? '这次计算没有成功，请换个说法再试。', shelterById)
+    return humanizeText(msg ?? turn.message ?? '计算未成功，请调整条件后重试。', shelterById)
   }
-  if (turn.status === 'CANCELLED') return '已取消。'
-  const comparison = turn.composite?.comparison
-  if (comparison) {
-    const damaged = num(comparison.damaged?.served_demand)
-    const recovered = num(comparison.recovered?.optimized_served_demand)
-    if (damaged !== null && recovered !== null) {
-      return `恢复方案已生成：服务人数从 ${intFmt.format(damaged)} 人提升到 ${intFmt.format(recovered)} 人（+${intFmt.format(recovered - damaged)}）。`
-    }
-  }
-  return buildExecutiveSummary(turn, turn.message ?? '', shelterById).headline
+  return null
 }
 
 export function PlanPanel({
@@ -63,6 +55,7 @@ export function PlanPanel({
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
   const setPage = useWorkspace((s) => s.setPage)
   const flyTo = useWorkspace((s) => s.flyTo)
+  const is3D = useWorkspace((s) => s.is3D)
   const walkMin = useWorkspace((s) => s.walkMin)
   const setWalkMin = useWorkspace((s) => s.setWalkMin)
   const demandRatio = useWorkspace((s) => s.demandRatio)
@@ -73,8 +66,7 @@ export function PlanPanel({
   const setPlanTab = useWorkspace((s) => s.setPlanTab)
 
   const [candsOpen, setCandsOpen] = useState(false)
-  const [question, setQuestion] = useState('')
-  const [pendingAction, setPendingAction] = useState<'assess' | 'damage' | 'recover' | 'pick' | 'ask' | null>(null)
+  const [pendingAction, setPendingAction] = useState<'assess' | 'damage' | 'recover' | 'pick' | null>(null)
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
 
   const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
@@ -130,7 +122,6 @@ export function PlanPanel({
     }
   }, [planTab, recoveryTurnId])
 
-  /** Ensure a baseline assessment exists when needed and return its shelter load rows. */
   const computeBaselineIfMissing = async (): Promise<{ turn: TurnEnvelope | null; rows: AssignmentRow[] }> => {
     const existing = latestTurn(useWorkspace.getState().messages, isAssessTurn)
     const parsed = parsePromptConditions(existing?.user_text)
@@ -151,23 +142,27 @@ export function PlanPanel({
     return { turn: baseTurn, rows }
   }
 
+  const focusShelter = (target: ShelterRecord) => {
+    flyTo(target.lon, target.lat, target.shelter_id, 14.4, is3D ? { pitch: 52, bearing: -22, duration: 900 } : undefined)
+  }
+
   const pickMostLoaded = async () => {
     if (!shelters.length || demoRunning || running) return
     if (resultRows.length > 0 || !ready) {
       const target = pickMostLoadedShelter(shelters, resultRows)
       if (!target) return
       setStressedShelterIds([target.shelter_id])
-      flyTo(target.lon, target.lat, target.shelter_id, 14)
+      focusShelter(target)
       return
     }
     setPendingAction('pick')
-    setBusyLabel('正在识别最高负载场所…')
+    setBusyLabel('正在识别高负载场所…')
     try {
       const { rows } = await computeBaselineIfMissing()
       const target = pickMostLoadedShelter(shelters, rows)
       if (!target) return
       setStressedShelterIds([target.shelter_id])
-      flyTo(target.lon, target.lat, target.shelter_id, 14)
+      focusShelter(target)
     } finally {
       setBusyLabel(null)
     }
@@ -197,7 +192,7 @@ export function PlanPanel({
         if (!target) return
         damagedIds = [target.shelter_id]
         setStressedShelterIds(damagedIds)
-        flyTo(target.lon, target.lat, target.shelter_id, 14)
+        focusShelter(target)
       }
 
       setBusyLabel('正在模拟受灾影响…')
@@ -219,7 +214,7 @@ export function PlanPanel({
         if (!target) return
         damagedIds = [target.shelter_id]
         setStressedShelterIds(damagedIds)
-        flyTo(target.lon, target.lat, target.shelter_id, 14)
+        focusShelter(target)
       }
 
       const nextCandidates = pickCandidates(shelters, damagedIds)
@@ -241,25 +236,10 @@ export function PlanPanel({
     }
   }
 
-  const ask = async (text: string) => {
-    const t = text.trim()
-    if (!t || disabled) return
-    setPendingAction('ask')
-    setQuestion('')
-    await onRun(t)
-  }
-
   const disabled = !ready || running || demoRunning
-  const showReply = lastTurn && (
-    pendingAction === 'ask'
-    || lastTurn.status === 'NEEDS_CLARIFICATION'
-    || lastTurn.status === 'FAILED'
-  )
-
-  const examples = useMemo(() => [
-    `${walkMin} 分钟能覆盖多少居民？`,
-    '解释刚才的结果',
-  ], [walkMin])
+  const notice = pendingAction !== null ? turnNotice(lastTurn, shelterById) : null
+  const ratioPct = Math.round(demandRatio * 100)
+  const sliderFillPct = ((ratioPct - 10) / 30) * 100
 
   const renderDamagePicker = () => (
     <div className="dx-field">
@@ -300,7 +280,7 @@ export function PlanPanel({
         </ul>
       ) : (
         <p className="dx-picker-empty">
-          在地图上点选场所，或直接运行自动选取最高负载点。
+          在地图点选停用场所，或直接运行自动选取最高负载点。
         </p>
       )}
     </div>
@@ -308,30 +288,37 @@ export function PlanPanel({
 
   return (
     <aside className="dx-panel" aria-label="规划工作台">
-      <div className="dx-fn-tabs" role="tablist" aria-label="规划功能">
-        {TABS.map((t) => {
-          const active = planTab === t.id
-          const hasDone = (t.id === 'assess' && Boolean(assessTurn))
-            || (t.id === 'damage' && Boolean(stressTurn))
-            || (t.id === 'recover' && Boolean(recoveryTurn))
-          return (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`dx-fn-tab ${active ? 'active' : ''}`}
-              disabled={demoRunning}
-              onClick={() => setPlanTab(t.id)}
-            >
-              <span>{t.label}</span>
-              {hasDone && <i className={`dx-fn-dot tone-${t.id}`} aria-hidden="true" />}
-            </button>
-          )
-        })}
+      <div className="dx-fn-tabs-wrap">
+        <div className="dx-fn-tabs" role="tablist" aria-label="规划功能">
+          {TABS.map((t) => {
+            const active = planTab === t.id
+            const hasDone = (t.id === 'assess' && Boolean(assessTurn))
+              || (t.id === 'damage' && Boolean(stressTurn))
+              || (t.id === 'recover' && Boolean(recoveryTurn))
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={`dx-fn-tab ${active ? 'active' : ''}`}
+                disabled={demoRunning}
+                onClick={() => setPlanTab(t.id)}
+              >
+                <span>{t.label}</span>
+                {hasDone && <i className={`dx-fn-dot tone-${t.id}`} aria-hidden="true" />}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
-      {sessionError && <div className="dx-alert">{sessionError}</div>}
+      {sessionError && (
+        <div className="dx-alert">
+          <AlertCircle size={14} />
+          <span>{sessionError}</span>
+        </div>
+      )}
 
       <div className="dx-fn-body" role="tabpanel">
         {planTab === 'assess' && (
@@ -361,15 +348,16 @@ export function PlanPanel({
             <div className="dx-field">
               <div className="dx-field-head">
                 <span>需求比例</span>
-                <b className="num">{Math.round(demandRatio * 100)}%</b>
+                <b className="num">{ratioPct}%</b>
               </div>
               <input
                 type="range"
                 className="dx-range"
+                style={{ '--dx-fill': `${sliderFillPct}%` } as React.CSSProperties}
                 min={10}
                 max={40}
                 step={5}
-                value={Math.round(demandRatio * 100)}
+                value={ratioPct}
                 aria-label="需求比例"
                 disabled={demoRunning}
                 onChange={(e) => setDemandRatio(Number(e.target.value) / 100)}
@@ -384,17 +372,17 @@ export function PlanPanel({
 
             <button
               type="button"
-              className={`dx-btn primary ${running && pendingAction === 'assess' ? 'is-busy' : ''}`}
+              className={`dx-btn primary tone-assess ${running && pendingAction === 'assess' ? 'is-busy' : ''}`}
               disabled={disabled}
               onClick={() => void runAssess()}
             >
               {running && pendingAction === 'assess'
-                ? <><LoaderCircle size={14} className="spin" /> {busyLabel ?? '计算中…'}</>
+                ? <><LoaderCircle size={15} className="spin" /> {busyLabel ?? '计算中…'}</>
                 : assessTurn ? '重新评估' : '开始评估'}
             </button>
 
             {assessTurn && assessServed !== null && (
-              <div className="dx-kpi-line">
+              <div className="dx-kpi-line is-assess">
                 <b className="num">{pct(assessCoverage)}</b>
                 <span>
                   已服务 <em className="num">{intFmt.format(assessServed)}</em> 人 · {assessWalk}分/{Math.round(assessRatio * 100)}%
@@ -411,12 +399,12 @@ export function PlanPanel({
 
             <button
               type="button"
-              className={`dx-btn primary ${running && pendingAction === 'damage' ? 'is-busy' : ''}`}
+              className={`dx-btn primary tone-damage ${running && pendingAction === 'damage' ? 'is-busy' : ''}`}
               disabled={disabled || !shelters.length}
               onClick={() => void runStress()}
             >
               {running && pendingAction === 'damage'
-                ? <><LoaderCircle size={14} className="spin" /> {busyLabel ?? '模拟中…'}</>
+                ? <><LoaderCircle size={15} className="spin" /> {busyLabel ?? '模拟中…'}</>
                 : '开始受灾模拟'}
             </button>
 
@@ -491,12 +479,12 @@ export function PlanPanel({
 
             <button
               type="button"
-              className={`dx-btn primary ${running && pendingAction === 'recover' ? 'is-busy' : ''}`}
+              className={`dx-btn primary tone-recover ${running && pendingAction === 'recover' ? 'is-busy' : ''}`}
               disabled={disabled || !shelters.length}
               onClick={() => void runRecovery()}
             >
               {running && pendingAction === 'recover'
-                ? <><LoaderCircle size={14} className="spin" /> {busyLabel ?? '正在生成方案…'}</>
+                ? <><LoaderCircle size={15} className="spin" /> {busyLabel ?? '正在生成方案…'}</>
                 : '生成恢复方案'}
             </button>
 
@@ -518,39 +506,13 @@ export function PlanPanel({
             )}
           </div>
         )}
-      </div>
 
-      <div className="dx-ask">
-        {showReply && lastTurn && (
-          <div className={`dx-reply tone-${lastTurn.status.toLowerCase()}`}>
-            <MessageSquareText size={14} />
-            <p>{replySummary(lastTurn, shelterById)}</p>
+        {(notice || localError) && (
+          <div className={`dx-inline-notice ${lastTurn?.status === 'FAILED' || localError ? 'is-error' : ''}`}>
+            <AlertCircle size={14} />
+            <p>{localError ?? notice}</p>
           </div>
         )}
-        {localError && <div className="dx-alert small">{localError}</div>}
-        <div className="dx-examples">
-          {examples.map((e) => (
-            <button key={e} type="button" disabled={disabled} onClick={() => void ask(e)}>{e}</button>
-          ))}
-        </div>
-        <form
-          className="dx-ask-form"
-          onSubmit={(ev) => {
-            ev.preventDefault()
-            void ask(question)
-          }}
-        >
-          <input
-            value={question}
-            onChange={(e) => setQuestion(e.target.value)}
-            placeholder="用一句话提问…"
-            aria-label="用一句话提问"
-            disabled={!ready || demoRunning}
-          />
-          <button type="submit" disabled={disabled || !question.trim()} aria-label="发送">
-            {running && pendingAction === 'ask' ? <LoaderCircle size={14} className="spin" /> : <Send size={14} />}
-          </button>
-        </form>
       </div>
     </aside>
   )
