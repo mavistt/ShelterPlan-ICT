@@ -22,7 +22,7 @@ import {
 import { api } from '../api/client'
 import type { AssignmentRow, CompositeStage, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 import { useWorkspace } from '../state/workspace'
-import { intFmt, isRecoveryTurn, num, stripOptionPrefix } from '../utils/plan'
+import { intFmt, isRecoveryTurn, num, parseOptionTier, parseOptionTierNum, stripOptionPrefix } from '../utils/plan'
 
 export type EvidenceDrawerProps = {
   region: RegionMetadata
@@ -57,6 +57,7 @@ type ShelterLoadItem = {
   load: number
   capacity: number
   addedCapacity: number
+  tierLabel: string | null
   utilizationPct: number
   damaged: boolean
   expanded: boolean
@@ -304,6 +305,17 @@ export function cleanNumericNoise(text: string): string {
   })
 }
 
+export function parseAnyOptionTier(rawId: string): string | null {
+  const known = parseOptionTier(rawId)
+  if (known) return known
+  const match = rawId.trim().match(/_(?:T|TIER)(\d+)$/i)
+  if (!match) return null
+  const n = Number(match[1])
+  if (n === 3) return 'Ⅲ档'
+  if (Number.isFinite(n) && n > 0) return `${n}档`
+  return null
+}
+
 export function formatShelterName(rawId: string, shelterMap: Map<string, ShelterRecord>): string {
   const cleanId = stripOptionPrefix(rawId.trim())
   const direct = shelterMap.get(cleanId) ?? shelterMap.get(cleanId.toLowerCase())
@@ -314,13 +326,22 @@ export function formatShelterName(rawId: string, shelterMap: Map<string, Shelter
   return cleanId
 }
 
+export function formatOptionLabel(rawId: string, shelterMap: Map<string, ShelterRecord>): string {
+  const name = formatShelterName(rawId, shelterMap)
+  const tier = parseAnyOptionTier(rawId)
+  return tier ? `${name} · ${tier}` : name
+}
+
 export function humanizeAuditText(
   text: string,
   shelterMap: Map<string, ShelterRecord>,
   region: RegionMetadata,
 ): string {
   let out = text
-  out = out.replace(/(?:RECOVERY_|OPT_)?zs_[a-f0-9]{6,12}/gi, (match) => `「${formatShelterName(match, shelterMap)}」`)
+  out = out.replace(
+    /(?:RECOVERY_|OPT_)?zs_[a-f0-9]{6,12}(?:_(?:T|TIER)\d+)?/gi,
+    (match) => `「${formatOptionLabel(match, shelterMap)}」`,
+  )
   out = out.replace(/\b(?:shiqi|east_district|xiaolan)__d_(\d+)_(\d+)\b/gi, (_, r: string, c: string) => `网格 #${r}-${c}`)
   out = out.replace(/\bshelterplan_module_a_v([\d.]+)-demo__([a-z_]+)\b/gi, (_, ver: string, reg: string) => {
     const town = reg === region.region_id ? region.town : (REGION_LABELS[reg] ?? reg)
@@ -442,8 +463,15 @@ function normalizeCheckItem(
     const disabled = Array.isArray(sc.disabled_shelter_ids)
       ? sc.disabled_shelter_ids.map((id) => `「${formatShelterName(String(id), shelterMap)}」`)
       : []
-    if (disabled.length) parts.push(`停用 ${disabled.join('、')}`)
-    else parts.push('全部场所开放')
+    if (disabled.length === 1) {
+      parts.push(`停用 ${disabled[0]}`)
+    } else if (disabled.length === 2) {
+      parts.push(`停用 2 处（${disabled[0]}、${disabled[1]}）`)
+    } else if (disabled.length >= 3) {
+      parts.push(`停用 ${disabled.length} 处（${disabled.slice(0, 2).join('、')} 等）`)
+    } else {
+      parts.push('全部场所开放')
+    }
     detail = `${parts.join(' · ')}，输入与回传参数零漂移。`
     metricBadge = passed === false ? '参数漂移' : '零漂移'
   } else if (upperCode === 'RESULT_BINDING_MISMATCH') {
@@ -464,9 +492,15 @@ function normalizeCheckItem(
     const list = Array.isArray(observed)
       ? observed.map((id) => `「${formatShelterName(String(id), shelterMap)}」`)
       : []
-    detail = list.length
-      ? `受灾停用场所 ${list.join('、')} 保持 0 容量隔离，状态未丢失。`
-      : '受灾停用场所清单完整传递，状态未丢失。'
+    if (list.length === 1) {
+      detail = `受灾停用场所 ${list[0]} 保持 0 容量隔离，状态未丢失。`
+    } else if (list.length >= 2 && list.length <= 3) {
+      detail = `${list.length} 处受灾停用场所 ${list.join('、')} 均保持 0 容量隔离，状态未丢失。`
+    } else if (list.length > 3) {
+      detail = `共 ${list.length} 处受灾停用场所（${list.slice(0, 3).join('、')} 等）均保持 0 容量隔离，状态未丢失。`
+    } else {
+      detail = '受灾停用场所清单完整传递，状态未丢失。'
+    }
     metricBadge = list.length ? `锁定 ${list.length} 处` : '已隔离'
   } else if (upperCode === 'INVALID_RECOVERY_OPTIONS') {
     const obsNum = num(observed)
@@ -516,14 +550,14 @@ function normalizeCheckItem(
       if (timeMin !== null) metricBadge = `${formatCleanNumber(timeMin, { maxDecimals: 1 })} 分钟`
     }
   } else if (upperCode === 'OPTION_IDS' || upperCode === 'COMBINATION_POLICY') {
-    const list = Array.isArray(observed)
-      ? observed.map((id) => `「${formatShelterName(String(id), shelterMap)}」`)
-      : []
+    const rawList = Array.isArray(observed) ? observed.map((id) => String(id)) : []
+    const list = rawList.map((id) => `「${formatOptionLabel(id, shelterMap)}」`)
+    const hasTier = rawList.some((id) => parseAnyOptionTier(id) !== null)
     if (list.length) {
       detail = upperCode === 'OPTION_IDS'
-        ? `选中扩容场所 ${list.join('、')} 均在合法候选项清单内且无重复。`
-        : `选中组合 ${list.join('、')} 满足互斥与叠加策略约束。`
-      metricBadge = `${list.length} 处扩容`
+        ? `选中扩容方案 ${list.join('、')} 均在合法候选项清单内且无重复。`
+        : `选中组合 ${list.join('、')} 满足同点位分档互斥与叠加策略约束。`
+      metricBadge = hasTier ? `${list.length} 项方案` : `${list.length} 处扩容`
     }
   } else if (upperCode === 'OPTION_ELIGIBILITY') {
     const count = Array.isArray(observed) ? observed.length : 0
@@ -797,43 +831,112 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
       .filter((g) => g.items.length > 0)
   }, [visibleChecks])
 
-  // Damaged & expanded shelter sets for the 场所负荷 tab
+  // Authoritative damaged shelter set bound to the audited turn (never polluted by unsaved map picks)
   const damagedIdSet = useMemo(() => {
-    const set = new Set<string>()
-    for (const id of recoveryPlan?.damagedIds ?? []) set.add(stripOptionPrefix(id))
-    for (const id of stressedShelterIds) set.add(stripOptionPrefix(id))
+    const fromTurn = new Set<string>()
     for (const chk of compositeRawChecks) {
-      if (String(chk.check_id ?? '').toUpperCase() === 'DAMAGE_STATE_LOST' && Array.isArray(chk.observed)) {
-        for (const id of chk.observed) set.add(stripOptionPrefix(String(id)))
+      const cid = String(chk.check_id ?? '').toUpperCase()
+      if (cid === 'DAMAGE_STATE_LOST' && Array.isArray(chk.observed)) {
+        for (const id of chk.observed) fromTurn.add(stripOptionPrefix(String(id)))
+      } else if (cid === 'PARAMETER_DRIFT' && chk.observed && typeof chk.observed === 'object') {
+        const sc = chk.observed as Record<string, unknown>
+        if (Array.isArray(sc.disabled_shelter_ids)) {
+          for (const id of sc.disabled_shelter_ids) fromTurn.add(stripOptionPrefix(String(id)))
+        }
       }
     }
+    if (fromTurn.size > 0) return fromTurn
     if (matchedTurn?.user_text) {
       const m = matchedTurn.user_text.match(/停用场所\s*([^。，；]+)/)
       if (m) {
-        for (const id of m[1].match(/zs_[a-f0-9]{6,12}/gi) ?? []) set.add(id)
+        for (const id of m[1].match(/zs_[a-f0-9]{6,12}/gi) ?? []) fromTurn.add(id)
       }
     }
-    return set
-  }, [compositeRawChecks, matchedTurn?.user_text, recoveryPlan?.damagedIds, stressedShelterIds])
+    if (fromTurn.size > 0) return fromTurn
+    const fallback = new Set<string>()
+    if (matchedTurn && isRecoveryTurn(matchedTurn)) {
+      for (const id of recoveryPlan?.damagedIds ?? []) fallback.add(stripOptionPrefix(id))
+    }
+    if (fallback.size === 0 && (matchedTurn?.task_type === 'stress_test' || matchedTurn?.intent === 'stress_test')) {
+      for (const id of stressedShelterIds) fallback.add(stripOptionPrefix(id))
+    }
+    return fallback
+  }, [compositeRawChecks, matchedTurn, recoveryPlan?.damagedIds, stressedShelterIds])
 
-  const expandedIdSet = useMemo(() => {
-    const set = new Set<string>()
+  const selectedOptionIds = useMemo(() => {
     const comp = matchedTurn?.composite?.comparison
-    for (const id of comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []) {
-      set.add(stripOptionPrefix(id))
-    }
-    return set
-  }, [matchedTurn?.composite?.comparison])
+    const fromComp = comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []
+    if (fromComp.length > 0) return fromComp
+    const recoveryStage = matchedTurn?.composite?.stages?.find((st) => st.stage_id === 'recovery')
+    const fromStage = recoveryStage?.metrics?.selected_option_ids
+    return Array.isArray(fromStage) ? fromStage.map((id) => String(id)) : []
+  }, [matchedTurn?.composite?.comparison, matchedTurn?.composite?.stages])
 
-  const addedCapByShelter = useMemo(() => {
-    const map = new Map<string, number>()
-    for (const cand of recoveryPlan?.candidates ?? []) {
-      if (expandedIdSet.has(cand.shelterId)) {
-        map.set(cand.shelterId, (map.get(cand.shelterId) ?? 0) + cand.capacity)
+  const expandedByShelter = useMemo(() => {
+    const map = new Map<string, { addedCapacity: number; tierLabels: string[]; optionIds: string[] }>()
+    const compAny = matchedTurn?.composite?.comparison as Record<string, unknown> | null | undefined
+    const recAny = matchedTurn?.composite?.comparison?.recovered as Record<string, unknown> | undefined
+    const rawAuthOptions = Array.isArray(compAny?.selected_options)
+      ? compAny.selected_options
+      : Array.isArray(recAny?.selected_options)
+        ? recAny.selected_options
+        : []
+    const authOptions = rawAuthOptions.filter(
+      (item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'),
+    )
+
+    if (authOptions.length > 0) {
+      for (const opt of authOptions) {
+        const optId = String(opt.option_id ?? '')
+        const sid = typeof opt.shelter_id === 'string' && opt.shelter_id
+          ? stripOptionPrefix(opt.shelter_id)
+          : stripOptionPrefix(optId)
+        if (!sid) continue
+        const delta = num(opt.delta_capacity_persons) ?? 0
+        const tierLabel = parseAnyOptionTier(optId)
+        const prev = map.get(sid) ?? { addedCapacity: 0, tierLabels: [], optionIds: [] }
+        prev.addedCapacity += delta
+        if (tierLabel && !prev.tierLabels.includes(tierLabel)) prev.tierLabels.push(tierLabel)
+        if (optId) prev.optionIds.push(optId)
+        map.set(sid, prev)
       }
+      return map
+    }
+
+    const candidates = recoveryPlan?.candidates ?? []
+    const usedCandidateIdx = new Set<number>()
+    for (const optId of selectedOptionIds) {
+      const sid = stripOptionPrefix(optId)
+      if (!sid) continue
+      const optTierNum = parseOptionTierNum(optId)
+      const optTierLabel = parseAnyOptionTier(optId)
+      let matchIdx = candidates.findIndex(
+        (c, idx) => !usedCandidateIdx.has(idx) && c.optionId && c.optionId.toLowerCase() === optId.toLowerCase(),
+      )
+      if (matchIdx < 0 && optTierNum !== null) {
+        matchIdx = candidates.findIndex(
+          (c, idx) => !usedCandidateIdx.has(idx) && c.shelterId === sid && c.tier === optTierNum,
+        )
+      }
+      if (matchIdx < 0 && optTierLabel !== null) {
+        matchIdx = candidates.findIndex(
+          (c, idx) => !usedCandidateIdx.has(idx) && c.shelterId === sid && c.tierLabel === optTierLabel,
+        )
+      }
+      if (matchIdx < 0) {
+        matchIdx = candidates.findIndex((c, idx) => !usedCandidateIdx.has(idx) && c.shelterId === sid)
+      }
+      const matched = matchIdx >= 0 ? candidates[matchIdx] : undefined
+      if (matchIdx >= 0) usedCandidateIdx.add(matchIdx)
+      const prev = map.get(sid) ?? { addedCapacity: 0, tierLabels: [], optionIds: [] }
+      if (matched) prev.addedCapacity += matched.capacity
+      const label = matched?.tierLabel ?? optTierLabel
+      if (label && !prev.tierLabels.includes(label)) prev.tierLabels.push(label)
+      prev.optionIds.push(optId)
+      map.set(sid, prev)
     }
     return map
-  }, [expandedIdSet, recoveryPlan?.candidates])
+  }, [matchedTurn?.composite?.comparison, recoveryPlan?.candidates, selectedOptionIds])
 
   const loadItems = useMemo<ShelterLoadItem[]>(() => {
     const rows: Array<{ shelter_id: string; load?: number; utilization?: number; capacity?: number }> = []
@@ -863,9 +966,15 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
     const mapped = rows.map((row): ShelterLoadItem => {
       const s = shelterMap.get(row.shelter_id)
       const damaged = damagedIdSet.has(row.shelter_id)
-      const expanded = expandedIdSet.has(row.shelter_id)
-      const addedCapacity = addedCapByShelter.get(row.shelter_id) ?? 0
+      const expInfo = expandedByShelter.get(row.shelter_id)
+      const expanded = Boolean(expInfo)
       const baseCap = row.capacity ?? s?.capacity ?? 0
+      let addedCapacity = expInfo?.addedCapacity ?? 0
+      // If selected via NL/session reload without local recoveryPlan candidates, infer added cap cleanly from live load/utilization
+      if (expanded && addedCapacity === 0 && row.load && row.utilization && row.utilization > 0.01) {
+        const inferredCap = Math.round(row.load / row.utilization)
+        if (inferredCap > baseCap + 1) addedCapacity = inferredCap - baseCap
+      }
       const effectiveCap = damaged ? 0 : (row.capacity ?? (baseCap + addedCapacity))
       const load = row.load ?? (row.utilization !== undefined && effectiveCap > 0 ? row.utilization * effectiveCap : 0)
       const utilizationPct = damaged
@@ -875,6 +984,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
           : effectiveCap > 0
             ? (load / effectiveCap) * 100
             : 0
+      const tierLabel = expInfo?.tierLabels.length ? expInfo.tierLabels.join('+') : null
       return {
         shelterId: row.shelter_id,
         name: s?.name ?? row.shelter_id,
@@ -882,6 +992,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
         load,
         capacity: damaged ? baseCap : effectiveCap,
         addedCapacity,
+        tierLabel,
         utilizationPct,
         damaged,
         expanded,
@@ -890,26 +1001,43 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
       }
     })
 
-    // Pin damaged shelters first, then rank by utilization descending, prioritizing expanded shelters on ties
+    // Pin damaged shelters first (largest original capacity first), then rank active shelters by utilization descending, prioritizing expanded shelters on ties
     return mapped.sort((a, b) => {
       if (a.damaged !== b.damaged) return a.damaged ? -1 : 1
+      if (a.damaged && b.damaged) return b.capacity - a.capacity
       const utilDiff = Math.round(b.utilizationPct) - Math.round(a.utilizationPct)
       if (utilDiff !== 0) return utilDiff
       if (a.expanded !== b.expanded) return a.expanded ? -1 : 1
       return b.load - a.load
     })
-  }, [addedCapByShelter, damagedIdSet, expandedIdSet, resultRows, shelterLoadsQuery.data?.items, shelterMap])
+  }, [damagedIdSet, expandedByShelter, resultRows, shelterLoadsQuery.data?.items, shelterMap])
 
   const loadSummary = useMemo(() => {
     let full = 0
     let high = 0
+    let damaged = 0
+    let expanded = 0
     for (const item of loadItems) {
-      if (item.damaged) continue
+      if (item.damaged) {
+        damaged += 1
+        continue
+      }
+      if (item.expanded) expanded += 1
       if (item.utilizationPct >= 99.5) full += 1
       else if (item.utilizationPct >= 80) high += 1
     }
-    return { total: loadItems.length, full, high }
+    return { total: loadItems.length, full, high, damaged, expanded }
   }, [loadItems])
+
+  const damagedNames = useMemo(
+    () => Array.from(damagedIdSet).map((id) => formatShelterName(id, shelterMap)),
+    [damagedIdSet, shelterMap],
+  )
+
+  const selectedOptionLabels = useMemo(
+    () => selectedOptionIds.map((id) => formatOptionLabel(id, shelterMap)),
+    [selectedOptionIds, shelterMap],
+  )
 
   // Execution trace: composite 6-stage pipeline + granular S01..S12 trace + optional tool_trace
   const compositeStages: CompositeStage[] = matchedTurn?.composite?.stages ?? []
@@ -1237,6 +1365,16 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
 
                 <div className="ev-meta-row">
                   {solverOptimal && <span className="ev-meta-chip">HiGHS 全局最优</span>}
+                  {damagedIdSet.size > 0 && (
+                    <span className="ev-meta-chip is-damage num" title={damagedNames.join('、')}>
+                      {damagedIdSet.size} 处受灾停用
+                    </span>
+                  )}
+                  {selectedOptionIds.length > 0 && (
+                    <span className="ev-meta-chip is-recovery num" title={selectedOptionLabels.join('、')}>
+                      {selectedOptionIds.length} 项扩容
+                    </span>
+                  )}
                   {budgetUnits !== null && (
                     <span className="ev-meta-chip num">
                       预算 {totalCost !== null ? `${formatCleanNumber(totalCost)} / ${formatCleanNumber(budgetUnits)}` : formatCleanNumber(budgetUnits)} 单位
@@ -1442,7 +1580,15 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
                     <>
                       <div className="ev-loads-summary">
                         <span>
-                          共 <strong className="num">{loadSummary.total}</strong> 处场所 · 满载 <strong className="num">{loadSummary.full}</strong> 处 · 高负荷 <strong className="num">{loadSummary.high}</strong> 处
+                          {loadSummary.damaged > 0 || loadSummary.expanded > 0 ? (
+                            <>
+                              共 <strong className="num">{loadSummary.total}</strong> 处 · 停用 <strong className="num">{loadSummary.damaged}</strong> 处 · 扩容 <strong className="num">{loadSummary.expanded}</strong> 处 · 满载 <strong className="num">{loadSummary.full}</strong> 处
+                            </>
+                          ) : (
+                            <>
+                              共 <strong className="num">{loadSummary.total}</strong> 处场所 · 满载 <strong className="num">{loadSummary.full}</strong> 处 · 高负荷 <strong className="num">{loadSummary.high}</strong> 处
+                            </>
+                          )}
                         </span>
                         <span className="ev-loads-hint">
                           <MapPin size={11} /> 点击定位地图
@@ -1480,8 +1626,10 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
                                   <span className="ev-load-name">{item.name}</span>
                                   {item.damaged && <span className="ev-role-badge is-damaged">受灾停用</span>}
                                   {item.expanded && (
-                                    <span className="ev-role-badge is-expanded">
-                                      {item.addedCapacity > 0 ? `扩容 +${intFmt.format(item.addedCapacity)}` : '扩容启用'}
+                                    <span className={`ev-role-badge is-expanded ${item.tierLabel?.includes('Ⅱ') ? 'is-tier2' : ''}`}>
+                                      {item.tierLabel
+                                        ? (item.addedCapacity > 0 ? `${item.tierLabel} · +${intFmt.format(item.addedCapacity)}` : `${item.tierLabel}扩容`)
+                                        : (item.addedCapacity > 0 ? `扩容 +${intFmt.format(item.addedCapacity)}` : '扩容启用')}
                                     </span>
                                   )}
                                 </div>
@@ -1584,7 +1732,22 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
                                   </span>
                                 </div>
                               </div>
-                              <p className="ev-step-sub">{meta.desc}</p>
+                              <p className="ev-step-sub">
+                                {stage.stage_id === 'damage' && damagedNames.length > 0
+                                  ? damagedNames.length === 1
+                                    ? `停用「${damagedNames[0]}」后的全区避难重分配推演`
+                                    : `同时停用 ${damagedNames.length} 处受灾场所（${damagedNames.slice(0, 2).map((n) => `「${n}」`).join('、')}${damagedNames.length > 2 ? ' 等' : ''}）后的全区重分配推演`
+                                  : meta.desc}
+                              </p>
+                              {stage.stage_id === 'recovery' && selectedOptionLabels.length > 0 && (
+                                <div className="ev-opt-tags" aria-label="选定扩容方案">
+                                  {selectedOptionLabels.map((label, optIdx) => (
+                                    <span key={`${label}-${optIdx}`} className={`ev-opt-tag ${label.includes('Ⅱ档') ? 'is-tier2' : ''}`}>
+                                      {label}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
                               {skills.length > 0 && (
                                 <div className="ev-skill-tags">
                                   {skills.map((sid) => (

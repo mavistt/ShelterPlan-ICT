@@ -449,6 +449,16 @@
   white-space: nowrap;
 }
 
+.ev-meta-chip.is-damage {
+  background: rgba(217, 71, 43, 0.11);
+  color: var(--dx-vermilion-deep, #BD361D);
+}
+
+.ev-meta-chip.is-recovery {
+  background: rgba(14, 122, 101, 0.11);
+  color: var(--dx-pine-deep, #0A5E4D);
+}
+
 .ev-meta-chip.is-mono {
   margin-left: auto;
   font-family: ui-monospace, 'SFMono-Regular', 'Cascadia Code', Consolas, monospace;
@@ -934,8 +944,13 @@
 }
 
 .ev-role-badge.is-expanded {
-  background: rgba(14, 122, 101, 0.14);
+  background: rgba(14, 122, 101, 0.12);
   color: var(--dx-pine-deep, #0A5E4D);
+}
+
+.ev-role-badge.is-expanded.is-tier2 {
+  background: var(--dx-pine, #0E7A65);
+  color: #FFFFFF;
 }
 
 .ev-load-pct {
@@ -1174,6 +1189,31 @@
   flex-wrap: wrap;
   gap: 5px;
   margin-top: 3px;
+}
+
+.ev-opt-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.ev-opt-tag {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(14, 122, 101, 0.09);
+  border: 1px solid rgba(14, 122, 101, 0.18);
+  color: var(--dx-pine-deep, #0A5E4D);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ev-opt-tag.is-tier2 {
+  background: rgba(14, 122, 101, 0.16);
+  border-color: rgba(14, 122, 101, 0.30);
+  color: var(--dx-pine-deep, #0A5E4D);
+  font-weight: 700;
 }
 
 .ev-skill-tag {

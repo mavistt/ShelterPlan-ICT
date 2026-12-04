@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 import { useWorkspace } from '../state/workspace'
-import { EvidenceDrawer, cleanNumericNoise, formatCleanNumber } from './EvidenceDrawer'
+import { EvidenceDrawer, cleanNumericNoise, formatCleanNumber, formatOptionLabel, humanizeAuditText } from './EvidenceDrawer'
 
 const mockRegion: RegionMetadata = {
   region_id: 'shiqi',
@@ -377,5 +377,160 @@ describe('EvidenceDrawer (visionOS Deterministic Audit Sheet)', () => {
     renderDrawer({ resultId: null, resultRows: [] })
     expect(screen.getByText('尚未产生可审计的求解结果')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '关闭审计抽屉' })).toBeInTheDocument()
+  })
+
+  it('humanizes multi-shelter disabled lists and multi-tier _T1/_T2 options cleanly across all 3 tabs without double-summing tier capacity', async () => {
+    const shelterMap = new Map(mockShelters.map((s) => [s.shelter_id, s]))
+    expect(formatOptionLabel('RECOVERY_zs_9886d2ef6a_T2', shelterMap)).toBe('中山市华侨中学高中部 · Ⅱ档')
+    expect(formatOptionLabel('OPT_zs_16e73eb7d2_T1', shelterMap)).toBe('中山市石岐中心小学室内应急避护场所 · Ⅰ档')
+    expect(humanizeAuditText('选中 RECOVERY_zs_9886d2ef6a_T2 与 RECOVERY_zs_16e73eb7d2_T1', shelterMap, mockRegion)).toBe(
+      '选中 「中山市华侨中学高中部 · Ⅱ档」 与 「中山市石岐中心小学室内应急避护场所 · Ⅰ档」',
+    )
+
+    const multiDisabled = ['zs_a0d74bfdf1', 'zs_eb8b69df7b']
+    const multiTierChecks = [
+      { check_id: 'DAMAGE_STATE_LOST', passed: true, observed: multiDisabled, expected: multiDisabled },
+      {
+        check_id: 'PARAMETER_DRIFT',
+        passed: true,
+        observed: {
+          scenario_id: 'c-multi-recovered',
+          region_id: 'shiqi',
+          population_demand_ratio: 0.2,
+          max_walk_time_min: 15.0,
+          budget_units: 8.0,
+          disabled_shelter_ids: multiDisabled,
+        },
+        expected: {
+          scenario_id: 'c-multi-recovered',
+          region_id: 'shiqi',
+          population_demand_ratio: 0.2,
+          max_walk_time_min: 15.0,
+          budget_units: 8.0,
+          disabled_shelter_ids: multiDisabled,
+        },
+      },
+      { check_id: 'OPTION_IDS', passed: true, observed: ['RECOVERY_zs_9886d2ef6a_T2', 'RECOVERY_zs_16e73eb7d2_T1'], expected: 'known unique options' },
+      { check_id: 'COMBINATION_POLICY', passed: true, observed: ['RECOVERY_zs_9886d2ef6a_T2', 'RECOVERY_zs_16e73eb7d2_T1'], expected: 'standalone/stackable' },
+    ]
+    const multiTurn: TurnEnvelope = {
+      ...compositeTurn,
+      turn_id: 't-multi-tier',
+      result_id: 'res-multi-tier-9999',
+      composite: {
+        ...compositeTurn.composite!,
+        constraint_checks: multiTierChecks,
+        comparison: {
+          ...compositeTurn.composite!.comparison!,
+          budget_units: 8,
+          selected_option_ids: ['RECOVERY_zs_9886d2ef6a_T2', 'RECOVERY_zs_16e73eb7d2_T1'],
+          recovered: {
+            optimized_served_demand: 9250,
+            total_demand: 120343.36,
+            total_cost_units: 8,
+            budget_units: 8,
+            selected_option_ids: ['RECOVERY_zs_9886d2ef6a_T2', 'RECOVERY_zs_16e73eb7d2_T1'],
+          },
+        },
+      },
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ section: 'checks', offset: 0, limit: 50, total: 0, has_more: false, items: [] }), { status: 200 })))
+
+    // Two mutually-exclusive tiers (T1 +450 AND T2 +900) exist for zs_9886d2ef6a; ONLY T2 (+900) was selected!
+    useWorkspace.setState({
+      recoveryPlan: {
+        budget: 8,
+        damagedIds: multiDisabled,
+        candidates: [
+          { optionId: 'RECOVERY_zs_9886d2ef6a_T1', shelterId: 'zs_9886d2ef6a', capacity: 450, cost: 3, tier: 1, tierLabel: 'Ⅰ档', policy: 'standalone' },
+          { optionId: 'RECOVERY_zs_9886d2ef6a_T2', shelterId: 'zs_9886d2ef6a', capacity: 900, cost: 5, tier: 2, tierLabel: 'Ⅱ档', policy: 'standalone' },
+          { optionId: 'RECOVERY_zs_16e73eb7d2_T1', shelterId: 'zs_16e73eb7d2', capacity: 450, cost: 3, tier: 1, tierLabel: 'Ⅰ档', policy: 'standalone' },
+        ],
+      },
+      messages: [{ id: multiTurn.turn_id, role: 'assistant', text: '', createdAt: '2026-12-05T00:00:00Z', turn: multiTurn }],
+    })
+
+    const multiRows: AssignmentRow[] = [
+      { shelter_id: 'zs_a0d74bfdf1', load_persons: 0, utilization: 0 },
+      { shelter_id: 'zs_eb8b69df7b', load_persons: 0, utilization: 0 },
+      { shelter_id: 'zs_9886d2ef6a', load_persons: 8500, utilization: 1.0 },
+      { shelter_id: 'zs_16e73eb7d2', load_persons: 1850, utilization: 1.0 },
+    ]
+
+    renderDrawer({ resultId: multiTurn.result_id!, resultRows: multiRows })
+
+    const dialog = screen.getByRole('dialog', { name: '计算证据与 Verifier 审计' })
+    // Hero meta chips reflect 2 disabled hubs & 2 expansion options
+    expect(screen.getByText('2 处受灾停用')).toBeInTheDocument()
+    expect(screen.getByText('2 项扩容')).toBeInTheDocument()
+
+    // Checks tab shows humanized multi-shelter + multi-tier labels with zero raw _T1/_T2/zs_ leaks
+    expect(screen.getByText('锁定 2 处')).toBeInTheDocument()
+    expect(screen.getAllByText(/中山市华侨中学高中部 · Ⅱ档/).length).toBeGreaterThanOrEqual(2)
+    expect(screen.getAllByText(/中山市石岐中心小学室内应急避护场所 · Ⅰ档/).length).toBeGreaterThanOrEqual(2)
+    expect(dialog.textContent).not.toMatch(/_T[12]\b/i)
+    expect(dialog.textContent).not.toMatch(/\bzs_[a-f0-9]{6,12}\b/i)
+
+    // Loads tab: ONLY T2 (+900, NOT 450+900=1350!) is applied to zs_9886d2ef6a; 2 damaged rows pinned at top
+    fireEvent.click(screen.getByRole('tab', { name: /场所负荷/ }))
+    expect(screen.getAllByText('受灾停用')).toHaveLength(2)
+    expect(screen.getByText('Ⅱ档 · +900')).toBeInTheDocument()
+    expect(screen.getByText('Ⅰ档 · +450')).toBeInTheDocument()
+    expect(screen.getByText('8,500 / 8,500 人')).toBeInTheDocument()
+    expect(screen.queryByText(/1,350/)).not.toBeInTheDocument()
+    expect(dialog.textContent).not.toMatch(/_T[12]\b/i)
+
+    // Trace tab: multi-shelter damage description + selected tier chips under recovery stage
+    fireEvent.click(screen.getByRole('tab', { name: /执行轨迹/ }))
+    expect(screen.getByText(/同时停用 2 处受灾场所/)).toBeInTheDocument()
+    expect(screen.getByText('中山市华侨中学高中部 · Ⅱ档')).toBeInTheDocument()
+    expect(screen.getByText('中山市石岐中心小学室内应急避护场所 · Ⅰ档')).toBeInTheDocument()
+    expect(dialog.textContent).not.toMatch(/_T[12]\b/i)
+    expect(dialog.textContent).not.toMatch(/\bzs_[a-f0-9]{6,12}\b/i)
+  })
+
+  it('uses authoritative composite.comparison.selected_options even when local recoveryPlan is absent', () => {
+    const authTurn: TurnEnvelope = {
+      ...compositeTurn,
+      turn_id: 't-auth-opt',
+      result_id: 'res-auth-opt',
+      composite: {
+        ...compositeTurn.composite!,
+        constraint_checks: [
+          { check_id: 'DAMAGE_STATE_LOST', passed: true, observed: ['zs_a0d74bfdf1', 'zs_eb8b69df7b'], expected: ['zs_a0d74bfdf1', 'zs_eb8b69df7b'] },
+        ],
+        comparison: {
+          ...compositeTurn.composite!.comparison!,
+          selected_option_ids: ['RECOVERY_zs_9886d2ef6a_T2'],
+          // Authoritative MIP selected_options from Round 5 Module B/C backend
+          selected_options: [
+            {
+              option_id: 'RECOVERY_zs_9886d2ef6a_T2',
+              shelter_id: 'zs_9886d2ef6a',
+              delta_capacity_persons: 1200,
+              cost_units: 5,
+              combination_policy: 'standalone',
+            },
+          ],
+        } as TurnEnvelope['composite'] extends { comparison?: infer C } ? C : never,
+      },
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ section: 'checks', offset: 0, limit: 50, total: 0, has_more: false, items: [] }), { status: 200 })))
+    useWorkspace.setState({
+      recoveryPlan: null,
+      messages: [{ id: authTurn.turn_id, role: 'assistant', text: '', createdAt: '2026-12-05T00:00:00Z', turn: authTurn }],
+    })
+    renderDrawer({
+      resultId: 'res-auth-opt',
+      resultRows: [
+        { shelter_id: 'zs_a0d74bfdf1', load_persons: 0, utilization: 0 },
+        { shelter_id: 'zs_eb8b69df7b', load_persons: 0, utilization: 0 },
+        { shelter_id: 'zs_9886d2ef6a', load_persons: 8800, utilization: 1.0 },
+      ],
+    })
+    fireEvent.click(screen.getByRole('tab', { name: /场所负荷/ }))
+    expect(screen.getByText('Ⅱ档 · +1,200')).toBeInTheDocument()
+    expect(screen.getByText('8,800 / 8,800 人')).toBeInTheDocument()
   })
 })
