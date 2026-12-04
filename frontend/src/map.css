@@ -162,6 +162,10 @@
   border-top-color: var(--mp-ochre);
 }
 
+.mp-shelter-card.tone-full {
+  border-top-color: #3A3F4A;
+}
+
 .mp-sc-topline {
   display: flex;
   align-items: center;
@@ -238,6 +242,15 @@
 
 .mp-sc-badge.tone-ochre i {
   background: var(--mp-ochre);
+}
+
+.mp-sc-badge.tone-full {
+  background: rgba(58, 63, 74, 0.11);
+  color: #2B2F38;
+}
+
+.mp-sc-badge.tone-full i {
+  background: #3A3F4A;
 }
 
 .mp-icon-close {
@@ -385,6 +398,10 @@
   background: var(--mp-ochre);
 }
 
+.mp-sc-fill.tone-full {
+  background: #3A3F4A;
+}
+
 .mp-sc-fill.tone-danger {
   background: var(--mp-vermilion);
 }
@@ -515,8 +532,20 @@
 }
 
 .mp-lg-item.is-danger-txt,
-.mp-lg-item.is-danger-txt b {
+.mp-lg-item.is-danger-txt b,
+.mp-bucket-btn.is-danger-txt,
+.mp-bucket-btn.is-danger-txt b {
   color: var(--mp-vermilion);
+}
+
+.mp-lg-item.is-zero,
+.mp-bucket-btn.is-zero {
+  color: var(--mp-ink-3);
+}
+
+.mp-lg-item.is-zero b,
+.mp-bucket-btn.is-zero b {
+  color: var(--mp-ink-3);
 }
 
 .mp-lg-item.is-pine-txt,
@@ -557,7 +586,7 @@
 }
 
 .mp-dot.is-unsolved {
-  background: #4E5563;
+  background: #7A808D;
 }
 
 .mp-dot.is-pine {
@@ -566,6 +595,10 @@
 
 .mp-dot.is-ochre {
   background: var(--mp-ochre);
+}
+
+.mp-dot.is-full {
+  background: #3A3F4A;
 }
 
 .mp-dot.is-vermilion {

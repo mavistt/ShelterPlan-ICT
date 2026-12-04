@@ -21,7 +21,7 @@ type Props = {
   expandedShelterIds?: string[]
 }
 
-type StatusBucket = 'ok' | 'amber' | 'danger' | 'unsolved'
+type StatusBucket = 'ok' | 'amber' | 'full' | 'damaged' | 'unsolved'
 
 const SHELTER_STACK_SUFFIXES = [
   'pulse',
@@ -339,10 +339,11 @@ function paintFor(layer: LayerInfo | undefined, id: string, sourceId: string) {
           'circle-color': [
             'match',
             ['get', '__status_bucket'],
-            'danger', '#D9472B',
+            'damaged', '#D9472B',
+            'full', '#3A3F4A',
             'amber', '#C28222',
             'ok', '#0F6B5A',
-            '#4E5563',
+            '#7A808D',
           ],
           'circle-stroke-color': '#FAF8F4',
           'circle-stroke-width': 2.1,
@@ -382,13 +383,15 @@ function enrichShelterFeatures(
         const capRaw = solvedCap ?? Number(feature.properties?.capacity_persons_effective ?? feature.properties?.capacity_persons ?? 100)
         const r = baseShelterRadius(capRaw)
         const util = typeof result?.utilization === 'number' ? result.utilization : null
-        const bucket: StatusBucket = isStressed || (util !== null && util >= 0.9)
-          ? 'danger'
-          : util !== null && util >= 0.5
-            ? 'amber'
-            : util !== null
-              ? 'ok'
-              : 'unsolved'
+        const bucket: StatusBucket = isStressed
+          ? 'damaged'
+          : util !== null && util >= 0.995
+            ? 'full'
+            : util !== null && util >= 0.5
+              ? 'amber'
+              : util !== null
+                ? 'ok'
+                : 'unsolved'
         const selOffset = isExpanded ? 10.8 : isStressed ? 7.6 : 4.6
         return {
           ...feature,
@@ -438,16 +441,16 @@ export function MapView({
   const fittedRegionRef = useRef<string | null>(null)
 
   const visibleBucketSet = useMemo(() => {
-    const next = new Set<StatusBucket>(['ok', 'amber', 'danger'])
+    const next = new Set<StatusBucket>(['ok', 'amber', 'full', 'damaged'])
     hiddenBuckets.forEach((b) => next.delete(b))
     return next
   }, [hiddenBuckets])
 
-  const toggleBucket = (bucket: 'ok' | 'amber' | 'danger') => {
+  const toggleBucket = (bucket: 'ok' | 'amber' | 'full' | 'damaged') => {
     setHiddenBuckets((prev) => {
       const next = new Set(prev)
       if (next.has(bucket)) next.delete(bucket)
-      else if (next.size < 2) next.add(bucket)
+      else if (next.size < 3) next.add(bucket)
       return next
     })
   }
@@ -872,20 +875,23 @@ export function MapView({
     : isExpanded
       ? { tone: 'pine' as const, label: selectedUtilPct !== null ? `恢复扩容点 · ${selectedUtilPct.toFixed(0)}%` : '恢复方案扩容点' }
       : selectedUtilPct !== null
-        ? selectedUtilPct >= 90
-          ? { tone: 'danger' as const, label: `已满载 · ${selectedUtilPct.toFixed(0)}%` }
+        ? selectedUtilPct >= 99.5
+          ? { tone: 'full' as const, label: `已满载 · ${selectedUtilPct.toFixed(0)}%` }
           : selectedUtilPct >= 50
-            ? { tone: 'ochre' as const, label: `负载较紧 · ${selectedUtilPct.toFixed(0)}%` }
+            ? { tone: 'ochre' as const, label: `负载紧张 · ${selectedUtilPct.toFixed(0)}%` }
             : { tone: 'pine' as const, label: `余量充裕 · ${selectedUtilPct.toFixed(0)}%` }
         : { tone: 'neutral' as const, label: '正常开放' }
 
   const bucketCounts = useMemo(() => {
-    const counts = { ok: 0, amber: 0, danger: 0 }
+    const counts = { ok: 0, amber: 0, full: 0, damaged: 0 }
     for (const s of shelters) {
-      const isStr = stressedSet.has(s.shelter_id)
+      if (stressedSet.has(s.shelter_id)) {
+        counts.damaged += 1
+        continue
+      }
       const u = resultByShelterId.get(s.shelter_id)?.utilization
       const util = typeof u === 'number' ? u : null
-      if (isStr || (util !== null && util >= 0.9)) counts.danger += 1
+      if (util !== null && util >= 0.995) counts.full += 1
       else if (util !== null && util >= 0.5) counts.amber += 1
       else counts.ok += 1
     }
@@ -1267,26 +1273,36 @@ export function MapView({
                 type="button"
                 className={`mp-bucket-btn ${!visibleBucketSet.has('amber') ? 'is-muted' : ''}`}
                 onClick={() => toggleBucket('amber')}
-                title="点击筛选负载较紧场所 (50%–90%)"
+                title="点击筛选负载紧张场所 (50%–99%)"
               >
                 <i className="mp-dot is-ochre" />
-                <span>较紧 <b className="num">{bucketCounts.amber}</b></span>
+                <span>紧张 <b className="num">{bucketCounts.amber}</b></span>
               </button>
               <button
                 type="button"
-                className={`mp-bucket-btn ${!visibleBucketSet.has('danger') ? 'is-muted' : ''}`}
-                onClick={() => toggleBucket('danger')}
-                title="点击筛选满载或受灾停用场所 (≥90%)"
+                className={`mp-bucket-btn ${!visibleBucketSet.has('full') ? 'is-muted' : ''}`}
+                onClick={() => toggleBucket('full')}
+                title="点击筛选满载场所 (100%)"
               >
-                <i className="mp-dot is-vermilion" />
-                <span>满载/停用 <b className="num">{bucketCounts.danger}</b></span>
+                <i className="mp-dot is-full" />
+                <span>满载 <b className="num">{bucketCounts.full}</b></span>
               </button>
-              {expandedShelterIds.length > 0 && (
-                <span className="mp-lg-item is-pine-txt" title="恢复方案选中扩容场所">
-                  <i className="mp-dot is-double-pine" />
-                  <span>扩容 <b className="num">{expandedShelterIds.length}</b></span>
-                </span>
-              )}
+              <button
+                type="button"
+                className={`mp-bucket-btn ${bucketCounts.damaged > 0 ? 'is-danger-txt' : 'is-zero'} ${!visibleBucketSet.has('damaged') ? 'is-muted' : ''}`}
+                onClick={() => toggleBucket('damaged')}
+                title="点击筛选受灾停用场所"
+              >
+                <i className="mp-dot is-stressed-ring" />
+                <span>受灾停用 <b className="num">{bucketCounts.damaged}</b></span>
+              </button>
+              <span
+                className={`mp-lg-item ${expandedShelterIds.length > 0 ? 'is-pine-txt' : 'is-zero'}`}
+                title="恢复方案选中扩容场所"
+              >
+                <i className="mp-dot is-double-pine" />
+                <span>扩容 <b className="num">{expandedShelterIds.length}</b></span>
+              </span>
             </div>
           )}
 
