@@ -1432,11 +1432,29 @@ body {
 }
 
 .dx-root .es-load-fill.mid {
-  background: #B57614;
+  background: #C28222;
 }
 
 .dx-root .es-load-fill.high {
-  background: var(--dx-vermilion);
+  background: #3A3F4A;
+}
+
+.dx-root .es-load-row b,
+.dx-root .es-block-head span {
+  font-family: 'Bahnschrift', 'DIN Alternate', 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+.dx-root .es-pager button {
+  border-radius: 2px;
+  border: 1px solid var(--dx-line-strong);
+  background: var(--dx-bg);
+  color: var(--dx-ink-2);
+}
+
+.dx-root .es-pager button:hover:not(:disabled) {
+  background: var(--dx-paper-2);
+  color: var(--dx-ink);
 }
 
 .dx-root .es-tabs button {

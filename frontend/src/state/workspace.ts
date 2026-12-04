@@ -177,6 +177,7 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   },
   setSelectedShelterId: (selectedShelterId) => set({ selectedShelterId }),
   flyTo: (lon, lat, shelterId, zoom = 14.2) => set((state) => ({
+    page: 'plan',
     selectedShelterId: shelterId ?? state.selectedShelterId,
     flyToTarget: { lon, lat, zoom, shelterId, seq: (state.flyToTarget?.seq ?? 0) + 1 },
   })),
