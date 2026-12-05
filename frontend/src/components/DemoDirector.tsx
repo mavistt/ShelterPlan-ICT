@@ -1044,7 +1044,7 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       subStage: { index: 3, total: 3, label: '恢复后', pills: TRI_STAGE_PILLS },
       caption: baseSrv !== null && dmgSrv !== null && recSrv !== null && gain !== null
         ? `灾前 ${intFmt.format(baseSrv)} → 受灾 ${intFmt.format(dmgSrv)} → 恢复 ${intFmt.format(recSrv)} 人（+${intFmt.format(gain)}）`
-        : '三态演进 · 恢复后：多点分档松绿双环扩容冠顶即时承接疏散缺口',
+        : '三态演进 · 恢复后：多点分档扩容场所即时承接疏散缺口',
       telemetry: null,
     })
     if ((await waitDwell(2500, runId, signal, [0.62, 0.84])) === 'aborted') return false
@@ -1066,7 +1066,7 @@ export function useDemoDirector(options: DemoDirectorOptions): DemoDirectorContr
       })
       patchState({
         subStage: null,
-        caption: `扩容特写：「${shortShelterName(expShelter.name, 9)}」${spotTier ? `${spotTier}松绿双环扩容` : '松绿双环扩容'}，承接周边疏散人群`,
+        caption: `扩容特写：「${shortShelterName(expShelter.name, 9)}」${spotTier ? `${spotTier}扩容` : '分档扩容'}，承接周边疏散人群`,
         telemetry: `${spotTier ? `${spotTier} · ` : '扩容 · '}${shortShelterName(expShelter.name, 8)}`,
       })
       const spot = await waitDwell(1750, runId, signal, [0.84, 1])
