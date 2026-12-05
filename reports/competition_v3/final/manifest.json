@@ -4,7 +4,7 @@
   "run_id": "v3-20261205T071359Z-ac730fbb",
   "generated_at_utc": "2026-12-05T07:41:29.355831+00:00",
   "mode": "all",
-  "commit": "cd692cae22d9df90f9f7e094ed83c02f76e658f5",
+  "commit": "052d6d54f8e829c32057d85a0884cadbe3686981",
   "baseline_remote_integration_commit": "94ae9c9c44a9275d1ceb4cd9c1d076a83463a9a1",
   "source_branch_content": "integration/composite-recovery-eval baseline + Benchmark V3 evidence exports; prior V2 evidence reused by reference",
   "scenario_count": 24,
