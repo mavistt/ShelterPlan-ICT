@@ -436,6 +436,7 @@ body {
 }
 
 .dx-fn-tabs {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 3px;
@@ -444,8 +445,23 @@ body {
   background: var(--dx-surface-well);
 }
 
+.dx-fn-thumb {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 9px;
+  background: var(--dx-surface-solid);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.10), 0 0 0 0.5px rgba(15, 23, 42, 0.04);
+  pointer-events: none;
+  z-index: 0;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+  will-change: transform, width;
+}
+
 .dx-fn-tab {
   position: relative;
+  z-index: 1;
   height: 34px;
   padding: 0 4px;
   border: 0;
@@ -469,6 +485,11 @@ body {
   background: var(--dx-surface-solid);
   color: var(--dx-ink);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.10), 0 0 0 0.5px rgba(15, 23, 42, 0.04);
+}
+
+.dx-fn-tabs.has-thumb .dx-fn-tab.active {
+  background: transparent;
+  box-shadow: none;
 }
 
 .dx-fn-dot {
@@ -615,11 +636,31 @@ body {
   display: flex;
   flex-direction: column;
   gap: 13px;
-  animation: dx-fade 180ms var(--dx-ease);
+  animation: dx-pane-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dx-tab-pane.is-greenfield-pane {
   gap: 11px;
+}
+
+.dx-base-ctx-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: none;
+}
+
+.dx-base-covered-hint {
+  margin: 0;
+  padding: 0 4px;
+  height: 18px;
+  line-height: 18px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--dx-vperm-deep);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Compact Cross-Stage Composability Context Strip */
@@ -2203,6 +2244,11 @@ body {
   to { opacity: 1; }
 }
 
+@keyframes dx-pane-in {
+  from { opacity: 0; transform: translate3d(0, 4px, 0); }
+  to { opacity: 1; transform: none; }
+}
+
 @keyframes dx-float-in {
   from { opacity: 0; transform: translateY(-6px); }
   to { opacity: 1; transform: none; }
@@ -2241,7 +2287,10 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dx-topbar, .dx-panel, .dx-kpi-strip, .dx-demo-chyron, .dx-results, .dx-popover {
+  .dx-topbar, .dx-panel, .dx-kpi-strip, .dx-demo-chyron, .dx-results, .dx-popover, .dx-tab-pane {
     animation: none !important;
+  }
+  .dx-fn-thumb {
+    transition: none !important;
   }
 }

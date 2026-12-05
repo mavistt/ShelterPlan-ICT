@@ -9,7 +9,7 @@ import { ResultsPage } from './components/ResultsPage'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
 import { AgentDock } from './components/AgentDock'
 import { DemoDirectorBar, useDemoDirector } from './components/DemoDirector'
-import { turnStage, useWorkspace, type PlanningStage, type WorkspaceMessage } from './state/workspace'
+import { isDisasterCoveredByGreenfield, turnStage, useWorkspace, type PlanningStage, type WorkspaceMessage } from './state/workspace'
 import {
   BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt,
   intFmt, isAssessTurn, isGreenfieldTurn, isOptimizeOrInterveneTurn, isRecoveryTurn, isStressTurn,
@@ -649,6 +649,46 @@ export default function App() {
     })
   }, [activeSpatialStage, greenfieldTurn, isLatestGreenfield, lastSpatialTurn, layerMap, resultRows])
 
+  const allKnownShelters = useMemo<ShelterRecord[]>(() => {
+    const seen = new Set(shelters.map((s) => s.shelter_id))
+    const extras: ShelterRecord[] = []
+    const town = region?.town ?? ''
+    const addSites = (sites?: ProposedShelterSite[] | null) => {
+      if (!Array.isArray(sites)) return
+      for (const site of sites) {
+        if (!site?.site_id || seen.has(site.site_id)) continue
+        seen.add(site.site_id)
+        const isPerm = site.facility_type === 'permanent' || /^GF_PERM_/i.test(site.site_id)
+        const cap = typeof site.capacity_persons === 'number' && Number.isFinite(site.capacity_persons) && site.capacity_persons > 0
+          ? Math.round(site.capacity_persons)
+          : (isPerm ? 5000 : 1800)
+        extras.push({
+          shelter_id: site.site_id,
+          name: site.name || (isPerm ? `拟建永久避难所${site.site_id.replace(/\D+/g, '')}` : `拟建临时避难所${site.site_id.replace(/\D+/g, '')}`),
+          address: site.nearest_community ? `${town}${site.nearest_community}周边拟建点位` : `${town}拟建避难所`,
+          community: site.nearest_community ?? (isPerm ? '拟建永久避难所' : '拟建临时避难所'),
+          capacity: cap,
+          area_sqm: null,
+          phone: null,
+          capacity_level: isPerm ? 'high' : 'medium',
+          lon: typeof site.lon === 'number' && Number.isFinite(site.lon) ? site.lon : 0,
+          lat: typeof site.lat === 'number' && Number.isFinite(site.lat) ? site.lat : 0,
+        })
+      }
+    }
+    addSites(layerMap.proposed_shelters?.sites)
+    if (Array.isArray(layerMap.proposed_shelters?.rows)) {
+      addSites(layerMap.proposed_shelters.rows as unknown as ProposedShelterSite[])
+    }
+    const gfLayer = greenfieldLayersQuery.data?.layers.find((l) => l.layer_id === 'proposed_shelters')
+    addSites(gfLayer?.sites)
+    if (Array.isArray(gfLayer?.rows)) {
+      addSites(gfLayer.rows as unknown as ProposedShelterSite[])
+    }
+    addSites(greenfieldTurn?.greenfield?.proposed_sites)
+    return extras.length ? [...shelters, ...extras] : shelters
+  }, [greenfieldLayersQuery.data?.layers, greenfieldTurn?.greenfield?.proposed_sites, layerMap.proposed_shelters, region?.town, shelters])
+
   const expandedShelterIds = useMemo(() => {
     if (activeSpatialStage !== 'recover') return []
     if (isLatestRecovery && recoveryTurn) {
@@ -827,7 +867,10 @@ export default function App() {
     const wm = ws.walkMin
     const dr = ws.demandRatio
     const budget = BUDGET_PRESETS.find((b) => b.id === ws.budgetId)?.value ?? 12
-    const baseGfId = ws.useGreenfieldBase && greenfieldTurn?.result_id ? greenfieldTurn.result_id : null
+    const effectiveUseBase = ws.greenfieldBaseManual
+      ? ws.useGreenfieldBase
+      : (Boolean(greenfieldTurn?.result_id) && !isDisasterCoveredByGreenfield(greenfieldTurn, ws.stressedShelterIds))
+    const baseGfId = effectiveUseBase && greenfieldTurn?.result_id ? greenfieldTurn.result_id : null
 
     ws.setPage('plan')
     ws.setPlanTab('recover')
@@ -852,6 +895,12 @@ export default function App() {
       useWorkspace.getState().flyTo(target.lon, target.lat, target.shelter_id, 14.5, { pitch: 52, bearing: -20, duration: 900 })
     }
 
+    const finalWs = useWorkspace.getState()
+    const finalUseBase = finalWs.greenfieldBaseManual
+      ? finalWs.useGreenfieldBase
+      : (Boolean(greenfieldTurn?.result_id) && !isDisasterCoveredByGreenfield(greenfieldTurn, damagedIds))
+    const finalBaseGfId = finalUseBase && greenfieldTurn?.result_id ? greenfieldTurn.result_id : null
+
     const candidates = pickCandidates(shelters, damagedIds, rows)
     if (!candidates.length || useWorkspace.getState().regionId !== targetRegionId) return
     useWorkspace.getState().setRecoveryPlan({
@@ -862,13 +911,13 @@ export default function App() {
       demandRatio: dr,
     })
     const rTurn = await flow.run(
-      buildRecoveryPrompt(region.town, damagedIds, budget, candidates, wm, dr, baseGfId),
+      buildRecoveryPrompt(region.town, damagedIds, budget, candidates, wm, dr, finalBaseGfId),
     )
     if (rTurn?.status === 'SUCCEEDED' && useWorkspace.getState().regionId === targetRegionId) {
       useWorkspace.getState().setSelectedShelterId(null)
       useWorkspace.getState().setPage('results')
     }
-  }, [director.active, fetchResultRows, flow, greenfieldTurn?.result_id, ready, region, resultRows, shelters])
+  }, [director.active, fetchResultRows, flow, greenfieldTurn, ready, region, resultRows, shelters])
 
   const resetSession = useCallback(() => {
     const sid = useWorkspace.getState().sessionId ?? sessionId
@@ -1039,7 +1088,7 @@ export default function App() {
         {page === 'results' && (
           <ResultsPage
             region={region}
-            shelters={shelters}
+            shelters={allKnownShelters}
             layers={resultsLayers}
             onOpenEvidence={(rid) => {
               setEvidenceResultId(rid)
@@ -1051,7 +1100,7 @@ export default function App() {
 
         <AgentDock
           region={region}
-          shelters={shelters}
+          shelters={allKnownShelters}
           ready={ready}
           submitting={flow.submitting}
           demoRunning={director.demoRunning}
@@ -1069,7 +1118,7 @@ export default function App() {
       {evidenceOpen && (
         <EvidenceDrawer
           region={region}
-          shelters={shelters}
+          shelters={allKnownShelters}
           sessionId={sessionId}
           resultId={evidenceResultId ?? activeResultId}
           resultRows={resultRows}

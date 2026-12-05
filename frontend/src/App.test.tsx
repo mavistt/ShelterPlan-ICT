@@ -3,7 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
-import { useWorkspace } from './state/workspace'
+import { isDisasterCoveredByGreenfield, useWorkspace } from './state/workspace'
+import { humanizeText } from './components/AgentCopilot'
+import { humanizeAuditText } from './components/EvidenceDrawer'
 import {
   buildDiagnoseReliefPrompt, buildGreenfieldPrompt, buildRecoveryPrompt, buildStressPrompt,
   isGreenfieldTurn, isOptimizeOrInterveneTurn,
@@ -162,6 +164,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       facilityMode: 'hybrid',
       greenfieldIncludeDamage: true,
       useGreenfieldBase: false,
+      greenfieldBaseManual: false,
       is3D: true,
       mapCamera: null,
       agentOpen: false,
@@ -1282,11 +1285,18 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     fireEvent.click(gfBtn)
 
     await waitFor(() => expect(submitted[0]).toContain('当前受灾停用场所：zs_7c10257791、zs_ba9e4c3236'))
-    expect(useWorkspace.getState().useGreenfieldBase).toBe(true)
+    // Round 11 Hazard 1 smart default: disaster-aware greenfield defaults useGreenfieldBase=false to avoid same-disaster double cover
+    expect(useWorkspace.getState().useGreenfieldBase).toBe(false)
+    expect(useWorkspace.getState().greenfieldBaseManual).toBe(false)
 
-    // Switch to 受灾模拟 tab -> 规划基底 toggle defaults to 含选址新建(+1处) and sends base_greenfield_result_id
+    // Switch to 受灾模拟 tab -> defaults to 仅现状已建; manual override to 含选址新建(+1处) reveals covered hint & sends base_greenfield_result_id
     fireEvent.click(screen.getByRole('tab', { name: '受灾模拟' }))
-    expect(screen.getByRole('group', { name: '规划基底切换' })).toHaveTextContent('含选址新建(+1处)')
+    expect(screen.getByRole('radio', { name: '仅现状已建' })).toHaveAttribute('aria-checked', 'true')
+    expect(document.querySelector('.dx-base-covered-hint')).toBeNull()
+    fireEvent.click(screen.getByRole('radio', { name: '含选址新建(+1处)' }))
+    expect(useWorkspace.getState().greenfieldBaseManual).toBe(true)
+    expect(screen.getByText('当前选址已兜底所选停用点；测抗灾请增选停用点或切「仅现状」')).toBeInTheDocument()
+
     const stressBtn = screen.getByRole('button', { name: '开始受灾模拟' })
     await waitFor(() => expect(stressBtn).not.toBeDisabled())
     fireEvent.click(stressBtn)
@@ -1329,5 +1339,112 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(gfRollback.removedCount).toBe(3)
     expect(gfRollback.survivingTurnIds).toEqual(['t-base-keep'])
     expect(useWorkspace.getState().useGreenfieldBase).toBe(false)
+    expect(useWorkspace.getState().greenfieldBaseManual).toBe(false)
+  })
+
+  it('validates Round 11 smart greenfield-base default, virtual shelter Chinese humanization, and gliding PlanPanel tab thumb', async () => {
+    // 1. isDisasterCoveredByGreenfield logic
+    const disasterGfTurn = {
+      turn_id: 't-gf-d',
+      session_id: 'session-test',
+      status: 'SUCCEEDED' as const,
+      task_type: 'greenfield_plan',
+      result_id: 'res-gf-d',
+      greenfield: {
+        facility_mode: 'hybrid' as const,
+        target_coverage_ratio: 0.9,
+        achieved_target: true,
+        max_reachable_coverage_ratio: 0.99,
+        baseline_served_demand: 7158,
+        final_served_demand: 111919,
+        added_served_demand: 104761,
+        total_demand: 120343,
+        baseline_coverage_ratio: 0.059,
+        final_coverage_ratio: 0.93,
+        weighted_walk_time_min: 8.8,
+        walk_catchment_m: 1200,
+        existing_active_count: 24,
+        existing_served_demand: 7158,
+        existing_total_capacity: 20200,
+        total_new_sites: 48,
+        permanent_count: 7,
+        temporary_count: 41,
+        permanent_unit_capacity: 5000,
+        temporary_unit_capacity: 1800,
+        permanent_unit_cost: 5,
+        temporary_unit_cost: 2,
+        new_total_capacity: 108800,
+        new_served_demand: 104761,
+        new_capacity_utilization: 0.96,
+        total_cost_units: 117,
+        all_permanent_cost_units: 175,
+        cost_saved_units: 58,
+        cost_saved_ratio: 0.33,
+        disabled_shelter_ids: ['zs_7c10257791'],
+        disabled_shelter_count: 1,
+        proposed_sites: [],
+        pareto_curve: [],
+      },
+    }
+    expect(isDisasterCoveredByGreenfield(disasterGfTurn, ['zs_7c10257791'])).toBe(true)
+    expect(isDisasterCoveredByGreenfield(disasterGfTurn, ['zs_7c10257791', 'zs_ba9e4c3236'])).toBe(false)
+    expect(isDisasterCoveredByGreenfield(disasterGfTurn, [])).toBe(false)
+    expect(isDisasterCoveredByGreenfield({ ...disasterGfTurn, greenfield: { ...disasterGfTurn.greenfield, disabled_shelter_ids: [] } }, ['zs_7c10257791'])).toBe(false)
+
+    // 2. humanizeText & humanizeAuditText resolve GF_PERM_02 / GF_TEMP_05 via map first and fallback cleanly to Chinese
+    const knownMap = new Map([
+      ['GF_PERM_02', {
+        shelter_id: 'GF_PERM_02',
+        name: '杨仙逸小学片区·拟建永久所02',
+        address: '杨仙逸片区',
+        community: '杨仙逸社区',
+        capacity: 5000,
+        area_sqm: null,
+        phone: null,
+        capacity_level: 'high',
+        lon: 113.38,
+        lat: 22.54,
+      }],
+    ])
+    expect(humanizeText('新增点位 GF_PERM_02 与 GF_TEMP_05 已承接需求', knownMap)).toBe(
+      '新增点位 「杨仙逸小学片区·拟建永久所02」 与 「拟建临时避难所05」 已承接需求',
+    )
+    expect(humanizeText('备用点 GF_PERM_02 与 GF_TEMP_05', new Map())).toBe(
+      '备用点 「拟建永久避难所02」 与 「拟建临时避难所05」',
+    )
+    expect(humanizeAuditText('核验点 GF_PERM_02 与 GF_TEMP_05 零超载', knownMap, regionMetadata)).toBe(
+      '核验点 「杨仙逸小学片区·拟建永久所02」 与 「拟建临时避难所05」 零超载',
+    )
+    expect(humanizeAuditText('核验点 GF_PERM_02 与 GF_TEMP_05 零超载', new Map(), regionMetadata)).toBe(
+      '核验点 「拟建永久避难所02」 与 「拟建临时避难所05」 零超载',
+    )
+
+    // 3. PlanPanel renders .dx-fn-thumb gliding indicator and flips effectiveUseGreenfieldBase automatically when adding an uncovered shelter
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const result = mockFetch(String(input), init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+    useWorkspace.setState({
+      sessionId: 'session-test',
+      stressedShelterIds: ['zs_7c10257791'],
+      useGreenfieldBase: false,
+      greenfieldBaseManual: false,
+      messages: [
+        { id: 't-gf-d', role: 'assistant', text: '', createdAt: '2026-12-06T00:00:00Z', turn: disasterGfTurn },
+      ],
+    })
+    renderApp()
+
+    const tabList = await screen.findByRole('tablist', { name: '规划功能' })
+    expect(tabList.querySelector('.dx-fn-thumb')).not.toBeNull()
+
+    fireEvent.click(screen.getByRole('tab', { name: '受灾模拟' }))
+    // Same disabled shelter -> auto-defaults to 仅现状已建
+    expect(screen.getByRole('radio', { name: '仅现状已建' })).toHaveAttribute('aria-checked', 'true')
+
+    // Adding a 2nd uncovered shelter automatically flips smart default to 含选址新建(+48处) without showing covered hint
+    useWorkspace.getState().setStressedShelterIds(['zs_7c10257791', 'zs_ba9e4c3236'])
+    await waitFor(() => expect(screen.getByRole('radio', { name: '含选址新建(+48处)' })).toHaveAttribute('aria-checked', 'true'))
+    expect(document.querySelector('.dx-base-covered-hint')).toBeNull()
   })
 })

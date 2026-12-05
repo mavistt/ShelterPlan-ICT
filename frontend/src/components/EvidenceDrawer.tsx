@@ -728,11 +728,21 @@ export function formatShelterName(
   for (const [id, rec] of shelterMap.entries()) {
     if (id.toLowerCase() === cleanId.toLowerCase()) return rec.name
   }
+  const gfMatch = cleanId.match(/^GF_(PERM|TEMP)_(\d+)$/i)
+  if (gfMatch) {
+    return gfMatch[1].toUpperCase() === 'PERM'
+      ? `拟建永久避难所${gfMatch[2]}`
+      : `拟建临时避难所${gfMatch[2]}`
+  }
   return cleanId
 }
 
-export function formatOptionLabel(rawId: string, shelterMap: Map<string, ShelterRecord>): string {
-  const name = formatShelterName(rawId, shelterMap)
+export function formatOptionLabel(
+  rawId: string,
+  shelterMap: Map<string, ShelterRecord>,
+  proposedSiteMap?: Map<string, ProposedShelterSite>,
+): string {
+  const name = formatShelterName(rawId, shelterMap, proposedSiteMap)
   const tier = parseAnyOptionTier(rawId)
   return tier ? `${name} · ${tier}` : name
 }
@@ -762,7 +772,11 @@ export function humanizeAuditText(
   }
   out = out.replace(
     /(?:RECOVERY_|OPT_|CAP_)?zs_[a-f0-9]{6,12}(?:_(?:T|TIER)\d+)?/gi,
-    (match) => `「${formatOptionLabel(match, shelterMap)}」`,
+    (match) => `「${formatOptionLabel(match, shelterMap, proposedSiteMap)}」`,
+  )
+  out = out.replace(
+    /(?:(?:RECOVERY|OPT|CAP)_)?GF_(?:PERM|TEMP)_\d+(?:_(?:T|TIER)\d+)?/gi,
+    (match) => `「${formatOptionLabel(match, shelterMap, proposedSiteMap)}」`,
   )
   out = out.replace(/\b(?:shiqi|east_district|xiaolan)__d_(\d+)_(\d+)\b/gi, (_, r: string, c: string) => `网格 #${r}-${c}`)
   out = out.replace(/\bshelterplan_module_a_v([\d.]+)-demo__([a-z_]+)\b/gi, (_, ver: string, reg: string) => {
@@ -1820,10 +1834,15 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
 
     const mapped = rows.map((row): ShelterLoadItem => {
       const s = shelterMap.get(row.shelter_id)
+      const gfMatch = row.shelter_id.match(/^GF_(PERM|TEMP)_(\d+)$/i)
+      const virtualType: 'permanent' | 'temporary' | null = gfMatch
+        ? (gfMatch[1].toUpperCase() === 'PERM' ? 'permanent' : 'temporary')
+        : null
       const damaged = damagedIdSet.has(row.shelter_id)
       const expInfo = expandedByShelter.get(row.shelter_id)
       const expanded = Boolean(expInfo)
-      const baseCap = row.capacity ?? s?.capacity ?? 0
+      const fallbackCap = virtualType === 'permanent' ? 5000 : virtualType === 'temporary' ? 1800 : 0
+      const baseCap = row.capacity ?? (s && s.capacity > 0 ? s.capacity : fallbackCap)
       let addedCapacity = expInfo?.addedCapacity ?? 0
       // If selected via NL/session reload without local recoveryPlan candidates, infer added cap cleanly from live load/utilization
       if (expanded && addedCapacity === 0 && row.load && row.utilization && row.utilization > 0.01) {
@@ -1842,8 +1861,8 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
       const tierLabel = expInfo?.tierLabels.length ? expInfo.tierLabels.join('+') : null
       return {
         shelterId: row.shelter_id,
-        name: s?.name ?? row.shelter_id,
-        community: s?.community ?? '',
+        name: s?.name ?? formatShelterName(row.shelter_id, shelterMap, proposedSiteMap),
+        community: s?.community ?? (virtualType === 'permanent' ? '拟建永久避难所' : virtualType === 'temporary' ? '拟建临时避难所' : ''),
         load,
         capacity: damaged ? baseCap : effectiveCap,
         addedCapacity,
@@ -1851,8 +1870,8 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
         utilizationPct,
         damaged,
         expanded,
-        virtualType: null,
-        costUnits: null,
+        virtualType,
+        costUnits: virtualType === 'permanent' ? 5 : virtualType === 'temporary' ? 2 : null,
         lon: s ? s.lon : null,
         lat: s ? s.lat : null,
       }

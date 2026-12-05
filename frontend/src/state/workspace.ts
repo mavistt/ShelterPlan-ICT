@@ -90,6 +90,14 @@ export type MapCameraTarget = {
   seq: number
 }
 
+export function isDisasterCoveredByGreenfield(
+  gfTurn: TurnEnvelope | null | undefined,
+  damagedIds: string[],
+): boolean {
+  const gfDisabled = gfTurn?.greenfield?.disabled_shelter_ids ?? []
+  return gfDisabled.length > 0 && damagedIds.length > 0 && damagedIds.every((id) => gfDisabled.includes(id))
+}
+
 export type StageSnapshot = {
   id: string
   label: string
@@ -109,6 +117,7 @@ export type StageSnapshot = {
   facilityMode: FacilityMode
   greenfieldIncludeDamage: boolean
   useGreenfieldBase: boolean
+  greenfieldBaseManual: boolean
 }
 
 export type WorkspaceState = {
@@ -128,6 +137,7 @@ export type WorkspaceState = {
   facilityMode: FacilityMode
   greenfieldIncludeDamage: boolean
   useGreenfieldBase: boolean
+  greenfieldBaseManual: boolean
   planTab: PlanTab
   resultsStage: 'auto' | PlanningStage
   historyStack: StageSnapshot[]
@@ -304,6 +314,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   facilityMode: DEFAULT_FACILITY_MODE,
   greenfieldIncludeDamage: true,
   useGreenfieldBase: false,
+  greenfieldBaseManual: false,
   planTab: 'assess',
   resultsStage: 'auto',
   historyStack: [],
@@ -343,6 +354,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       planTab: 'assess',
       greenfieldIncludeDamage: true,
       useGreenfieldBase: false,
+      greenfieldBaseManual: false,
       resultsStage: 'auto',
       historyStack: [],
     })
@@ -355,13 +367,16 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     )
     const lastSucceeded = [...messages].reverse().find((m) => isSpatialResult(m.turn))
     const lastTurn = [...messages].reverse().find((m) => m.turn)
-    const hasGreenfield = messages.some((m) => m.turn?.status === 'SUCCEEDED' && m.turn.task_type === 'greenfield_plan')
+    const lastGreenfield = [...messages].reverse().find(
+      (m) => m.turn?.status === 'SUCCEEDED' && m.turn.task_type === 'greenfield_plan',
+    )?.turn
     set({
       messages,
       activeTurnId: lastTurn?.turn?.turn_id ?? null,
       activeStatus: lastTurn?.turn?.status ?? null,
       activeResultId: lastSucceeded?.turn?.result_id ?? null,
-      useGreenfieldBase: hasGreenfield,
+      useGreenfieldBase: Boolean(lastGreenfield) && (lastGreenfield?.greenfield?.disabled_shelter_ids?.length ?? 0) === 0,
+      greenfieldBaseManual: false,
       resultsStage: 'auto',
       historyStack: [],
     })
@@ -403,7 +418,10 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         ? turn.result_id ?? state.activeResultId
         : state.activeResultId,
       resultsStage: succeededSpatial ? 'auto' : state.resultsStage,
-      useGreenfieldBase: isGreenfieldSucceeded ? true : state.useGreenfieldBase,
+      useGreenfieldBase: isGreenfieldSucceeded
+        ? (turn.greenfield?.disabled_shelter_ids?.length ?? 0) === 0
+        : state.useGreenfieldBase,
+      greenfieldBaseManual: isGreenfieldSucceeded ? false : state.greenfieldBaseManual,
       stressedShelterIds: nextStressed,
     }
   }),
@@ -416,6 +434,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     recoveryPlan: null,
     greenfieldIncludeDamage: true,
     useGreenfieldBase: false,
+    greenfieldBaseManual: false,
     resultsStage: 'auto',
     historyStack: [],
   }),
@@ -429,7 +448,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   }),
   setFacilityMode: (facilityMode) => set({ facilityMode }),
   setGreenfieldIncludeDamage: (greenfieldIncludeDamage) => set({ greenfieldIncludeDamage }),
-  setUseGreenfieldBase: (useGreenfieldBase) => set({ useGreenfieldBase }),
+  setUseGreenfieldBase: (useGreenfieldBase) => set({ useGreenfieldBase, greenfieldBaseManual: true }),
   setPlanTab: (planTab) => set({ planTab }),
   setResultsStage: (resultsStage) => set({ resultsStage }),
   pushStageSnapshot: (label, stage = null) => {
@@ -454,6 +473,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       facilityMode: state.facilityMode,
       greenfieldIncludeDamage: state.greenfieldIncludeDamage,
       useGreenfieldBase: state.useGreenfieldBase,
+      greenfieldBaseManual: state.greenfieldBaseManual,
     }
     set({
       historyStack: [...state.historyStack, snapshot].slice(-MAX_HISTORY_SNAPSHOTS),
@@ -486,6 +506,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       facilityMode: top.facilityMode,
       greenfieldIncludeDamage: top.greenfieldIncludeDamage,
       useGreenfieldBase: top.useGreenfieldBase,
+      greenfieldBaseManual: top.greenfieldBaseManual,
       selectedShelterId: null,
       historyStack: rest,
     })
@@ -575,6 +596,7 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       stressedShelterIds: stage === 'damage' ? [] : state.stressedShelterIds,
       recoveryPlan: stage === 'damage' || stage === 'recover' || !hasSurvivingRecovery ? null : state.recoveryPlan,
       useGreenfieldBase: stage === 'greenfield' ? false : state.useGreenfieldBase,
+      greenfieldBaseManual: stage === 'greenfield' ? false : state.greenfieldBaseManual,
       historyStack: prunedStack,
     })
 

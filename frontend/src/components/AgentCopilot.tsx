@@ -307,8 +307,11 @@ export function AgentCopilot({
 }
 
 export function humanizeText(text: string, shelterById: Map<string, ShelterRecord>): string {
+  const lookupShelter = (id: string): ShelterRecord | undefined => (
+    shelterById.get(id) ?? shelterById.get(id.toLowerCase()) ?? shelterById.get(id.toUpperCase())
+  )
   const resolveShelter = (id: string, tierNum?: string) => {
-    const s = shelterById.get(id.toLowerCase())
+    const s = lookupShelter(id)
     const tierTag = tierNum === '1' ? ' · Ⅰ档' : tierNum === '2' ? ' · Ⅱ档' : tierNum ? ` · ${tierNum}档` : ''
     return s ? `「${s.name}${tierTag}」` : `${id}${tierTag}`
   }
@@ -319,6 +322,18 @@ export function humanizeText(text: string, shelterById: Map<string, ShelterRecor
   out = out.replace(
     /(zs_[a-f0-9]{6,12})(?:_(?:T|TIER)(\d+))?/gi,
     (_full, id: string, tierNum?: string) => resolveShelter(id, tierNum),
+  )
+  out = out.replace(
+    /(?:(?:RECOVERY|OPT|CAP)_)?(GF_(PERM|TEMP)_(\d+))(?:_(?:T|TIER)(\d+))?/gi,
+    (_full, rawId: string, kind: string, numStr: string, tierNum?: string) => {
+      const s = lookupShelter(rawId)
+      const tierTag = tierNum === '1' ? ' · Ⅰ档' : tierNum === '2' ? ' · Ⅱ档' : tierNum ? ` · ${tierNum}档` : ''
+      if (s) return `「${s.name}${tierTag}」`
+      const fallbackName = kind.toUpperCase() === 'PERM'
+        ? `拟建永久避难所${numStr}`
+        : `拟建临时避难所${numStr}`
+      return `「${fallbackName}${tierTag}」`
+    },
   )
   out = out.replace(/CAP_\d+_([A-F0-9]{6})/gi, (code, suffix: string) => {
     const low = suffix.toLowerCase()

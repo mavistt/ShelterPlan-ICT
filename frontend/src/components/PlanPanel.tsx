@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowRight, Check, ChevronDown, Crosshair, LoaderCircle, Plus, Search, X,
 } from 'lucide-react'
 import { api } from '../api/client'
 import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 import {
-  WALK_MIN_OPTIONS, turnStage, useWorkspace, type PlanTab, type PlanningStage,
+  WALK_MIN_OPTIONS, isDisasterCoveredByGreenfield, turnStage, useWorkspace, type PlanTab, type PlanningStage,
 } from '../state/workspace'
 import { humanizeText } from './AgentCopilot'
 import {
@@ -93,6 +93,7 @@ export function PlanPanel({
   const setGreenfieldIncludeDamage = useWorkspace((s) => s.setGreenfieldIncludeDamage)
   const useGreenfieldBase = useWorkspace((s) => s.useGreenfieldBase)
   const setUseGreenfieldBase = useWorkspace((s) => s.setUseGreenfieldBase)
+  const greenfieldBaseManual = useWorkspace((s) => s.greenfieldBaseManual)
   const planTab = useWorkspace((s) => s.planTab)
   const setPlanTab = useWorkspace((s) => s.setPlanTab)
   const candsOpen = useWorkspace((s) => s.candidatesExpanded)
@@ -103,6 +104,33 @@ export function PlanPanel({
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [pickerQuery, setPickerQuery] = useState('')
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const tabBtnRefs = useRef<Record<string, HTMLButtonElement | null>>({})
+  const [tabThumb, setTabThumb] = useState<{ left: number; width: number; ready: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false,
+  })
+
+  useLayoutEffect(() => {
+    const measureThumb = () => {
+      const btn = tabBtnRefs.current[planTab]
+      if (!btn) return
+      const nextLeft = btn.offsetLeft
+      const nextWidth = btn.offsetWidth
+      setTabThumb((prev) => (
+        prev.ready && prev.left === nextLeft && prev.width === nextWidth
+          ? prev
+          : { left: nextLeft, width: nextWidth, ready: nextWidth > 0 }
+      ))
+    }
+    measureThumb()
+    const container = tabsRef.current
+    if (!container || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measureThumb)
+    ro.observe(container)
+    return () => ro.disconnect()
+  }, [planTab])
 
   const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
   const loadById = useMemo(() => {
@@ -127,6 +155,10 @@ export function PlanPanel({
   const running = submitting || Boolean(busyLabel) || lastTurn?.status === 'RUNNING'
 
   const activeFacilityPreset = FACILITY_MODE_PRESETS.find((m) => m.id === facilityMode) ?? FACILITY_MODE_PRESETS[0]
+  const disasterCoveredByGreenfield = isDisasterCoveredByGreenfield(greenfieldTurn, stressedShelterIds)
+  const effectiveUseGreenfieldBase = greenfieldBaseManual
+    ? useGreenfieldBase
+    : (Boolean(greenfieldTurn?.result_id) && !disasterCoveredByGreenfield)
 
   const budget = BUDGET_PRESETS.find((b) => b.id === budgetId)?.value ?? BUDGET_PRESETS[2]?.value ?? 12
   const candidates = useMemo(
@@ -330,7 +362,10 @@ export function PlanPanel({
     setPendingAction('damage')
     try {
       const ws = useWorkspace.getState()
-      const baseGfId = greenfieldTurn?.result_id && ws.useGreenfieldBase ? greenfieldTurn.result_id : null
+      const useBase = ws.greenfieldBaseManual
+        ? ws.useGreenfieldBase
+        : (Boolean(greenfieldTurn?.result_id) && !isDisasterCoveredByGreenfield(greenfieldTurn, ws.stressedShelterIds))
+      const baseGfId = greenfieldTurn?.result_id && useBase ? greenfieldTurn.result_id : null
       let rows = resultRows
       if (baseGfId) {
         if (!rows.length) {
@@ -351,8 +386,14 @@ export function PlanPanel({
         focusShelter(target)
       }
 
+      const finalWs = useWorkspace.getState()
+      const finalUseBase = finalWs.greenfieldBaseManual
+        ? finalWs.useGreenfieldBase
+        : (Boolean(greenfieldTurn?.result_id) && !isDisasterCoveredByGreenfield(greenfieldTurn, damagedIds))
+      const finalBaseGfId = greenfieldTurn?.result_id && finalUseBase ? greenfieldTurn.result_id : null
+
       setBusyLabel('正在模拟受灾影响…')
-      await onRun(buildStressPrompt(region.town, damagedIds, walkMin, demandRatio, baseGfId))
+      await onRun(buildStressPrompt(region.town, damagedIds, walkMin, demandRatio, finalBaseGfId))
     } finally {
       setBusyLabel(null)
     }
@@ -363,7 +404,10 @@ export function PlanPanel({
     setPendingAction('recover')
     try {
       const ws = useWorkspace.getState()
-      const baseGfId = greenfieldTurn?.result_id && ws.useGreenfieldBase ? greenfieldTurn.result_id : null
+      const useBase = ws.greenfieldBaseManual
+        ? ws.useGreenfieldBase
+        : (Boolean(greenfieldTurn?.result_id) && !isDisasterCoveredByGreenfield(greenfieldTurn, ws.stressedShelterIds))
+      const baseGfId = greenfieldTurn?.result_id && useBase ? greenfieldTurn.result_id : null
       let activeRows = resultRows
 
       const stressMatches = Boolean(
@@ -394,6 +438,12 @@ export function PlanPanel({
         focusShelter(target)
       }
 
+      const finalWs = useWorkspace.getState()
+      const finalUseBase = finalWs.greenfieldBaseManual
+        ? finalWs.useGreenfieldBase
+        : (Boolean(greenfieldTurn?.result_id) && !isDisasterCoveredByGreenfield(greenfieldTurn, damagedIds))
+      const finalBaseGfId = greenfieldTurn?.result_id && finalUseBase ? greenfieldTurn.result_id : null
+
       const nextCandidates = pickCandidates(shelters, damagedIds, activeRows)
       if (!nextCandidates.length) return
       setRecoveryPlan({
@@ -405,7 +455,7 @@ export function PlanPanel({
       })
       setBusyLabel('正在生成恢复方案…')
       await onRun(
-        buildRecoveryPrompt(region.town, damagedIds, budget, nextCandidates, walkMin, demandRatio, baseGfId),
+        buildRecoveryPrompt(region.town, damagedIds, budget, nextCandidates, walkMin, demandRatio, finalBaseGfId),
       )
     } finally {
       setBusyLabel(null)
@@ -704,33 +754,40 @@ export function PlanPanel({
 
   const renderGreenfieldBaseToggle = () => (
     greenfieldTurn?.result_id ? (
-      <div className="dx-base-context-pill is-gf-ctx" role="group" aria-label="规划基底切换">
-        <span className="dx-base-ctx-label">
-          <i className="dx-base-ctx-dot is-gf" aria-hidden="true" />
-          规划基底
-        </span>
-        <div className="dx-base-ctx-seg" role="radiogroup" aria-label="规划基底">
-          <button
-            type="button"
-            role="radio"
-            aria-checked={useGreenfieldBase}
-            className={useGreenfieldBase ? 'active is-gf' : ''}
-            disabled={demoRunning || running}
-            onClick={() => setUseGreenfieldBase(true)}
-          >
-            含选址新建{greenfieldSummary?.total_new_sites ? `(+${greenfieldSummary.total_new_sites}处)` : ''}
-          </button>
-          <button
-            type="button"
-            role="radio"
-            aria-checked={!useGreenfieldBase}
-            className={!useGreenfieldBase ? 'active' : ''}
-            disabled={demoRunning || running}
-            onClick={() => setUseGreenfieldBase(false)}
-          >
-            仅现状已建
-          </button>
+      <div className="dx-base-ctx-wrap">
+        <div className="dx-base-context-pill is-gf-ctx" role="group" aria-label="规划基底切换">
+          <span className="dx-base-ctx-label">
+            <i className="dx-base-ctx-dot is-gf" aria-hidden="true" />
+            规划基底
+          </span>
+          <div className="dx-base-ctx-seg" role="radiogroup" aria-label="规划基底">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={effectiveUseGreenfieldBase}
+              className={effectiveUseGreenfieldBase ? 'active is-gf' : ''}
+              disabled={demoRunning || running}
+              onClick={() => setUseGreenfieldBase(true)}
+            >
+              含选址新建{greenfieldSummary?.total_new_sites ? `(+${greenfieldSummary.total_new_sites}处)` : ''}
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!effectiveUseGreenfieldBase}
+              className={!effectiveUseGreenfieldBase ? 'active' : ''}
+              disabled={demoRunning || running}
+              onClick={() => setUseGreenfieldBase(false)}
+            >
+              仅现状已建
+            </button>
+          </div>
         </div>
+        {effectiveUseGreenfieldBase && disasterCoveredByGreenfield && (
+          <p className="dx-base-covered-hint">
+            当前选址已兜底所选停用点；测抗灾请增选停用点或切「仅现状」
+          </p>
+        )}
       </div>
     ) : null
   )
@@ -738,7 +795,21 @@ export function PlanPanel({
   return (
     <aside className="dx-panel" aria-label="规划工作台">
       <div className="dx-fn-tabs-wrap">
-        <div className="dx-fn-tabs" role="tablist" aria-label="规划功能">
+        <div
+          ref={tabsRef}
+          className={`dx-fn-tabs ${tabThumb.ready ? 'has-thumb' : ''}`}
+          role="tablist"
+          aria-label="规划功能"
+        >
+          <span
+            className="dx-fn-thumb"
+            aria-hidden="true"
+            style={{
+              transform: `translate3d(${tabThumb.left}px, 0, 0)`,
+              width: `${tabThumb.width}px`,
+              opacity: tabThumb.ready ? 1 : 0,
+            }}
+          />
           {TABS.map((t) => {
             const active = planTab === t.id
             const hasDone = (t.id === 'assess' && Boolean(assessTurn))
@@ -748,6 +819,7 @@ export function PlanPanel({
             return (
               <button
                 key={t.id}
+                ref={(el) => { tabBtnRefs.current[t.id] = el }}
                 type="button"
                 role="tab"
                 aria-selected={active}
@@ -806,7 +878,7 @@ export function PlanPanel({
 
       <div className="dx-fn-body" role="tabpanel">
         {planTab === 'assess' && (
-          <div className="dx-tab-pane">
+          <div key="assess" className="dx-tab-pane">
             {renderConditionControls()}
 
             <button
@@ -858,7 +930,7 @@ export function PlanPanel({
         )}
 
         {planTab === 'damage' && (
-          <div className="dx-tab-pane">
+          <div key="damage" className="dx-tab-pane">
             {renderGreenfieldBaseToggle()}
             {renderDamagePicker()}
 
@@ -912,7 +984,7 @@ export function PlanPanel({
         )}
 
         {planTab === 'recover' && (
-          <div className="dx-tab-pane">
+          <div key="recover" className="dx-tab-pane">
             {renderGreenfieldBaseToggle()}
             {renderDamagePicker()}
 
@@ -1054,7 +1126,7 @@ export function PlanPanel({
         )}
 
         {planTab === 'greenfield' && (
-          <div className="dx-tab-pane is-greenfield-pane">
+          <div key="greenfield" className="dx-tab-pane is-greenfield-pane">
             {stressedShelterIds.length > 0 && (
               <div className="dx-base-context-pill is-damage-ctx" role="group" aria-label="选址受灾基底切换">
                 <span className="dx-base-ctx-label">
