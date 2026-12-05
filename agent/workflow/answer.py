@@ -251,6 +251,24 @@ def compose_answer(control: ControlResult, *, params: ScenarioParams,
                 lines.append(
                     f"【覆盖变化】优化前基线已服务 {_num(before)} 人；优化后 {_num(after)} 人；"
                     f"变化 {_num(d_val)} 人。")
+            greedy = optimization.get("greedy_comparison") or {}
+            if isinstance(greedy, dict) and greedy.get("status") == "available":
+                g_served = greedy.get("greedy_served_demand", greedy.get("served_demand"))
+                g_gap = greedy.get("served_demand_gap")
+                g_cost = greedy.get("greedy_cost_units", greedy.get("cost_units"))
+                if isinstance(g_served, (int, float)) and not isinstance(g_served, bool):
+                    if isinstance(g_gap, (int, float)) and not isinstance(g_gap, bool):
+                        lines.append(
+                            f"【Greedy对照】Greedy 已服务 {_num(g_served)} 人；"
+                            f"MIP 差值 {_num(g_gap)} 人。")
+                    else:
+                        cost_part = (
+                            f"，成本 {_num(g_cost, 2)}"
+                            if isinstance(g_cost, (int, float)) and not isinstance(g_cost, bool)
+                            else ""
+                        )
+                        lines.append(
+                            f"【Greedy对照】Greedy 已服务 {_num(g_served)} 人{cost_part}。")
             if _has_hypothetical_option(bindings, optimization):
                 lines.append("【假设说明】HYPOTHETICAL — 扩容容量与成本为假设参数，非真实工程报价。")
         elif intervention:

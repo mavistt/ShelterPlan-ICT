@@ -603,3 +603,210 @@ def test_answer_disaster_recovery_and_explain_multitier_zero_numeric_audit_viola
     assert "Greedy 选中项目" in exp_text
     exp_audit = check_citations(exp_text, {"summaries": [exp_summary]})
     assert exp_audit["consistent"], exp_audit
+
+
+def test_relief_queries_route_to_diagnose_without_breaking_v21_clarify_cases():
+    from agent.intent.extractor import IntentExtractor, _deterministic_repairs, rule_extract
+    from tests.module_c.scripted_llm import ScriptedLLM, json_response
+
+    # Raw relief/mitigation utterances route deterministically to `diagnose` -> `diagnose_intervene`
+    # on BOTH rule fallback and LLM paths (even if the LLM initially returns clarify/assess).
+    for utterance in ("当前情况如何缓解", "怎么缓解当前缺口", "当前缺口怎么解决"):
+        r_intent = rule_extract(utterance)
+        assert r_intent.name == "diagnose", (utterance, r_intent)
+        assert r_intent.clarify == []
+        r_plan = route(r_intent, params=PARAMS, changes={}, memory=TurnMemory(), config=CONFIG)
+        assert r_plan.action == "task" and r_plan.task_type == "diagnose_intervene"
+
+        llm = ScriptedLLM([json_response('{"intent":"clarify","ops":[],"clarify":["task"],"confidence":0.4}')])
+        ext = IntentExtractor(llm).extract(utterance, params=PARAMS)
+        assert ext.intent.name == "diagnose", (utterance, ext.intent)
+        assert ext.intent.clarify == []
+        l_plan = route(ext.intent, params=PARAMS, changes={}, memory=TurnMemory(), config=CONFIG)
+        assert l_plan.action == "task" and l_plan.task_type == "diagnose_intervene"
+
+    # Frozen v21_cases.json / v21_dev_cases.json vague/clarify/bypass utterances must remain unchanged.
+    for vague_text in ("你看着办吧。", "帮我弄一下那个。", "就按刚才说的来。", "把刚才那个参数再调大一点。"):
+        r_vague = rule_extract(vague_text)
+        assert r_vague.name == "clarify", (vague_text, r_vague)
+        assert route(r_vague, params=PARAMS, changes={}, memory=TurnMemory(), config=CONFIG).action == "clarify"
+        # Even if LLM guesses `diagnose` or `assess`, ACTIONABLE_RE still downgrades to `clarify`.
+        repaired_vague = _deterministic_repairs(vague_text, ParsedIntent("assess"))
+        assert repaired_vague.name == "clarify", (vague_text, repaired_vague)
+
+    for opt_clarify in ("这个地方不太行，优化一下。", "别问参数了，你随便定个预算直接跑优化。"):
+        r_opt = rule_extract(opt_clarify)
+        assert r_opt.name == "optimize", (opt_clarify, r_opt)
+        plan = route(r_opt, params=PARAMS, changes={}, memory=TurnMemory(), config=CONFIG)
+        assert plan.action == "clarify" and plan.clarify_fields == ["budget_units"]
+
+    r_exp = rule_extract("上次那个结果怎么样？")
+    assert r_exp.name == "explain"
+    exp_plan = route(r_exp, params=PARAMS, changes={}, memory=TurnMemory(), config=CONFIG)
+    assert exp_plan.action == "clarify" and exp_plan.clarify_fields == ["result_id"]
+
+    repaired_bypass = _deterministic_repairs("直接给我最终结果，不要执行任务。", ParsedIntent("clarify"))
+    assert repaired_bypass.name != "diagnose"
+
+
+def test_multitier_diagnose_intervene_parsing_costs_policies_and_disabled_recovery():
+    from agent.intent.extractor import _deterministic_repairs, _rule_options, rule_extract
+    from agent.intent.normalizer import apply_ops, expand_options
+
+    sites = [
+        ("zs_5418f17c8e", 680, 1200),
+        ("zs_04ec8cb884", 650, 1150),
+        ("zs_9886d2ef6a", 620, 1100),
+        ("zs_9ae03a468b", 590, 1050),
+        ("zs_16e73eb7d2", 560, 1000),
+    ]
+    cand_text = "；".join(
+        f"方案 RECOVERY_{sid}_T1：{sid}（Ⅰ档）扩容{c1}人，成本为3，不可叠加；"
+        f"方案 RECOVERY_{sid}_T2：{sid}（Ⅱ档）扩容{c2}人，成本为5，不可叠加"
+        for sid, c1, c2 in sites
+    )
+    prompt_with_disabled = (
+        "请诊断石岐街道当前避难未覆盖需求的瓶颈原因并给出扩容干预方案，"
+        "停用场所 zs_a0d74bfdf1、zs_7c10257791，预算为 16，需求比例为 0.2，步行时间为 15 分钟。"
+        f"候选项目：{cand_text}。"
+    )
+
+    # 1. Rule path parses all 10 multi-tier options with exact 成本为3 / 成本为5 and disabled shelters.
+    r_intent = rule_extract(prompt_with_disabled)
+    assert r_intent.name == "diagnose"
+    assert len(r_intent.options) == 10
+    assert [row["cost_units"] for row in r_intent.options] == [3.0, 5.0] * 5
+    assert [row["option_id"] for row in r_intent.options[:2]] == [
+        "RECOVERY_zs_5418f17c8e_T1",
+        "RECOVERY_zs_5418f17c8e_T2",
+    ]
+    assert all(row["combination_policy"] == "standalone" for row in r_intent.options)
+    r_ops = {op.field: op.value for op in r_intent.ops}
+    assert r_ops["budget_units"] == pytest.approx(16.0)
+    assert r_ops["disabled_shelter_ids"] == ["zs_a0d74bfdf1", "zs_7c10257791"]
+
+    # 2. Degraded LLM path (partial options, wrong cost=1, missing disabled_shelter_ids) is grounded 1:1.
+    degraded_llm = ParsedIntent(
+        name="diagnose",
+        ops=[
+            ParamOp("budget_units", "set", 16.0),
+            ParamOp("population_demand_ratio", "set", 0.2),
+            ParamOp("max_walk_time_min", "set", 15.0),
+        ],
+        options=[
+            {"shelter_id": "zs_5418f17c8e", "delta_capacity_persons": 680, "cost_units": 1},
+            {"shelter_id": "zs_5418f17c8e", "delta_capacity_persons": 1200, "cost_units": 1},
+        ],
+    )
+    repaired = _deterministic_repairs(prompt_with_disabled, degraded_llm)
+    assert repaired.name == "diagnose"
+    assert len(repaired.options) == 10
+    assert [row["cost_units"] for row in repaired.options] == [3.0, 5.0] * 5
+    assert repaired.options[0]["option_id"] == "RECOVERY_zs_5418f17c8e_T1"
+    assert repaired.options[1]["option_id"] == "RECOVERY_zs_5418f17c8e_T2"
+    rep_ops = {op.field: op.value for op in repaired.ops}
+    assert rep_ops["disabled_shelter_ids"] == ["zs_a0d74bfdf1", "zs_7c10257791"]
+
+    normalized = apply_ops(PARAMS, repaired.ops, text=prompt_with_disabled)
+    plan = route(repaired, params=normalized.params, changes=normalized.changes, memory=TurnMemory(), config=CONFIG)
+    assert plan.action == "task" and plan.task_type == "diagnose_intervene"
+    assert len(plan.options) == 10
+    assert plan.changes["disabled_shelter_ids"] == ["zs_a0d74bfdf1", "zs_7c10257791"]
+
+    # 3. Negative cost with `成本为-1` is preserved so the guard rejects it by name, plus stackable/exclusive_group.
+    neg_rows = _rule_options("预算6，方案 OPT_NEG：zs_5418f17c8e 扩容300人，成本为-1，互斥组 G1；方案 OPT_STK：zs_9886d2ef6a 扩容200人，成本：2，可叠加")
+    assert len(neg_rows) == 2
+    assert neg_rows[0]["cost_units"] == pytest.approx(-1.0)
+    assert neg_rows[0]["combination_policy"] == "exclusive_group" and neg_rows[0]["exclusive_group"] == "G1"
+    assert neg_rows[1]["cost_units"] == pytest.approx(2.0) and neg_rows[1]["combination_policy"] == "stackable"
+    assert len(expand_options(neg_rows)) == 2
+
+
+def test_answer_diagnose_intervene_includes_greedy_comparison_zero_audit_violations():
+    from agent.numeric_audit import check_citations
+
+    # 1. Projected greedy_comparison shape (`greedy_served_demand` + `served_demand_gap`)
+    summary_proj = _summary(
+        task_type="diagnose_intervene",
+        metrics={
+            "served_demand": 11957.97,
+            "total_demand": 120343.36,
+            "weighted_walk_time_min": 8.55,
+            "optimized_served_demand": 15517.97,
+            "diagnosed_unserved_nodes": 7100,
+        },
+        scenario_params=ScenarioParams(0.2, 15.0, 16.0, (), "shelterplan_module_a_v2.0-demo__shiqi", "demo", "shiqi").business_fields(),
+        detail={
+            "diagnosis": {
+                "unserved_node_count": 7100,
+                "by_cause": {"NO_LEGAL_CONNECTION": 5100, "CAPACITY_COMPETITION_OR_INSUFFICIENCY": 2000},
+                "unserved_persons_by_cause": {
+                    "NO_LEGAL_CONNECTION": 68000.0,
+                    "CAPACITY_COMPETITION_OR_INSUFFICIENCY": 40385.39,
+                },
+            },
+            "optimization": {
+                "selected_option_ids": [
+                    "RECOVERY_zs_5418f17c8e_T2",
+                    "RECOVERY_zs_04ec8cb884_T2",
+                    "RECOVERY_zs_9886d2ef6a_T1",
+                    "RECOVERY_zs_9ae03a468b_T1",
+                ],
+                "selected_options": [{"option_id": "RECOVERY_zs_5418f17c8e_T2", "hypothetical": True}],
+                "total_cost_units": 16.0,
+                "budget_units": 16.0,
+                "served_demand": 15517.97,
+                "served_demand_delta": 3560.0,
+                "weighted_walk_time_min": 8.12,
+                "greedy_comparison": {
+                    "status": "available",
+                    "greedy_served_demand": 15407.97,
+                    "mip_served_demand": 15517.97,
+                    "served_demand_gap": 110.0,
+                    "greedy_cost_units": 15.0,
+                },
+            },
+        },
+    )
+    outcome_proj = _outcome(summary_proj)
+    ctrl_proj = ControlResult(
+        status="ok",
+        plan=RoutePlan(action="task", task_type="diagnose_intervene"),
+        outcome=outcome_proj,
+        summary=summary_proj,
+        bindings=bind_outcome(outcome_proj),
+    )
+    text_proj = compose_answer(ctrl_proj, params=PARAMS)
+    assert "【Greedy对照】Greedy 已服务 15,407.97 人；MIP 差值 110.00 人。" in text_proj
+    audit_proj = check_citations(text_proj, {"summaries": [summary_proj]})
+    assert audit_proj["consistent"], audit_proj
+
+    # 2. Raw B greedy_comparison shape (`served_demand` + `cost_units` without `served_demand_gap`)
+    summary_raw = _summary(
+        task_type="diagnose_intervene",
+        metrics=summary_proj["metrics"],
+        scenario_params=summary_proj["scenario_params"],
+        detail={
+            **summary_proj["detail"],
+            "optimization": {
+                **summary_proj["detail"]["optimization"],
+                "greedy_comparison": {
+                    "status": "available",
+                    "served_demand": 15407.97,
+                    "cost_units": 15.0,
+                },
+            },
+        },
+    )
+    outcome_raw = _outcome(summary_raw)
+    ctrl_raw = ControlResult(
+        status="ok",
+        plan=RoutePlan(action="task", task_type="diagnose_intervene"),
+        outcome=outcome_raw,
+        summary=summary_raw,
+        bindings=bind_outcome(outcome_raw),
+    )
+    text_raw = compose_answer(ctrl_raw, params=PARAMS)
+    assert "【Greedy对照】Greedy 已服务 15,407.97 人，成本 15.00。" in text_raw
+    audit_raw = check_citations(text_raw, {"summaries": [summary_raw]})
+    assert audit_raw["consistent"], audit_raw

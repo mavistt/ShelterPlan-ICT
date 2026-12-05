@@ -344,7 +344,7 @@ def _deterministic_repairs(text: str, intent: ParsedIntent) -> ParsedIntent:
             continue
         kept_ops.append(op)
     intent.ops = kept_ops
-    if not intent.options and re.search(r"扩容\s*\d+\s*人", text):
+    if not intent.options and re.search(r"扩容\s*-?\d+\s*人", text):
         repaired = _rule_options(text)
         if repaired:
             intent.options = repaired
@@ -352,28 +352,59 @@ def _deterministic_repairs(text: str, intent: ParsedIntent) -> ParsedIntent:
     elif intent.options:
         hinted = _rule_options(text)
         if hinted:
-            enriched = False
-            for idx, row in enumerate(intent.options):
-                if not isinstance(row, dict):
-                    continue
-                sid = str(row.get("shelter_id") or "")
-                hint = (
-                    hinted[idx]
-                    if idx < len(hinted) and hinted[idx].get("shelter_id") == sid
-                    else next((item for item in hinted if item.get("shelter_id") == sid), None)
-                )
-                if not hint:
-                    continue
-                if not row.get("option_id") and hint.get("option_id"):
-                    row["option_id"] = hint["option_id"]
-                    enriched = True
-                if not row.get("combination_policy") and hint.get("combination_policy"):
-                    row["combination_policy"] = hint["combination_policy"]
-                    if hint.get("exclusive_group") and not row.get("exclusive_group"):
-                        row["exclusive_group"] = hint["exclusive_group"]
-                    enriched = True
-            if enriched:
-                intent.warnings.append("option metadata enriched by rule parser")
+            has_explicit_ids = any(
+                isinstance(item.get("option_id"), str)
+                and item["option_id"].upper().startswith(("RECOVERY_", "OPT_", "CAP_"))
+                for item in hinted
+            )
+            if has_explicit_ids and len(hinted) >= len(intent.options):
+                intent.options = hinted
+                intent.warnings.append("options grounded from explicit multi-option text")
+            else:
+                enriched = False
+                used_hints: set[int] = set()
+                for idx, row in enumerate(intent.options):
+                    if not isinstance(row, dict):
+                        continue
+                    sid = str(row.get("shelter_id") or "")
+                    try:
+                        cap = float(row.get("delta_capacity_persons", row.get("capacity")))
+                    except (TypeError, ValueError):
+                        cap = None
+                    hint_idx = None
+                    if (
+                        idx < len(hinted)
+                        and idx not in used_hints
+                        and hinted[idx].get("shelter_id") == sid
+                        and (cap is None or abs(float(hinted[idx].get("delta_capacity_persons", 0)) - cap) <= 1e-6)
+                    ):
+                        hint_idx = idx
+                    else:
+                        for j, item in enumerate(hinted):
+                            if j in used_hints or item.get("shelter_id") != sid:
+                                continue
+                            if cap is not None and abs(float(item.get("delta_capacity_persons", 0)) - cap) <= 1e-6:
+                                hint_idx = j
+                                break
+                        if hint_idx is None:
+                            for j, item in enumerate(hinted):
+                                if j not in used_hints and item.get("shelter_id") == sid:
+                                    hint_idx = j
+                                    break
+                    if hint_idx is None:
+                        continue
+                    used_hints.add(hint_idx)
+                    hint = hinted[hint_idx]
+                    if not row.get("option_id") and hint.get("option_id"):
+                        row["option_id"] = hint["option_id"]
+                        enriched = True
+                    if not row.get("combination_policy") and hint.get("combination_policy"):
+                        row["combination_policy"] = hint["combination_policy"]
+                        if hint.get("exclusive_group") and not row.get("exclusive_group"):
+                            row["exclusive_group"] = hint["exclusive_group"]
+                        enriched = True
+                if enriched:
+                    intent.warnings.append("option metadata enriched by rule parser")
 
     # 2c. plans the model described but did not structure -------------------
     if intent.name == "sensitivity" and not intent.sensitivity:
@@ -441,6 +472,7 @@ def _deterministic_repairs(text: str, intent: ParsedIntent) -> ParsedIntent:
             and not re.search(r"压力测试|敏感性|比较|对比", text)):
         if intent.name != "diagnose":
             intent.name = "diagnose"
+            intent.clarify = []
             intent.warnings.append("diagnosis intent recovered from explicit bottleneck/diagnosis request")
 
     # 2f. a stated bound that contradicts a stated target is not a plan.
@@ -466,6 +498,16 @@ def _deterministic_repairs(text: str, intent: ParsedIntent) -> ParsedIntent:
             intent.ops.append(ParamOp("budget_units", "set",
                                       float(budget_match.group(1))))
             intent.warnings.append("budget literal recovered from text")
+
+    # 2h. a diagnosis/optimization turn that explicitly disables shelters must
+    # preserve disabled_shelter_ids even if the model dropped the shutdown op.
+    if (intent.name in {"diagnose", "optimize"}
+            and _effective_disable(text)
+            and not any(op.field == "disabled_shelter_ids" for op in intent.ops)):
+        disabled_ids = _composite_disabled_ids(text)
+        if disabled_ids:
+            intent.ops.append(ParamOp("disabled_shelter_ids", "set", disabled_ids))
+            intent.warnings.append("disabled_shelter_ids recovered from text")
 
     # 3. never accept a shelter id the user did not mention ----------------
     if any(op.field == "disabled_shelter_ids" and
@@ -612,7 +654,7 @@ RATIO_LITERAL_RE = re.compile(
     r"(?:需求)?比例\s*(?:设为|改成|调整为|调成|按|为|是|=|:|：)?\s*(\d+(?:\.\d+)?)\s*%?")
 # The sign matters: "-1" must reach the guard as -1 and be rejected there.
 # Dropping the minus turned "cost -1" into a free expansion (V2.1 §4.4).
-OPTION_COST_RE = re.compile(r"成本\s*(-?\d+(?:\.\d+)?)")
+OPTION_COST_RE = re.compile(r"(?:成本|造价|费用)\s*(?:为|是|[:：=])?\s*(-?\d+(?:\.\d+)?)")
 OPTION_ID_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_])((?:RECOVERY|OPT|CAP)_[A-Za-z0-9_-]{1,40})(?![A-Za-z0-9_])"
     r"|(?:项目|方案|选项)\s*[:：]?\s*([A-Za-z0-9_-]{1,40})",
@@ -630,7 +672,7 @@ NEGATED_DISABLE_RE = re.compile(
     r"(?:不要|不用|别|无需|不必|取消|撤销)\s*(?:再)?\s*(?:停用|关停|关闭|禁用)")
 NEGATED_DIAGNOSE_RE = re.compile(
     r"(?:不要|不用|别|无需|不必)\s*(?:做|进行)?\s*(?:瓶颈)?(?:诊断|分析瓶颈)")
-DIAGNOSE_CUE_RE = re.compile(r"诊断|瓶颈|未服务.*(?:原因|节点|瓶颈)")
+DIAGNOSE_CUE_RE = re.compile(r"诊断|瓶颈|缓解|未服务.*(?:原因|节点|瓶颈)|(?:缺口|盲区).*(?:解决|应对|改善|处理)")
 # The last explicitly corrected target wins: "先按30%算……不对，改成0.45".
 # Only explicit "the earlier value was wrong" cues. A plain "改成 20 分钟"
 # is a normal target, not a correction, and must not override other fields.
@@ -653,7 +695,7 @@ BOUND_RE = re.compile(
 # Any lexical trace of an actual planning request: a task verb, a parameter
 # name, a shelter id, or a number the user wants planned with.
 ACTIONABLE_RE = re.compile(
-    r"评估|现状|优化|扩容|比较|对比|差异|压力测试|敏感性|诊断|解释|模拟|结果|"
+    r"评估|现状|优化|扩容|比较|对比|差异|压力测试|敏感性|诊断|缓解|缺口|盲区|解释|模拟|结果|"
     r"预算|比例|步行|阈值|停用|关停|关闭|覆盖|zs_|\d")
 
 
