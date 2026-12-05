@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass, field
+import re
 import threading
 from typing import Any
 
@@ -70,6 +71,41 @@ ERROR_SYSTEM_PROMPT = (
 )
 
 ANSWER_CHAR_CAP = 6000
+
+_NO_DISABLE_REWRITE_RE = re.compile(r"(?:无|没有)\s*(?:停用|关停|关闭|禁用)")
+_NEGATED_DISABLE_RUNNER_RE = re.compile(
+    r"(?:无|没有|不要|不用|别|无需|不必|取消|撤销|撤消|不[再]?)\s*(?:任何)?\s*(?:停用|关停|关闭|禁用)"
+)
+_POSITIVE_DISABLE_RUNNER_RE = re.compile(r"停用|受损|受灾|关停|关闭|禁用|zs_[0-9a-z]{6,}", re.I)
+_EXPLICIT_CLEAN_BASELINE_RE = re.compile(
+    r"评估.{0,24}当前避难服务覆盖情况|全部(?:现状)?场所正常开放|无停用|没有停用|不要停用|现状评估|评估现状|评估.{0,10}当前覆盖"
+)
+_FOLLOWUP_KEEP_STATE_RE = re.compile(r"其它不变|其他不变|其余不变|在此基础上|基础上|再评估|继续|保持")
+
+
+def _mentions_positive_disable(text: str) -> bool:
+    cleaned = _NEGATED_DISABLE_RUNNER_RE.sub("", text or "")
+    return bool(_POSITIVE_DISABLE_RUNNER_RE.search(cleaned))
+
+
+def _normalize_extract_text(text: str) -> str:
+    if not text or _mentions_positive_disable(text):
+        return text
+    if _NO_DISABLE_REWRITE_RE.search(text):
+        return _NO_DISABLE_REWRITE_RE.sub("不要停用", text)
+    return text
+
+
+def _should_auto_clear_disabled(task_type: str | None, text: str, intent: Any) -> bool:
+    if task_type not in {"assess", "greenfield_plan"}:
+        return False
+    if _mentions_positive_disable(text):
+        return False
+    if task_type == "greenfield_plan":
+        return True
+    if _EXPLICIT_CLEAN_BASELINE_RE.search(text or "") or _NEGATED_DISABLE_RUNNER_RE.search(text or ""):
+        return True
+    return getattr(intent, "name", None) == "assess" and not _FOLLOWUP_KEEP_STATE_RE.search(text or "")
 
 
 @dataclass
@@ -368,8 +404,9 @@ class StructuredRunner:
                                   clarification_fields=list(filled.remaining))
 
         # 3. ordinary extraction path.
+        extract_text = _normalize_extract_text(text)
         extraction = self.extractor.extract(
-            text, params=params, last_task=self._memory.last_task_type,
+            extract_text, params=params, last_task=self._memory.last_task_type,
             last_actions=self._memory.actions)
         self._record_llm_calls(run, extraction.call_stats, phase="intent", tools=[])
         if switch_target:
@@ -419,6 +456,14 @@ class StructuredRunner:
                          memory=self._memory, config=self.config,
                          known_result_ids=self._known_results(),
                          previous_params=params, user_goal=text)
+            if (
+                plan.action == "task"
+                and normalized.params.disabled_shelter_ids
+                and "disabled_shelter_ids" not in plan.changes
+                and _should_auto_clear_disabled(plan.task_type, text, intent)
+            ):
+                plan.changes["disabled_shelter_ids"] = []
+                plan.reason_codes.append("auto_cleared_stale_disabled_shelters")
         except HarnessError as exc:
             field = (exc.details or {}).get("field")
             if exc.code == "GUARD_UNCLEAR_OPERATION" and isinstance(field, str):

@@ -115,6 +115,41 @@ class HarnessService:
             runtime.session.restore(snapshot)
         return runtime.session.snapshot()
 
+    def rollback_session(
+        self,
+        session_id: str | None = None,
+        *,
+        target_scenario_id: str | None = None,
+        target_result_id: str | None = None,
+        keep_result_ids: set[str] | None = None,
+    ) -> dict[str, Any]:
+        """Rewind the session snapshot to a surviving scenario while keeping surviving results."""
+        runtime = self._runtime(session_id)
+        with runtime.lock:
+            session = runtime.session
+            resolved_scenario_id: str | None = None
+            if target_scenario_id and session.find_scenario(target_scenario_id) is not None:
+                resolved_scenario_id = target_scenario_id
+            elif target_result_id:
+                for state in reversed(session.history):
+                    if state.result_id == target_result_id:
+                        resolved_scenario_id = state.scenario_id
+                        break
+            if resolved_scenario_id is None and session.history:
+                resolved_scenario_id = session.history[0].scenario_id
+
+            if keep_result_ids is not None:
+                snap = session.dump()
+                snap["results"] = {
+                    rid: row
+                    for rid, row in (snap.get("results") or {}).items()
+                    if rid in keep_result_ids
+                }
+                session.restore(snap)
+            if resolved_scenario_id and session.find_scenario(resolved_scenario_id) is not None:
+                session.rollback_to(resolved_scenario_id)
+            return session.snapshot()
+
     def session_history(self, session_id: str | None = None) -> list:
         """Full immutable snapshots, used for restore operations."""
         return list(self._runtime(session_id).session.history)
@@ -205,11 +240,26 @@ class HarnessService:
         runtime = self._runtime(session_id)
         executor = HarnessExecutor(self.client, runtime.session, runtime.trace, self.config)
         with runtime.lock:
+            eff_changes = dict(changes or {})
+            pre_recovery_snap: dict[str, Any] | None = None
+            if task_type == "disaster_recovery" and runtime.session.current.params.disabled_shelter_ids:
+                # Stage 1 (baseline) of disaster_recovery must evaluate the undamaged
+                # open-shelter network even when a prior stress_test/recovery turn in
+                # the same session left disabled_shelter_ids populated on Session.current.
+                if not eff_changes.get("disabled_shelter_ids"):
+                    eff_changes["disabled_shelter_ids"] = list(
+                        runtime.session.current.params.disabled_shelter_ids
+                    )
+                pre_recovery_snap = runtime.session.dump()
+                clean_baseline = runtime.session.plan_turn({"disabled_shelter_ids": []})
+                runtime.session.commit(clean_baseline)
             outcome = executor.execute(ExecuteRequest(
-                task_type=task_type, changes=changes, parameters=parameters,
+                task_type=task_type, changes=eff_changes, parameters=parameters,
                 improvement_options=improvement_options, result_id=result_id, claim=claim,
                 user_goal=user_goal,
             ))
+            if pre_recovery_snap is not None and not outcome.ok:
+                runtime.session.restore(pre_recovery_snap)
         payload = outcome.to_dict()
         payload["session_id"] = runtime.session.session_id
         return payload

@@ -1022,3 +1022,292 @@ def test_greenfield_end_to_end_api_layers_and_numeric_audit(tmp_path):
         assert exp_audit["consistent"], exp_audit
     finally:
         conv.close()
+
+
+# --------------------------------------------------------------------------- #
+# Round 9: Clean baseline isolation + POST /v1/sessions/{sid}/rollback
+# --------------------------------------------------------------------------- #
+def test_round9_baseline_isolation_clears_stale_disabled_without_reset(tmp_path):
+    import time
+    from fastapi.testclient import TestClient
+    from agent.api import ConversationService, create_app
+    from agent.b_client import BClient
+    from agent.service import HarnessService
+    from backend.app import app as b_app
+    from tests.module_c.scripted_llm import ScriptedLLM, ScriptedResponse, ok_usage, tool_call
+
+    cfg = HarnessConfig(
+        trace_dir=str(tmp_path / "traces"),
+        default_region_id="shiqi",
+        data_version="shelterplan_module_a_v2.0-demo__shiqi",
+    )
+    b_client = BClient(cfg, client=TestClient(b_app))
+    service = HarnessService(cfg, client=b_client, trace_dir=str(tmp_path / "traces"))
+    # Include both LLM tool-call turns and a rule-fallback turn (invalid JSON twice) to cover both paths.
+    llm = ScriptedLLM([
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call("simulate_disaster", disabled_shelter_ids=["zs_a0d74bfdf1"])],
+            finish_reason="tool_calls",
+            usage=ok_usage(30, 15),
+        ),
+        # Force rule fallback on buildAssessPrompt containing "无停用" to verify zero false stress_test.
+        ScriptedResponse(content="not json", finish_reason="stop", usage=ok_usage(10, 5)),
+        ScriptedResponse(content="still not json", finish_reason="stop", usage=ok_usage(10, 5)),
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call("simulate_disaster", disabled_shelter_ids=["zs_a0d74bfdf1"])],
+            finish_reason="tool_calls",
+            usage=ok_usage(30, 15),
+        ),
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call(
+                "plan_new_shelters",
+                target_coverage_ratio=0.90,
+                facility_mode="hybrid",
+                max_walk_time_min=15,
+                population_demand_ratio=0.2,
+            )],
+            finish_reason="tool_calls",
+            usage=ok_usage(40, 20),
+        ),
+    ])
+    conv = ConversationService(
+        cfg, service=service, llm=llm, store_dir=str(tmp_path / "state"), arm="harness_opt",
+    )
+    client = TestClient(create_app(config=cfg, conversation=conv))
+
+    def _run(sid: str, text: str) -> dict:
+        resp = client.post(f"/v1/sessions/{sid}/turns", json={"text": text})
+        assert resp.status_code == 202, resp.text
+        tid = resp.json()["turn_id"]
+        deadline = time.time() + 15.0
+        body = client.get(f"/v1/turns/{tid}").json()
+        while body["status"] == "RUNNING" and time.time() < deadline:
+            time.sleep(0.05)
+            body = client.get(f"/v1/turns/{tid}").json()
+        return body
+
+    try:
+        sid = client.post("/v1/sessions", json={"region_id": "shiqi"}).json()["session_id"]
+
+        # 1. Stress test disables a major hub.
+        t_stress = _run(sid, "假设停用 zs_a0d74bfdf1，做压力测试。")
+        assert t_stress["status"] == "SUCCEEDED", t_stress
+        assert t_stress["task_type"] == "stress_test"
+        stress_rid = t_stress["result_id"]
+        assert client.get(f"/v1/sessions/{sid}").json()["params"]["disabled_shelter_ids"] == ["zs_a0d74bfdf1"]
+
+        # 2. Pure baseline assess with "（全部现状场所正常开放，无停用）" auto-clears disabled_shelter_ids
+        # without resetting the session or invalidating Turn 1's result_id.
+        t_assess = _run(
+            sid,
+            "评估石岐街道当前避难服务覆盖情况（全部现状场所正常开放，无停用），步行时间为 15 分钟，需求比例为 0.2。",
+        )
+        assert t_assess["status"] == "SUCCEEDED", t_assess
+        assert t_assess["task_type"] == "assess"
+        assert client.get(f"/v1/sessions/{sid}").json()["params"]["disabled_shelter_ids"] == []
+        # Earlier stress_test result remains queryable via /layers & /evidence (no 403!).
+        assert client.get(f"/v1/results/{stress_rid}/layers", params={"session_id": sid}).status_code == 200
+        assert client.get(f"/v1/results/{stress_rid}/evidence/checks", params={"session_id": sid}).status_code == 200
+
+        # 3. Stress again, then run greenfield_plan without mentioning damage -> auto-clears disabled_shelter_ids.
+        t_stress2 = _run(sid, "假设停用 zs_a0d74bfdf1，做压力测试。")
+        assert t_stress2["status"] == "SUCCEEDED", t_stress2
+        t_gf = _run(
+            sid,
+            "请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。",
+        )
+        assert t_gf["status"] == "SUCCEEDED", t_gf
+        assert t_gf["task_type"] == "greenfield_plan"
+        assert client.get(f"/v1/sessions/{sid}").json()["params"]["disabled_shelter_ids"] == []
+        assert t_gf["greenfield"]["existing_active_count"] == 25
+    finally:
+        conv.close()
+
+
+def test_round9_session_rollback_endpoint(tmp_path):
+    import time
+    from fastapi.testclient import TestClient
+    from agent.api import ConversationService, create_app
+    from agent.b_client import BClient
+    from agent.service import HarnessService
+    from backend.app import app as b_app
+    from tests.module_c.scripted_llm import ScriptedLLM, ScriptedResponse, ok_usage, tool_call
+
+    cfg = HarnessConfig(
+        trace_dir=str(tmp_path / "traces"),
+        default_region_id="shiqi",
+        data_version="shelterplan_module_a_v2.0-demo__shiqi",
+    )
+    b_client = BClient(cfg, client=TestClient(b_app))
+    service = HarnessService(cfg, client=b_client, trace_dir=str(tmp_path / "traces"))
+    llm = ScriptedLLM([
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call("assess_coverage", max_walk_time_min=15, population_demand_ratio=0.2)],
+            finish_reason="tool_calls",
+            usage=ok_usage(25, 10),
+        ),
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call(
+                "plan_new_shelters",
+                target_coverage_ratio=0.90,
+                facility_mode="hybrid",
+                max_walk_time_min=15,
+                population_demand_ratio=0.2,
+            )],
+            finish_reason="tool_calls",
+            usage=ok_usage(40, 20),
+        ),
+    ])
+    conv = ConversationService(
+        cfg, service=service, llm=llm, store_dir=str(tmp_path / "state"), arm="harness_opt",
+    )
+    client = TestClient(create_app(config=cfg, conversation=conv))
+
+    def _run(sid: str, text: str) -> dict:
+        resp = client.post(f"/v1/sessions/{sid}/turns", json={"text": text})
+        assert resp.status_code == 202
+        tid = resp.json()["turn_id"]
+        deadline = time.time() + 15.0
+        body = client.get(f"/v1/turns/{tid}").json()
+        while body["status"] == "RUNNING" and time.time() < deadline:
+            time.sleep(0.05)
+            body = client.get(f"/v1/turns/{tid}").json()
+        return body
+
+    try:
+        sid = client.post("/v1/sessions", json={"region_id": "shiqi"}).json()["session_id"]
+
+        t1 = _run(sid, "评估石岐街道当前避难服务覆盖情况，步行时间为 15 分钟，需求比例为 0.2。")
+        assert t1["status"] == "SUCCEEDED"
+        t2 = _run(
+            sid,
+            "请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟。",
+        )
+        assert t2["status"] == "SUCCEEDED"
+
+        # (a) Roll back greenfield turn, keeping only assess turn t1.
+        rb1 = client.post(f"/v1/sessions/{sid}/rollback", json={"keep_turn_ids": [t1["turn_id"]]})
+        assert rb1.status_code == 200, rb1.text
+        view1 = rb1.json()
+        assert [row["turn_id"] for row in view1["turns"]] == [t1["turn_id"]]
+        assert t1["result_id"] in view1["result_ids"]
+        assert t2["result_id"] not in view1["result_ids"]
+
+        # Surviving assess result remains queryable via /layers and /evidence; runner memory rewound.
+        assert client.get(f"/v1/results/{t1['result_id']}/layers", params={"session_id": sid}).status_code == 200
+        assert client.get(f"/v1/results/{t1['result_id']}/evidence/checks", params={"session_id": sid}).status_code == 200
+        handle = conv.handle(sid)
+        assert handle.runner._memory.last_result_id == t1["result_id"]
+        assert handle.runner._memory.last_task_type == "assess"
+        # Persisted turn files: surviving turn intact, dropped turn deleted.
+        persisted_turns = conv.store.load_turns(sid)
+        assert [row["turn_id"] for row in persisted_turns] == [t1["turn_id"]]
+
+        # (b) Roll back with empty keep_turn_ids resets session cleanly.
+        rb_empty = client.post(f"/v1/sessions/{sid}/rollback", json={"keep_turn_ids": []})
+        assert rb_empty.status_code == 200, rb_empty.text
+        view_empty = rb_empty.json()
+        assert view_empty["turns"] == []
+        assert view_empty["result_ids"] == []
+        assert view_empty["params"]["disabled_shelter_ids"] == []
+
+        # (c) Unknown session returns 404.
+        assert client.post("/v1/sessions/nonexistent-sid/rollback", json={"keep_turn_ids": []}).status_code == 404
+    finally:
+        conv.close()
+
+
+def test_round9_disaster_recovery_after_stress_test_uses_undamaged_baseline(tmp_path):
+    """Running assess -> stress_test -> disaster_recovery in ONE session without reset
+    must keep disaster_recovery's Stage 1 baseline undamaged (disabled_shelter_ids == [])."""
+    import time
+    from fastapi.testclient import TestClient
+    from agent.api import ConversationService, create_app
+    from agent.b_client import BClient
+    from agent.service import HarnessService
+    from backend.app import app as b_app
+    from tests.module_c.rule_llm import RuleLLM
+
+    cfg = HarnessConfig(
+        trace_dir=str(tmp_path / "traces"),
+        default_region_id="shiqi",
+        data_version="shelterplan_module_a_v2.0-demo__shiqi",
+    )
+    b_client = BClient(cfg, client=TestClient(b_app))
+    service = HarnessService(cfg, client=b_client, trace_dir=str(tmp_path / "traces"))
+    conv = ConversationService(
+        cfg, service=service, llm=RuleLLM(), store_dir=str(tmp_path / "state"), arm="harness_opt",
+    )
+    client = TestClient(create_app(config=cfg, conversation=conv))
+
+    def _run(sid: str, text: str) -> dict:
+        resp = client.post(f"/v1/sessions/{sid}/turns", json={"text": text})
+        assert resp.status_code == 202
+        tid = resp.json()["turn_id"]
+        deadline = time.time() + 30.0
+        body = client.get(f"/v1/turns/{tid}").json()
+        while body["status"] == "RUNNING" and time.time() < deadline:
+            time.sleep(0.05)
+            body = client.get(f"/v1/turns/{tid}").json()
+        return body
+
+    try:
+        sid = client.post("/v1/sessions", json={"region_id": "shiqi"}).json()["session_id"]
+
+        # 1. Clean baseline assess (exact Round 9 frontend prompt without "无停用").
+        t_assess = _run(
+            sid,
+            "评估石岐街道当前避难服务覆盖情况（全部现状场所正常开放），步行时间为 15 分钟，需求比例为 0.2。",
+        )
+        assert t_assess["status"] == "SUCCEEDED", t_assess
+        baseline_served = t_assess["metrics"]["served_demand"]
+
+        # 2. Stress test disables zs_a0d74bfdf1 in the same session.
+        t_stress = _run(sid, "假设停用 zs_a0d74bfdf1，做压力测试。")
+        assert t_stress["status"] == "SUCCEEDED", t_stress
+        assert t_stress["metrics"]["served_demand"] < baseline_served
+
+        # 3. Disaster recovery runs right after stress_test WITHOUT resetSession.
+        t_rec = _run(
+            sid,
+            (
+                "停用场所 zs_a0d74bfdf1 后先分析受损影响，再在预算 6 内做灾后恢复规划；候选方案："
+                "方案 RECOVERY_zs_5418f17c8e_T1: 给 zs_5418f17c8e 扩容 1600 人，成本 3，不可叠加；"
+                "方案 RECOVERY_zs_04ec8cb884_T1: 给 zs_04ec8cb884 扩容 1000 人，成本 3，不可叠加。"
+            ),
+        )
+        assert t_rec["status"] == "SUCCEEDED", t_rec
+        assert t_rec["task_type"] == "disaster_recovery"
+        rec_metrics = t_rec["metrics"]
+        comp = t_rec["composite"]["comparison"]
+        assert rec_metrics["baseline_served_demand"] == pytest.approx(baseline_served)
+        assert rec_metrics["damaged_served_demand"] < baseline_served
+        assert rec_metrics["recovered_served_demand"] > rec_metrics["damaged_served_demand"]
+        assert comp["damage_service_loss"] > 0
+        assert comp["recovery_service_gain"] > 0
+        assert comp["recovery_ratio"]["status"] == "APPLICABLE"
+        assert comp["recovery_ratio"]["value"] > 0
+
+        # Earlier turns' result_ids remain queryable via /layers & /evidence.
+        for prev_rid in (t_assess["result_id"], t_stress["result_id"]):
+            assert client.get(f"/v1/results/{prev_rid}/layers", params={"session_id": sid}).status_code == 200
+            assert client.get(f"/v1/results/{prev_rid}/evidence/checks", params={"session_id": sid}).status_code == 200
+
+        # Rolling back disaster_recovery restores stress_test state cleanly.
+        rb = client.post(
+            f"/v1/sessions/{sid}/rollback",
+            json={"keep_turn_ids": [t_assess["turn_id"], t_stress["turn_id"]]},
+        )
+        assert rb.status_code == 200, rb.text
+        rb_view = rb.json()
+        assert rb_view["params"]["disabled_shelter_ids"] == ["zs_a0d74bfdf1"]
+        assert t_assess["result_id"] in rb_view["result_ids"]
+        assert t_stress["result_id"] in rb_view["result_ids"]
+        assert t_rec["result_id"] not in rb_view["result_ids"]
+    finally:
+        conv.close()

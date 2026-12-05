@@ -76,6 +76,10 @@ class SessionRequest(BaseModel):
     data_version: str | None = Field(default=None, max_length=128)
 
 
+class RollbackRequest(BaseModel):
+    keep_turn_ids: list[str] = Field(default_factory=list, max_length=200)
+
+
 # --------------------------------------------------------------------------- #
 class SessionHandle:
     def __init__(self, session_id: str, runner: StructuredRunner,
@@ -247,6 +251,83 @@ class ConversationService:
             handle.turns.clear()
             handle.client_turns.clear()
             self._persist(handle)
+        return self.session_view(session_id)
+
+    def rollback_session(self, session_id: str, keep_turn_ids: list[str]) -> dict[str, Any]:
+        """Prune dropped turns while preserving surviving turns, scenario snapshot, and result IDs."""
+        handle = self.handle(session_id)
+        keep_order = [tid for tid in dict.fromkeys(keep_turn_ids or []) if isinstance(tid, str) and tid]
+        if not keep_order:
+            return self.reset_session(session_id)
+
+        keep_set = set(keep_order)
+        with self._lock, handle.lock, handle.envelope_lock:
+            surviving = [(tid, env) for tid, env in handle.turns.items() if tid in keep_set]
+            if not surviving:
+                # None of the requested turn IDs exist in this session; cleanly reset to defaults.
+                need_full_reset = True
+            else:
+                need_full_reset = False
+                dropped_ids = [tid for tid in handle.turns if tid not in keep_set]
+                handle.turns = dict(surviving)
+                handle.client_turns = {
+                    ck: tid for ck, tid in handle.client_turns.items() if tid in keep_set
+                }
+                for tid in dropped_ids:
+                    if self._by_turn.get(tid) == session_id:
+                        self._by_turn.pop(tid, None)
+                    turn_path = self.store._turn_path(tid)  # noqa: SLF001 - prune dropped turn only
+                    try:
+                        turn_path.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+                keep_result_ids: set[str] = set()
+                last_scenario_id: str | None = None
+                last_result_id: str | None = None
+                last_task_type: str | None = None
+                for _tid, env in surviving:
+                    rid = env.get("result_id")
+                    if isinstance(rid, str) and rid:
+                        keep_result_ids.add(rid)
+                    comp = env.get("composite")
+                    if isinstance(comp, dict):
+                        for stage in (comp.get("stages") or []):
+                            if isinstance(stage, dict):
+                                s_rid = stage.get("result_id")
+                                if isinstance(s_rid, str) and s_rid:
+                                    keep_result_ids.add(s_rid)
+                    if env.get("status") == STATUS_SUCCEEDED:
+                        sid = env.get("scenario_id")
+                        if isinstance(sid, str) and sid:
+                            last_scenario_id = sid
+                        t_type = env.get("task_type")
+                        if isinstance(t_type, str) and t_type and t_type != "explain_result":
+                            last_task_type = t_type
+                            if isinstance(rid, str) and rid:
+                                last_result_id = rid
+                        elif last_result_id is None and isinstance(rid, str) and rid:
+                            last_result_id = rid
+
+                self.service.rollback_session(
+                    session_id,
+                    target_scenario_id=last_scenario_id,
+                    target_result_id=last_result_id,
+                    keep_result_ids=keep_result_ids,
+                )
+                handle.dialogue.close("rolled_back")
+                with handle.runner._state_lock:  # noqa: SLF001 - same package boundary
+                    handle.runner._pending.clear()  # noqa: SLF001
+                    handle.runner._memory.last_result_id = last_result_id  # noqa: SLF001
+                    handle.runner._memory.last_task_type = last_task_type  # noqa: SLF001
+                    handle.runner._summaries = [  # noqa: SLF001
+                        row for row in handle.runner._summaries  # noqa: SLF001
+                        if isinstance(row, dict) and row.get("result_id") in keep_result_ids
+                    ]
+                self._persist(handle)
+
+        if need_full_reset:
+            return self.reset_session(session_id)
         return self.session_view(session_id)
 
     def session_view(self, session_id: str) -> dict[str, Any]:
@@ -958,6 +1039,14 @@ def create_app(*, conversation: ConversationService | None = None,
     def reset_session(session_id: str) -> dict[str, Any]:
         try:
             return conversation.reset_session(session_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="unknown session") from exc
+
+    @app.post("/v1/sessions/{session_id}/rollback")
+    def rollback_session(session_id: str, body: RollbackRequest | None = None) -> dict[str, Any]:
+        try:
+            keep = list(body.keep_turn_ids) if body is not None else []
+            return conversation.rollback_session(session_id, keep)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="unknown session") from exc
 
