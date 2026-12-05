@@ -393,7 +393,11 @@ export function PlanPanel({
       const finalBaseGfId = greenfieldTurn?.result_id && finalUseBase ? greenfieldTurn.result_id : null
 
       setBusyLabel('正在模拟受灾影响…')
-      await onRun(buildStressPrompt(region.town, damagedIds, walkMin, demandRatio, finalBaseGfId))
+      const rawStressPrompt = buildStressPrompt(region.town, damagedIds, walkMin, demandRatio, finalBaseGfId)
+      const stressPrompt = greenfieldTurn?.result_id && !finalUseBase
+        ? rawStressPrompt.replace(/步行时间为(\d+(?:\.\d+)?)分钟。/, '步行时间为$1分钟，仅现状已建，不含新建。')
+        : rawStressPrompt
+      await onRun(stressPrompt)
     } finally {
       setBusyLabel(null)
     }
@@ -454,9 +458,11 @@ export function PlanPanel({
         demandRatio,
       })
       setBusyLabel('正在生成恢复方案…')
-      await onRun(
-        buildRecoveryPrompt(region.town, damagedIds, budget, nextCandidates, walkMin, demandRatio, finalBaseGfId),
-      )
+      const rawRecoveryPrompt = buildRecoveryPrompt(region.town, damagedIds, budget, nextCandidates, walkMin, demandRatio, finalBaseGfId)
+      const recoveryPrompt = greenfieldTurn?.result_id && !finalUseBase
+        ? rawRecoveryPrompt.replace(/步行时间为(\d+(?:\.\d+)?)分钟。/, '步行时间为$1分钟，仅现状已建，不含新建。')
+        : rawRecoveryPrompt
+      await onRun(recoveryPrompt)
     } finally {
       setBusyLabel(null)
     }

@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { isDisasterCoveredByGreenfield, useWorkspace } from './state/workspace'
 import { humanizeText } from './components/AgentCopilot'
-import { humanizeAuditText } from './components/EvidenceDrawer'
+import { EvidenceDrawer, humanizeAuditText } from './components/EvidenceDrawer'
 import {
   buildDiagnoseReliefPrompt, buildGreenfieldPrompt, buildRecoveryPrompt, buildStressPrompt,
   isGreenfieldTurn, isOptimizeOrInterveneTurn,
@@ -1419,9 +1419,35 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       '核验点 「拟建永久避难所02」 与 「拟建临时避难所05」 零超载',
     )
 
-    // 3. PlanPanel renders .dx-fn-thumb gliding indicator and flips effectiveUseGreenfieldBase automatically when adding an uncovered shelter
+    // 3. PlanPanel renders .dx-fn-thumb, sends explicit built-only negation after greenfield, and flips smart default on uncovered shelter
+    const r11Submitted: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const result = mockFetch(String(input), init)
+      const url = String(input)
+      if (url === '/api/c/v1/sessions/session-test/turns' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { text: string }
+        r11Submitted.push(body.text)
+        if (body.text.includes('灾后恢复规划')) {
+          return new Response(JSON.stringify({
+            turn_id: 't-rec-built-r11',
+            session_id: 'session-test',
+            status: 'SUCCEEDED',
+            task_type: 'disaster_recovery',
+            result_id: 'res-rec-built-r11',
+            user_text: body.text,
+            metrics: { served_demand: 9200, total_demand: 120343, coverage_ratio: 0.076 },
+          }), { status: 200 })
+        }
+        return new Response(JSON.stringify({
+          turn_id: 't-stress-built-r11',
+          session_id: 'session-test',
+          status: 'SUCCEEDED',
+          task_type: 'stress_test',
+          result_id: 'res-stress-built-r11',
+          user_text: body.text,
+          metrics: { served_demand: 7158, total_demand: 120343, coverage_ratio: 0.059 },
+        }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
       return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
     }))
     useWorkspace.setState({
@@ -1439,12 +1465,99 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(tabList.querySelector('.dx-fn-thumb')).not.toBeNull()
 
     fireEvent.click(screen.getByRole('tab', { name: '受灾模拟' }))
-    // Same disabled shelter -> auto-defaults to 仅现状已建
+    // Same disabled shelter -> auto-defaults to 仅现状已建, and submitting injects built-only negation clause
     expect(screen.getByRole('radio', { name: '仅现状已建' })).toHaveAttribute('aria-checked', 'true')
+    const builtStressBtn = screen.getByRole('button', { name: '开始受灾模拟' })
+    await waitFor(() => expect(builtStressBtn).not.toBeDisabled())
+    fireEvent.click(builtStressBtn)
+    await waitFor(() => {
+      const stressReq = r11Submitted.find((t) => t.includes('执行受灾压力测试'))
+      expect(stressReq).toBeDefined()
+      expect(stressReq).toContain('步行时间为15分钟，仅现状已建，不含新建。')
+      expect(stressReq).not.toContain('基于选址新建方案')
+    })
+
+    // Recovery tab on same covered disaster -> defaults to 仅现状已建 & injects negation clause before 候选项目
+    fireEvent.click(screen.getByRole('tab', { name: '恢复规划' }))
+    expect(screen.getByRole('radio', { name: '仅现状已建' })).toHaveAttribute('aria-checked', 'true')
+    const builtRecBtn = screen.getByRole('button', { name: '生成恢复方案' })
+    await waitFor(() => expect(builtRecBtn).not.toBeDisabled())
+    fireEvent.click(builtRecBtn)
+    await waitFor(() => {
+      const recReq = r11Submitted.find((t) => t.includes('灾后恢复规划'))
+      expect(recReq).toBeDefined()
+      expect(recReq).toContain('步行时间为15分钟，仅现状已建，不含新建。候选项目：')
+      expect(recReq).not.toContain('基于选址新建方案')
+    })
 
     // Adding a 2nd uncovered shelter automatically flips smart default to 含选址新建(+48处) without showing covered hint
     useWorkspace.getState().setStressedShelterIds(['zs_7c10257791', 'zs_ba9e4c3236'])
     await waitFor(() => expect(screen.getByRole('radio', { name: '含选址新建(+48处)' })).toHaveAttribute('aria-checked', 'true'))
     expect(document.querySelector('.dx-base-covered-hint')).toBeNull()
+
+    // 4. EvidenceDrawer strictly separates virtual GF_* rows from built shelter counts on greenfield-based turns
+    cleanup()
+    const evQc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const gfBaseStressTurn = {
+      turn_id: 't-gf-base-ev',
+      session_id: 'session-test',
+      status: 'SUCCEEDED' as const,
+      task_type: 'stress_test',
+      result_id: 'res-gf-base-ev',
+      greenfield_base: { result_id: 'res-gf-d', total_new_sites: 2 },
+      metrics: { served_demand: 10800, total_demand: 120343, coverage_ratio: 0.09 },
+    }
+    const mixedShelters = [
+      {
+        shelter_id: 'zs_7c10257791', name: '中山市实验小学', address: '石岐街道', community: '民生社区',
+        capacity: 2732, area_sqm: 5000, phone: null, capacity_level: 'high', lon: 113.38, lat: 22.54,
+      },
+      {
+        shelter_id: 'zs_ba9e4c3236', name: '石岐第一城小学', address: '石岐街道', community: '凤鸣社区',
+        capacity: 1400, area_sqm: 3000, phone: null, capacity_level: 'mid', lon: 113.37, lat: 22.53,
+      },
+      {
+        shelter_id: 'GF_PERM_01', name: '杨仙逸小学片区·拟建永久所01', address: '杨仙逸片区', community: '杨仙逸社区',
+        capacity: 5000, area_sqm: null, phone: null, capacity_level: 'high', lon: 113.381, lat: 22.541,
+      },
+      {
+        shelter_id: 'GF_TEMP_02', name: '莲塘片区·拟建临时点02', address: '莲塘片区', community: '莲塘社区',
+        capacity: 1800, area_sqm: null, phone: null, capacity_level: 'mid', lon: 113.385, lat: 22.545,
+      },
+    ]
+    const mixedRows = [
+      { shelter_id: 'zs_7c10257791', load_persons: 2100, utilization: 0.77 },
+      { shelter_id: 'zs_ba9e4c3236', load_persons: 1400, utilization: 1.0 },
+      { shelter_id: 'GF_PERM_01', load_persons: 5000, utilization: 1.0 },
+      { shelter_id: 'GF_TEMP_02', load_persons: 1800, utilization: 1.0 },
+    ]
+    useWorkspace.setState({
+      messages: [
+        { id: 't-gf-base-ev', role: 'assistant', text: '', createdAt: '2026-12-06T00:00:00Z', turn: gfBaseStressTurn },
+      ],
+    })
+    render(
+      <QueryClientProvider client={evQc}>
+        <EvidenceDrawer
+          onClose={() => {}}
+          sessionId="session-test"
+          resultId="res-gf-base-ev"
+          region={regionMetadata}
+          shelters={mixedShelters}
+          resultRows={mixedRows}
+        />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(await screen.findByRole('tab', { name: /场所负荷/ }))
+    await waitFor(() => {
+      const summary = document.querySelector('.ev-loads-summary')
+      expect(summary?.textContent).toContain('拟建 2 处（永久 1 · 临时 1）')
+      expect(summary?.textContent).toContain('现状 2 处')
+      expect(summary?.textContent).not.toContain('现状 4 处')
+    })
+    expect(screen.getByText('杨仙逸小学片区·拟建永久所01')).toBeInTheDocument()
+    expect(screen.getByText('莲塘片区·拟建临时点02')).toBeInTheDocument()
+    expect(document.body.textContent).not.toContain('GF_PERM_01')
+    expect(document.body.textContent).not.toContain('GF_TEMP_02')
   })
 })

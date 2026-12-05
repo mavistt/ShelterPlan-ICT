@@ -1756,38 +1756,103 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
     return map
   }, [isGreenfield, matchedTurn?.composite?.comparison, recoveryPlan?.candidates, selectedOptionIds])
 
+  const isVirtualShelterId = (id: string) => /^GF_(?:PERM|TEMP)_/i.test(id)
+
   const virtualLoadItems = useMemo<ShelterLoadItem[]>(() => {
-    if (!isGreenfield || proposedSites.length === 0) return []
-    return [...proposedSites]
-      .sort((a, b) => {
-        const diff = (b.served_persons ?? 0) - (a.served_persons ?? 0)
-        if (Math.abs(diff) > 0.5) return diff
-        if (a.facility_type !== b.facility_type) return a.facility_type === 'permanent' ? -1 : 1
-        return a.name.localeCompare(b.name, 'zh-CN')
-      })
-      .map((site): ShelterLoadItem => {
-        const cap = Number.isFinite(site.capacity_persons) ? site.capacity_persons : 0
-        const load = Number.isFinite(site.served_persons) ? site.served_persons : 0
-        const rawUtil = Number.isFinite(site.utilization) ? site.utilization : (cap > 0 ? load / cap : 0)
+    if (isGreenfield && proposedSites.length > 0) {
+      return [...proposedSites]
+        .sort((a, b) => {
+          const diff = (b.served_persons ?? 0) - (a.served_persons ?? 0)
+          if (Math.abs(diff) > 0.5) return diff
+          if (a.facility_type !== b.facility_type) return a.facility_type === 'permanent' ? -1 : 1
+          return a.name.localeCompare(b.name, 'zh-CN')
+        })
+        .map((site): ShelterLoadItem => {
+          const cap = Number.isFinite(site.capacity_persons) ? site.capacity_persons : 0
+          const load = Number.isFinite(site.served_persons) ? site.served_persons : 0
+          const rawUtil = Number.isFinite(site.utilization) ? site.utilization : (cap > 0 ? load / cap : 0)
+          const utilizationPct = rawUtil <= 1.0001 ? rawUtil * 100 : rawUtil
+          return {
+            shelterId: site.site_id,
+            name: site.name,
+            community: site.nearest_community ?? '',
+            load,
+            capacity: cap,
+            addedCapacity: 0,
+            tierLabel: null,
+            utilizationPct,
+            damaged: false,
+            expanded: false,
+            virtualType: site.facility_type === 'temporary' ? 'temporary' : 'permanent',
+            costUnits: Number.isFinite(site.cost_units) ? site.cost_units : null,
+            lon: Number.isFinite(site.lon) ? site.lon : null,
+            lat: Number.isFinite(site.lat) ? site.lat : null,
+          }
+        })
+    }
+
+    const vRows: Array<{ shelter_id: string; load?: number; utilization?: number; capacity?: number }> = []
+    if (resultRows.length > 0) {
+      for (const r of resultRows) {
+        if (!r.shelter_id || (!proposedSiteMap.has(r.shelter_id) && !isVirtualShelterId(r.shelter_id))) continue
+        vRows.push({
+          shelter_id: r.shelter_id,
+          load: num(r.load_persons) ?? undefined,
+          utilization: num(r.utilization) ?? undefined,
+          capacity: num(r.capacity_persons) ?? undefined,
+        })
+      }
+    } else if (shelterLoadsQuery.data?.items?.length) {
+      for (const item of shelterLoadsQuery.data.items) {
+        const rec = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>
+        const sid = String(rec.key ?? rec.shelter_id ?? '')
+        if (!sid || (!proposedSiteMap.has(sid) && !isVirtualShelterId(sid))) continue
+        vRows.push({
+          shelter_id: sid,
+          load: num(rec.value ?? rec.load_persons) ?? 0,
+          utilization: num(rec.utilization) ?? undefined,
+          capacity: num(rec.capacity_persons) ?? undefined,
+        })
+      }
+    }
+
+    return vRows
+      .map((row): ShelterLoadItem => {
+        const s = shelterMap.get(row.shelter_id)
+        const ps = proposedSiteMap.get(row.shelter_id)
+        const gfMatch = row.shelter_id.match(/^GF_(PERM|TEMP)_(\d+)$/i)
+        const virtualType: 'permanent' | 'temporary' = ps
+          ? (ps.facility_type === 'temporary' ? 'temporary' : 'permanent')
+          : (gfMatch?.[1].toUpperCase() === 'TEMP' ? 'temporary' : 'permanent')
+        const fallbackCap = virtualType === 'permanent' ? 5000 : 1800
+        const cap = row.capacity ?? (ps && Number.isFinite(ps.capacity_persons) ? ps.capacity_persons : (s && s.capacity > 0 ? s.capacity : fallbackCap))
+        const load = row.load ?? (row.utilization !== undefined && cap > 0 ? row.utilization * cap : 0)
+        const rawUtil = row.utilization !== undefined ? row.utilization : (cap > 0 ? load / cap : 0)
         const utilizationPct = rawUtil <= 1.0001 ? rawUtil * 100 : rawUtil
         return {
-          shelterId: site.site_id,
-          name: site.name,
-          community: site.nearest_community ?? '',
+          shelterId: row.shelter_id,
+          name: ps?.name ?? s?.name ?? formatShelterName(row.shelter_id, shelterMap, proposedSiteMap),
+          community: ps?.nearest_community ?? s?.community ?? (virtualType === 'permanent' ? '拟建永久避难所' : '拟建临时避难所'),
           load,
           capacity: cap,
           addedCapacity: 0,
           tierLabel: null,
           utilizationPct,
-          damaged: false,
+          damaged: damagedIdSet.has(row.shelter_id),
           expanded: false,
-          virtualType: site.facility_type === 'temporary' ? 'temporary' : 'permanent',
-          costUnits: Number.isFinite(site.cost_units) ? site.cost_units : null,
-          lon: Number.isFinite(site.lon) ? site.lon : null,
-          lat: Number.isFinite(site.lat) ? site.lat : null,
+          virtualType,
+          costUnits: ps && Number.isFinite(ps.cost_units) ? ps.cost_units : (virtualType === 'permanent' ? 5 : 2),
+          lon: ps && Number.isFinite(ps.lon) ? ps.lon : (s ? s.lon : null),
+          lat: ps && Number.isFinite(ps.lat) ? ps.lat : (s ? s.lat : null),
         }
       })
-  }, [isGreenfield, proposedSites])
+      .sort((a, b) => {
+        const diff = b.load - a.load
+        if (Math.abs(diff) > 0.5) return diff
+        if (a.virtualType !== b.virtualType) return a.virtualType === 'permanent' ? -1 : 1
+        return a.name.localeCompare(b.name, 'zh-CN')
+      })
+  }, [damagedIdSet, isGreenfield, proposedSiteMap, proposedSites, resultRows, shelterLoadsQuery.data?.items, shelterMap])
 
   const existingLoadItems = useMemo<ShelterLoadItem[]>(() => {
     const rows: Array<{ shelter_id: string; load?: number; utilization?: number; capacity?: number }> = []
@@ -1800,7 +1865,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
 
     if (gfUtilRows.length > 0) {
       for (const r of gfUtilRows) {
-        if (!r.shelter_id || proposedSiteMap.has(r.shelter_id)) continue
+        if (!r.shelter_id || proposedSiteMap.has(r.shelter_id) || isVirtualShelterId(r.shelter_id)) continue
         rows.push({
           shelter_id: r.shelter_id,
           load: num(r.load_persons) ?? undefined,
@@ -1810,7 +1875,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
       }
     } else if (resultRows.length > 0) {
       for (const r of resultRows) {
-        if (!r.shelter_id || proposedSiteMap.has(r.shelter_id)) continue
+        if (!r.shelter_id || proposedSiteMap.has(r.shelter_id) || isVirtualShelterId(r.shelter_id)) continue
         rows.push({
           shelter_id: r.shelter_id,
           load: num(r.load_persons) ?? undefined,
@@ -1822,7 +1887,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
       for (const item of shelterLoadsQuery.data.items) {
         const rec = (typeof item === 'object' && item !== null ? item : {}) as Record<string, unknown>
         const sid = String(rec.key ?? rec.shelter_id ?? '')
-        if (!sid || proposedSiteMap.has(sid)) continue
+        if (!sid || proposedSiteMap.has(sid) || isVirtualShelterId(sid)) continue
         rows.push({
           shelter_id: sid,
           load: num(rec.value ?? rec.load_persons) ?? 0,
@@ -1931,13 +1996,13 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
   }, [existingLoadItems.length, loadItems])
 
   const damagedNames = useMemo(
-    () => Array.from(damagedIdSet).map((id) => formatShelterName(id, shelterMap)),
-    [damagedIdSet, shelterMap],
+    () => Array.from(damagedIdSet).map((id) => formatShelterName(id, shelterMap, proposedSiteMap)),
+    [damagedIdSet, proposedSiteMap, shelterMap],
   )
 
   const selectedOptionLabels = useMemo(
-    () => selectedOptionIds.map((id) => formatOptionLabel(id, shelterMap)),
-    [selectedOptionIds, shelterMap],
+    () => selectedOptionIds.map((id) => formatOptionLabel(id, shelterMap, proposedSiteMap)),
+    [proposedSiteMap, selectedOptionIds, shelterMap],
   )
 
   // Execution trace: composite 6-stage pipeline + granular S01..S12 trace + optional tool_trace

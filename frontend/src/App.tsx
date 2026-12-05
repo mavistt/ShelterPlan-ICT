@@ -910,9 +910,11 @@ export default function App() {
       walkMin: wm,
       demandRatio: dr,
     })
-    const rTurn = await flow.run(
-      buildRecoveryPrompt(region.town, damagedIds, budget, candidates, wm, dr, finalBaseGfId),
-    )
+    const rawRecPrompt = buildRecoveryPrompt(region.town, damagedIds, budget, candidates, wm, dr, finalBaseGfId)
+    const recPrompt = greenfieldTurn?.result_id && !finalUseBase
+      ? rawRecPrompt.replace(/步行时间为(\d+(?:\.\d+)?)分钟。/, '步行时间为$1分钟，仅现状已建，不含新建。')
+      : rawRecPrompt
+    const rTurn = await flow.run(recPrompt)
     if (rTurn?.status === 'SUCCEEDED' && useWorkspace.getState().regionId === targetRegionId) {
       useWorkspace.getState().setSelectedShelterId(null)
       useWorkspace.getState().setPage('results')
