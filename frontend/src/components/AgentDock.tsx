@@ -126,6 +126,14 @@ function humanizeUserPrompt(text: string, shelterById: Map<string, ShelterRecord
     ].filter(Boolean)
     return `恢复规划：${parts.join('，')}`
   }
+  if (/^请诊断.+瓶颈原因并给出扩容干预方案/.test(trimmed)) {
+    const reliefBudget = trimmed.match(/预算为\s*(\d+(?:\.\d+)?)/)
+    const parts = [
+      reliefBudget ? `预算 ${reliefBudget[1]} 单位` : null,
+      condParts.length ? condParts.join(' · ') : null,
+    ].filter(Boolean)
+    return parts.length ? `当前情况如何缓解（${parts.join(' · ')}）` : '当前情况如何缓解'
+  }
   return humanizeText(trimmed, shelterById)
 }
 
@@ -443,20 +451,33 @@ function MiniMetricStrip({ turn, hasBottleneck = false }: { turn: TurnEnvelope; 
       ? m.served_demand
       : null
   const totalDemand = typeof m.total_demand === 'number' && m.total_demand > 0 ? m.total_demand : null
-  const walk = typeof m.weighted_walk_time_min === 'number' ? m.weighted_walk_time_min : null
+  const walk = typeof m.optimized_weighted_walk_time_min === 'number'
+    ? m.optimized_weighted_walk_time_min
+    : typeof m.weighted_walk_time_min === 'number'
+      ? m.weighted_walk_time_min
+      : null
   const isStress = turn.task_type === 'stress_test'
+  const isInterveneGain = (turn.task_type === 'diagnose_intervene' || turn.task_type === 'optimize' || turn.task_type === 'optimize_budget')
+    && typeof m.optimized_served_demand === 'number'
+    && typeof m.served_demand === 'number'
+    && m.optimized_served_demand > m.served_demand
+  const reliefGain = isInterveneGain
+    ? Math.round((m.optimized_served_demand as number) - (m.served_demand as number))
+    : null
 
   if (cov !== null) {
     items.push({
-      label: '覆盖率',
+      label: isInterveneGain ? '扩容后覆盖' : '覆盖率',
       value: `${(cov <= 1.0001 ? cov * 100 : cov).toFixed(1)}%`,
-      tone: isStress ? 'vermilion' : 'blue',
+      tone: isStress ? 'vermilion' : isInterveneGain ? 'pine' : 'blue',
     })
   }
   if (served !== null) {
-    items.push({ label: '已服务', value: `${intFmt.format(Math.round(served))} 人` })
+    items.push({ label: isInterveneGain ? '扩容后服务' : '已服务', value: `${intFmt.format(Math.round(served))} 人` })
   }
-  if (walk !== null) {
+  if (reliefGain !== null && reliefGain > 0) {
+    items.push({ label: '扩容新增', value: `+${intFmt.format(reliefGain)} 人`, tone: 'pine' })
+  } else if (walk !== null) {
     items.push({ label: '加权步行', value: `${walk.toFixed(1)} 分钟` })
   }
   if (!items.length) return null
@@ -642,17 +663,19 @@ function AssistantBubble({
             )}
 
             {showMapAction && (
-              recoveryComp && actionTargets.length >= 3 ? (
+              (recoveryComp && actionTargets.length >= 3) || (actionTargets.length >= 3 && actionTargets.some((t) => t.tierLabel)) ? (
                 <div className="ad-map-actions-stack">
                   <div className="ad-action-primary-row">
-                    <button
-                      type="button"
-                      className="ad-map-btn results"
-                      onClick={onOpenResults}
-                    >
-                      <span>查看效果简报</span>
-                      <ArrowRight size={12} />
-                    </button>
+                    {recoveryComp && (
+                      <button
+                        type="button"
+                        className="ad-map-btn results"
+                        onClick={onOpenResults}
+                      >
+                        <span>查看效果简报</span>
+                        <ArrowRight size={12} />
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="ad-map-btn primary"
@@ -755,6 +778,7 @@ export function AgentDock({
   const budgetId = useWorkspace((s) => s.budgetId)
   const selectedShelterId = useWorkspace((s) => s.selectedShelterId)
   const stressedShelterIds = useWorkspace((s) => s.stressedShelterIds)
+  const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
   const setWalkMin = useWorkspace((s) => s.setWalkMin)
   const setDemandRatio = useWorkspace((s) => s.setDemandRatio)
   const setBudgetId = useWorkspace((s) => s.setBudgetId)
@@ -795,6 +819,36 @@ export function AgentDock({
     () => messages.some((m) => m.turn?.status === 'SUCCEEDED' && m.turn.task_type !== 'explain_result'),
     [messages],
   )
+
+  const lastSpatialContext = useMemo(() => {
+    const spatialTypes = new Set([
+      'assess', 'stress_test', 'disaster_recovery', 'diagnose_intervene', 'optimize', 'optimize_budget',
+    ])
+    let spatialTurn: TurnEnvelope | null = null
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const t = messages[i].turn
+      if (t?.status === 'SUCCEEDED' && ((t.task_type && spatialTypes.has(t.task_type)) || t.composite?.comparison)) {
+        spatialTurn = t
+        break
+      }
+    }
+    const lastSpatialTask = spatialTurn
+      ? (spatialTurn.task_type ?? (spatialTurn.composite?.comparison ? 'disaster_recovery' : null))
+      : null
+    let lastDamagedIds: string[] = []
+    if (lastSpatialTask === 'disaster_recovery' && recoveryPlan?.damagedIds?.length) {
+      lastDamagedIds = recoveryPlan.damagedIds
+    } else if (spatialTurn?.user_text && (lastSpatialTask === 'disaster_recovery' || lastSpatialTask === 'stress_test')) {
+      const beforeCand = spatialTurn.user_text.split('候选项目')[0] ?? spatialTurn.user_text
+      lastDamagedIds = Array.from(new Set((beforeCand.match(/zs_[a-f0-9]{6,12}/gi) ?? []).map((id) => id.toLowerCase())))
+    }
+    const compBudget = spatialTurn?.composite?.comparison?.budget_units
+      ?? spatialTurn?.composite?.comparison?.recovered?.budget_units
+    const lastRecoveryBudget = lastSpatialTask === 'disaster_recovery'
+      ? (typeof compBudget === 'number' ? compBudget : recoveryPlan?.budget ?? null)
+      : null
+    return { lastSpatialTask, lastDamagedIds, lastRecoveryBudget }
+  }, [messages, recoveryPlan])
 
   const isBusy = submitting || activeStatus === 'RUNNING'
   const inputDisabled = !ready || isBusy || demoRunning
@@ -854,12 +908,15 @@ export function AgentDock({
     if (localError !== dismissedError) setDismissedError(null)
   }, [localError, dismissedError])
 
-  const followUpChips = useMemo(() => {
+  const followUpChips = useMemo<Array<{ label: string; prompt: string; featured: boolean; nlRoute?: boolean }>>(() => {
     const justExplained = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'explain_result'
     const justDiagnosed = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'diagnose_intervene'
+    const afterAssessOrStress = lastSpatialContext.lastSpatialTask === 'assess' || lastSpatialContext.lastSpatialTask === 'stress_test'
     if (hasSubstantiveResult && justExplained) {
       return [
-        { label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: true },
+        afterAssessOrStress
+          ? { label: '当前情况如何缓解', prompt: '当前情况如何缓解', featured: true, nlRoute: true }
+          : { label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: true },
         { label: '10分 vs 20分步行', prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。', featured: false },
         { label: '20 分钟重评覆盖', prompt: `评估${region.town}当前避难服务覆盖情况，需求比例为${Number(demandRatio.toFixed(2))}，步行时间为20分钟。`, featured: false },
       ]
@@ -867,9 +924,11 @@ export function AgentDock({
     if (hasSubstantiveResult) {
       return [
         { label: '解释一下刚才的结果', prompt: '解释一下刚才的结果', featured: true },
-        ...(justDiagnosed
-          ? [{ label: '20 分钟重评覆盖', prompt: `评估${region.town}当前避难服务覆盖情况，需求比例为${Number(demandRatio.toFixed(2))}，步行时间为20分钟。`, featured: false }]
-          : [{ label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: false }]),
+        ...(afterAssessOrStress
+          ? [{ label: '当前情况如何缓解', prompt: '当前情况如何缓解', featured: true, nlRoute: true }]
+          : justDiagnosed
+            ? [{ label: '20 分钟重评覆盖', prompt: `评估${region.town}当前避难服务覆盖情况，需求比例为${Number(demandRatio.toFixed(2))}，步行时间为20分钟。`, featured: false }]
+            : [{ label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: false }]),
         { label: '10分 vs 20分步行', prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。', featured: false },
       ]
     }
@@ -891,7 +950,7 @@ export function AgentDock({
         featured: false,
       },
     ]
-  }, [demandRatio, hasSubstantiveResult, latestAssistantTurn?.status, latestAssistantTurn?.task_type, region.town, walkMin])
+  }, [demandRatio, hasSubstantiveResult, lastSpatialContext.lastSpatialTask, latestAssistantTurn?.status, latestAssistantTurn?.task_type, region.town, walkMin])
 
   const getCachedResultRows = useCallback((): AssignmentRow[] => {
     if (!queryClient || !sessionId || !activeResultId) return []
@@ -925,7 +984,21 @@ export function AgentDock({
       budgetId,
       selectedShelterId,
       stressedShelterIds,
+      lastSpatialTask: lastSpatialContext.lastSpatialTask,
+      lastDamagedIds: lastSpatialContext.lastDamagedIds,
+      lastRecoveryBudget: lastSpatialContext.lastRecoveryBudget,
     })
+
+    if (cmd.kind === 'diagnose_relief') {
+      setWalkMin(cmd.walkMin)
+      setDemandRatio(cmd.demandRatio)
+      setBudgetId(cmd.budgetId)
+      if (useWorkspace.getState().page === 'plan' && !cmd.preserveSession) {
+        flyToOverview({ duration: 900 })
+      }
+      void onRun(cmd.prompt, { fresh: !cmd.preserveSession, displayText: cmd.displayText })
+      return
+    }
 
     if (cmd.kind === 'recover') {
       setPage('plan')
@@ -1163,7 +1236,7 @@ export function AgentDock({
                       type="button"
                       className={`ad-starter-btn ${chip.featured ? 'is-featured' : ''}`}
                       disabled={inputDisabled}
-                      onClick={() => handleSend(chip.prompt, { passthrough: !chip.prompt.startsWith('评估') })}
+                      onClick={() => handleSend(chip.prompt, { passthrough: !chip.nlRoute && !chip.prompt.startsWith('评估') })}
                     >
                       <span>{chip.label}</span>
                       <ArrowUp size={12} className="ad-starter-arrow" />
@@ -1218,7 +1291,7 @@ export function AgentDock({
                     type="button"
                     className={`ad-chip ${chip.featured ? 'is-featured' : ''}`}
                     disabled={inputDisabled}
-                    onClick={() => handleSend(chip.prompt, { passthrough: !chip.prompt.startsWith('评估') })}
+                    onClick={() => handleSend(chip.prompt, { passthrough: !chip.nlRoute && !chip.prompt.startsWith('评估') })}
                   >
                     {chip.label}
                   </button>

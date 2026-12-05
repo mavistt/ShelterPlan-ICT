@@ -439,4 +439,166 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(stressSummary.bullets.join('\n')).toContain('挽回 +358 人')
     expect(stressSummary.bullets.join('\n')).toContain('8,000 人')
   })
+
+  it('context-routes 「当前情况如何缓解」 across cold baseline, active stress, and post-recovery states without hijacking bypass phrases', () => {
+    const baseCtx = {
+      town: '石岐街道',
+      shelters,
+      resultRows: [
+        { shelter_id: 'zs_a0d74bfdf1', load_persons: 4800, utilization: 1 },
+        { shelter_id: 'zs_7c10257791', load_persons: 2732, utilization: 0.34 },
+        { shelter_id: 'zs_c8867d526a', load_persons: 300, utilization: 1 },
+        { shelter_id: 'zs_9886d2ef6a', load_persons: 100, utilization: 1 },
+        { shelter_id: 'zs_16e73eb7d2', load_persons: 10, utilization: 1 },
+      ],
+      walkMin: 15,
+      demandRatio: 0.2,
+      budgetId: 'high' as const,
+      selectedShelterId: null,
+      stressedShelterIds: [] as string[],
+    }
+
+    // (1) Cold start / undamaged baseline -> diagnose_relief with 10 multi-tier options & preserveSession: false
+    const cold = resolveNaturalLanguageCommand({ ...baseCtx, text: '当前情况如何缓解', lastSpatialTask: null })
+    expect(cold.kind).toBe('diagnose_relief')
+    if (cold.kind === 'diagnose_relief') {
+      expect(cold.disabledIds).toEqual([])
+      expect(cold.preserveSession).toBe(false)
+      expect(cold.candidates.length).toBeGreaterThanOrEqual(8)
+      expect(cold.prompt).toContain('瓶颈原因并给出扩容干预方案')
+      expect(cold.displayText).toBe('当前情况如何缓解')
+    }
+
+    // (2) Active unrecovered stress_test -> recover on damaged shelter
+    const stressed = resolveNaturalLanguageCommand({
+      ...baseCtx,
+      text: '当前情况如何缓解',
+      stressedShelterIds: ['zs_a0d74bfdf1'],
+      lastSpatialTask: 'stress_test',
+      lastDamagedIds: ['zs_a0d74bfdf1'],
+    })
+    expect(stressed.kind).toBe('recover')
+    if (stressed.kind === 'recover') {
+      expect(stressed.damagedIds).toEqual(['zs_a0d74bfdf1'])
+      expect(stressed.displayText).toBe('当前情况如何缓解')
+    }
+
+    // (3a) Post-recovery follow-up on same params -> diagnose_relief with preserveSession: true
+    const postRec = resolveNaturalLanguageCommand({
+      ...baseCtx,
+      text: '当前情况如何缓解',
+      stressedShelterIds: ['zs_a0d74bfdf1'],
+      lastSpatialTask: 'disaster_recovery',
+      lastDamagedIds: ['zs_a0d74bfdf1'],
+      lastRecoveryBudget: 12,
+    })
+    expect(postRec.kind).toBe('diagnose_relief')
+    if (postRec.kind === 'diagnose_relief') {
+      expect(postRec.preserveSession).toBe(true)
+      expect(postRec.disabledIds).toEqual(['zs_a0d74bfdf1'])
+      expect(postRec.budget).toBe(12)
+      expect(postRec.prompt).toContain('停用场所 zs_a0d74bfdf1')
+    }
+
+    // (3b) Post-recovery escalation ("还能怎么进一步缓解") when budget < 16 -> recover upgraded to max (16)
+    const escalate = resolveNaturalLanguageCommand({
+      ...baseCtx,
+      text: '还能怎么进一步缓解',
+      stressedShelterIds: ['zs_a0d74bfdf1'],
+      lastSpatialTask: 'disaster_recovery',
+      lastDamagedIds: ['zs_a0d74bfdf1'],
+      lastRecoveryBudget: 12,
+    })
+    expect(escalate.kind).toBe('recover')
+    if (escalate.kind === 'recover') {
+      expect(escalate.budget).toBe(16)
+      expect(escalate.budgetId).toBe('max')
+    }
+
+    // Never hijack bypass/ambiguous utterances
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '别问参数了，你随便定个预算直接跑优化。' }).kind).toBe('passthrough')
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '你看着办吧。' }).kind).toBe('passthrough')
+  })
+
+  it('synthesizes combined bottleneck breakdown and multi-tier relief plan for diagnose_intervene and surfaces relief chip after assess', () => {
+    const diagTurn: TurnEnvelope = {
+      turn_id: 't-diag-relief-1',
+      session_id: 's-1',
+      status: 'SUCCEEDED',
+      task_type: 'diagnose_intervene',
+      result_id: 'r-diag-1',
+      metrics: {
+        served_demand: 11958,
+        optimized_served_demand: 14498,
+        total_demand: 120343,
+        coverage_ratio: 0.0994,
+        optimized_coverage_ratio: 0.1205,
+        weighted_walk_time_min: 8.55,
+      },
+      greedy_comparison: {
+        status: 'available',
+        greedy_served_demand: 14308,
+        served_demand_gap: 190,
+      },
+      message: [
+        '【结论】瓶颈诊断完成。',
+        "【未服务节点】6,790 个；按原因分组 {'NO_LEGAL_CONNECTION': 5293, 'CAPACITY_COMPETITION_OR_INSUFFICIENCY': 1497}。",
+        '【未服务人数（按原因）】NO_LEGAL_CONNECTION: 91,000.00 人；CAPACITY_COMPETITION_OR_INSUFFICIENCY: 17,385.00 人',
+        '【干预优化】选中措施：RECOVERY_zs_9886d2ef6a_T2、RECOVERY_zs_16e73eb7d2_T1。总成本 8.00 / 预算 12.00。',
+        '【覆盖变化】优化前基线已服务 11,958.00 人；优化后 14,498.00 人；变化 2,540.00 人。',
+        '【Greedy对照】Greedy 已服务 14,308.00 人；MIP 差值 190.00 人。',
+      ].join('\n'),
+    }
+
+    const summary = buildExecutiveSummary(diagTurn, diagTurn.message ?? '', shelterById)
+    expect(summary.headline).toContain('108,385 人')
+    expect(summary.headline).toContain('+2,540 人')
+    expect(summary.headline).toContain('14,498 人')
+    expect(summary.bullets.join('\n')).toContain('「中山市华侨中学初中部 · Ⅱ档」')
+    expect(summary.bullets.join('\n')).toContain('「石岐街道烟墩社区应急避难场所 · Ⅰ档」')
+    expect(summary.bullets.join('\n')).toContain('+190 人')
+    expect(summary.bullets.join('\n')).toContain('容量满载缺口')
+    expect(summary.bullets.join('\n')).toContain('步行距离盲区')
+    expect(summary.bottleneck?.noConnPersons).toBe(91000)
+
+    // Render AgentDock after an assess turn and verify featured 「当前情况如何缓解」 follow-up chip triggers diagnose_relief
+    const onRun = vi.fn().mockResolvedValue(null)
+    useWorkspace.setState({
+      agentOpen: true,
+      messages: [
+        { id: 'u-a', role: 'user', text: '评估现状', createdAt: '2026-12-05T02:00:00Z' },
+        {
+          id: 't-a',
+          role: 'assistant',
+          text: '',
+          createdAt: '2026-12-05T02:00:01Z',
+          turn: {
+            turn_id: 't-a',
+            session_id: 's-1',
+            status: 'SUCCEEDED',
+            task_type: 'assess',
+            result_id: 'r-a',
+            metrics: { served_demand: 11958, total_demand: 120343, coverage_ratio: 0.0994 },
+            message: '【结论】现状评估完成。',
+          },
+        },
+      ],
+    })
+    render(
+      <AgentDock
+        region={region}
+        shelters={shelters}
+        ready
+        submitting={false}
+        localError={null}
+        onRun={onRun}
+      />,
+    )
+    const reliefChip = screen.getByRole('button', { name: '当前情况如何缓解' })
+    fireEvent.click(reliefChip)
+    expect(onRun).toHaveBeenCalledWith(
+      expect.stringContaining('瓶颈原因并给出扩容干预方案'),
+      expect.objectContaining({ fresh: true, displayText: '当前情况如何缓解' }),
+    )
+  })
 })

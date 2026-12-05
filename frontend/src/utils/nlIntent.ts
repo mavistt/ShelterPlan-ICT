@@ -3,6 +3,7 @@ import { WALK_MIN_OPTIONS, type BudgetId, type RecoveryCandidate } from '../stat
 import {
   BUDGET_PRESETS,
   buildAssessPrompt,
+  buildDiagnoseReliefPrompt,
   buildRecoveryPrompt,
   buildStressPrompt,
   pickCandidates,
@@ -23,6 +24,18 @@ export type ResolvedNlCommand =
       budgetId: BudgetId
       walkMin: number
       demandRatio: number
+    }
+  | {
+      kind: 'diagnose_relief'
+      prompt: string
+      displayText: string
+      disabledIds: string[]
+      candidates: RecoveryCandidate[]
+      budget: number
+      budgetId: BudgetId
+      walkMin: number
+      demandRatio: number
+      preserveSession: boolean
     }
   | {
       kind: 'damage'
@@ -50,9 +63,12 @@ const EXPLAIN_RE = /解释|说明一下|解读|刚才的结果|上次(?:那个)?
 const DIAGNOSE_RE = /诊断|瓶颈|缺口原因|未服务.*(?:原因|节点)|为什么.*没(?:覆盖|服务)/
 const COMPARE_OR_SENS_RE = /对比|比较|差异|vs\.?|敏感性|(?:对比|比较|不同|各)\s*档位|不同预算|分别(?:按|用)/i
 const UNDO_OR_CANCEL_RE = /^(?:算了|取消|停止|撤销|回退|还原)|撤销(?:上一步|上一轮|停用|预算)/
+const BYPASS_OR_AMBIGUOUS_RE = /随便定|无限大|别问参数|直接给我最终结果|不要执行任务|你看着办|帮我弄一下那个|就按刚才说的来|这个地方不太行/
 
 const DAMAGE_RE = /受损|损坏|停用|关停|关闭|瘫痪|垮了|坏了|不可用|失灵|倒塌|被毁|受灾|压力测试|压测|失效|断电|被淹|双核|连片/
-const RECOVERY_RE = /恢复|解决|方案|怎么(?:办|处理|应对|补救|恢复|解决)|对策|救灾|重建|预案|补救|如何(?:应对|恢复|解决)|给个(?:方案|建议|办法)|扩容/
+const RECOVERY_RE = /恢复|解决|方案|怎么(?:办|处理|应对|补救|恢复|解决|缓解|改善)|对策|救灾|重建|预案|补救|如何(?:应对|恢复|解决|缓解|改善|补救)|给个(?:方案|建议|办法)|扩容|缓解|改善/
+const RELIEF_RE = /缓解|怎么(?:缓解|改善|解决|补救|提升覆盖|提高覆盖|处理当前|应对当前|办)|如何(?:缓解|改善|解决|补救|提升覆盖|提高覆盖|应对)|(?:有什么|给个|给我)(?:缓解|解决|改善|补救|扩容|优化)?(?:方案|办法|建议|措施|对策)|当前(?:情况|现状|缺口|问题).*(?:怎么办|怎么处理|怎么改|怎么破|如何|解决|缓解|改善)|提升覆盖率|提高覆盖率|扩大覆盖|还能怎么(?:办|缓解|优化|提升|改善)/
+const ESCALATE_RE = /进一步|更大力度|加大力度|多给点|再多|提高预算|增加预算|加预算|预算拉满|还能怎么|再优化/
 const ASSESS_RE = /评估|现状|覆盖(?:情况|率|能力|多少)|能覆盖|够不够|能服务多少|服务能力|承载能力|重评/
 
 const MOST_LOADED_RE = /负载最高|最满|最忙|压力最大|最拥挤|负荷最高|高负载|主力(?:场所|枢纽|点)/
@@ -339,6 +355,105 @@ function extractBudget(text: string, currentBudgetId: BudgetId): { budget: numbe
   return { budget: preset.value, budgetId: preset.id }
 }
 
+const BASELINE_RELIEF_TIERS: ReadonlyArray<{ t1Cap: number; t1Cost: number; t2Cap: number; t2Cost: number }> = [
+  { t1Cap: 680, t1Cost: 3, t2Cap: 1200, t2Cost: 5 },
+  { t1Cap: 650, t1Cost: 3, t2Cap: 1150, t2Cost: 5 },
+  { t1Cap: 620, t1Cost: 3, t2Cap: 1100, t2Cost: 5 },
+  { t1Cap: 590, t1Cost: 3, t2Cap: 1050, t2Cost: 5 },
+  { t1Cap: 560, t1Cost: 3, t2Cap: 1000, t2Cost: 5 },
+]
+
+/**
+ * Pick 5 saturated / high-demand sites × 2 mutually-exclusive tiers (10 options <= 12)
+ * for undamaged baseline bottleneck relief when no shelters are disabled.
+ */
+function pickBaselineReliefCandidates(
+  shelters: ShelterRecord[],
+  resultRows: AssignmentRow[],
+): RecoveryCandidate[] {
+  const fromShared = pickCandidates(shelters, [], resultRows)
+  if (fromShared.length > 0) return fromShared
+
+  const open = shelters.filter((s) => s.capacity > 0)
+  if (!open.length) return []
+
+  const utilById = new Map<string, number>()
+  const loadById = new Map<string, number>()
+  for (const r of resultRows) {
+    if (typeof r.load_persons === 'number' && Number.isFinite(r.load_persons)) {
+      loadById.set(r.shelter_id, r.load_persons)
+    }
+    if (typeof r.utilization === 'number' && Number.isFinite(r.utilization)) {
+      utilById.set(r.shelter_id, r.utilization)
+    }
+  }
+  const hasUtil = utilById.size > 0 || loadById.size > 0
+
+  const ranked = [...open].sort((a, b) => {
+    if (hasUtil) {
+      const ua = utilById.get(a.shelter_id) ?? ((loadById.get(a.shelter_id) ?? 0) / Math.max(a.capacity, 1))
+      const ub = utilById.get(b.shelter_id) ?? ((loadById.get(b.shelter_id) ?? 0) / Math.max(b.capacity, 1))
+      const sa = ua >= 0.85 ? 1 : 0
+      const sb = ub >= 0.85 ? 1 : 0
+      if (sa !== sb) return sb - sa
+      const la = loadById.get(a.shelter_id) ?? 0
+      const lb = loadById.get(b.shelter_id) ?? 0
+      if (Math.abs(lb - la) > 0.5) return lb - la
+    }
+    // Cold start without live utilization: prefer mid-to-large neighborhood hubs (<=5000) that saturate first
+    const midA = a.capacity <= 5000 ? 0 : 1
+    const midB = b.capacity <= 5000 ? 0 : 1
+    if (midA !== midB) return midA - midB
+    return b.capacity - a.capacity
+  })
+
+  const sites = ranked.slice(0, Math.min(BASELINE_RELIEF_TIERS.length, ranked.length))
+  const options: RecoveryCandidate[] = []
+  for (let i = 0; i < sites.length; i += 1) {
+    const site = sites[i]
+    const spec = BASELINE_RELIEF_TIERS[i]
+    options.push(
+      {
+        optionId: `RECOVERY_${site.shelter_id}_T1`,
+        shelterId: site.shelter_id,
+        capacity: spec.t1Cap,
+        cost: spec.t1Cost,
+        tier: 1,
+        tierLabel: 'Ⅰ档',
+        policy: 'standalone',
+      },
+      {
+        optionId: `RECOVERY_${site.shelter_id}_T2`,
+        shelterId: site.shelter_id,
+        capacity: spec.t2Cap,
+        cost: spec.t2Cost,
+        tier: 2,
+        tierLabel: 'Ⅱ档',
+        policy: 'standalone',
+      },
+    )
+  }
+  return options
+}
+
+function sameIdSet(a: string[], b: string[]): boolean {
+  const sa = Array.from(new Set(a)).sort()
+  const sb = Array.from(new Set(b)).sort()
+  return sa.length === sb.length && sa.every((v, i) => v === sb[i])
+}
+
+function hasExplicitBudgetCue(text: string): boolean {
+  return /(?:预算|经费)\s*(?:上限)?\s*(?:为|是|设为|给|按|不超过)?\s*\d|预算(?:充裕|充足|较少|有限|适中|低|多|拉满|紧张)|(?:最大|最高|高|低|中等|常规|充足|适中)预算|多给点预算|少花点/.test(text)
+}
+
+function hasExplicitWalkCue(text: string): boolean {
+  return /半小时|半个小时|\d+(?:\.\d+)?\s*(?:分钟|min)/i.test(text)
+}
+
+function hasExplicitRatioCue(text: string): boolean {
+  return /\d+(?:\.\d+)?\s*%|(?:需求(?:比例|率)?|比例)\s*(?:为|是|设为|调到|调至|按)?\s*0?\.\d+|[一二两三四]\s*成/.test(text)
+}
+
 export function resolveNaturalLanguageCommand(input: {
   text: string
   town: string
@@ -349,6 +464,9 @@ export function resolveNaturalLanguageCommand(input: {
   budgetId: BudgetId
   selectedShelterId: string | null
   stressedShelterIds: string[]
+  lastSpatialTask?: string | null
+  lastDamagedIds?: string[]
+  lastRecoveryBudget?: number | null
 }): ResolvedNlCommand {
   const raw = input.text.trim()
   if (!raw || !input.shelters.length) {
@@ -360,25 +478,29 @@ export function resolveNaturalLanguageCommand(input: {
     return { kind: 'passthrough', prompt: raw, displayText: raw }
   }
 
-  // Never hijack undo/cancel, pure explanations, comparisons, or sensitivity sweeps
-  if (UNDO_OR_CANCEL_RE.test(raw) || COMPARE_OR_SENS_RE.test(raw)) {
+  // Never hijack undo/cancel, bypass/ambiguous utterances, comparisons, or sensitivity sweeps
+  if (UNDO_OR_CANCEL_RE.test(raw) || BYPASS_OR_AMBIGUOUS_RE.test(raw) || COMPARE_OR_SENS_RE.test(raw)) {
     return { kind: 'passthrough', prompt: raw, displayText: raw }
   }
 
   const hasDamage = DAMAGE_RE.test(raw)
   const hasRecovery = RECOVERY_RE.test(raw)
+  const hasRelief = RELIEF_RE.test(raw)
   const hasAssess = ASSESS_RE.test(raw)
 
-  if (EXPLAIN_RE.test(raw) && !hasDamage && !hasRecovery) {
+  if (EXPLAIN_RE.test(raw) && !hasDamage && !hasRecovery && !hasRelief) {
     return { kind: 'passthrough', prompt: raw, displayText: raw }
   }
-  if (DIAGNOSE_RE.test(raw) && !hasRecovery) {
+  if (DIAGNOSE_RE.test(raw) && !hasRecovery && !hasRelief) {
     return { kind: 'passthrough', prompt: raw, displayText: raw }
   }
 
   const walkMin = extractWalkMin(raw, input.walkMin)
   const demandRatio = extractDemandRatio(raw, input.demandRatio)
   const { budget, budgetId } = extractBudget(raw, input.budgetId)
+  const explicitBudget = hasExplicitBudgetCue(raw)
+  const explicitWalk = hasExplicitWalkCue(raw)
+  const explicitRatio = hasExplicitRatioCue(raw)
 
   const matchedShelters = matchSheltersInText(raw, input.shelters)
   const shelterById = new Map(input.shelters.map((s) => [s.shelter_id, s]))
@@ -415,12 +537,126 @@ export function resolveNaturalLanguageCommand(input: {
         .map((id) => shelterById.get(id))
         .filter((s): s is ShelterRecord => Boolean(s))
     }
+    if (input.lastDamagedIds?.length) {
+      const resolved = input.lastDamagedIds
+        .map((id) => shelterById.get(id))
+        .filter((s): s is ShelterRecord => Boolean(s))
+      if (resolved.length > 0) return resolved
+    }
     const fallback = pickMostLoadedShelter(input.shelters, input.resultRows)
     return fallback ? [fallback] : []
   }
 
+  // 0. Context-smart open-ended relief / mitigation question (no specific shelter or hazard named):
+  //    e.g. "当前情况如何缓解", "怎么缓解", "现在怎么办", "当前缺口怎么解决", "怎么提升覆盖率", "还能怎么缓解"
+  const isExplicitRecoveryPhrase = /灾后恢复|恢复规划|恢复方案|生成恢复|给个恢复/.test(raw)
+  const isOpenReliefQuestion = hasRelief && !hasDamage && matchedShelters.length === 0 && !isExplicitRecoveryPhrase
+  if (isOpenReliefQuestion) {
+    const activeDamagedIds = input.stressedShelterIds.length > 0
+      ? input.stressedShelterIds
+      : (input.lastSpatialTask === 'stress_test' || input.lastSpatialTask === 'disaster_recovery')
+        ? (input.lastDamagedIds ?? [])
+        : []
+    const hasActiveDisaster = input.stressedShelterIds.length > 0 || input.lastSpatialTask === 'stress_test'
+    const lastTaskIsRecovery = input.lastSpatialTask === 'disaster_recovery'
+    const sameDamagedAsRecovery = lastTaskIsRecovery
+      && (input.lastDamagedIds?.length
+        ? sameIdSet(activeDamagedIds, input.lastDamagedIds)
+        : activeDamagedIds.length > 0)
+    const paramsChanged = (explicitWalk && walkMin !== input.walkMin)
+      || (explicitRatio && Math.round(demandRatio * 100) !== Math.round(input.demandRatio * 100))
+      || (explicitBudget && input.lastRecoveryBudget != null && budget !== input.lastRecoveryBudget)
+    const maxPreset = BUDGET_PRESETS[BUDGET_PRESETS.length - 1]
+
+    // (a) Active unrecovered disaster -> run full disaster_recovery on active damaged shelters
+    if (hasActiveDisaster && (!lastTaskIsRecovery || !sameDamagedAsRecovery)) {
+      const targets = resolveDamagedTargets()
+      const damagedIds = targets.map((s) => s.shelter_id)
+      const candidates = pickCandidates(input.shelters, damagedIds, input.resultRows)
+      if (damagedIds.length > 0 && candidates.length > 0) {
+        return {
+          kind: 'recover',
+          prompt: buildRecoveryPrompt(input.town, damagedIds, budget, candidates, walkMin, demandRatio),
+          displayText: raw,
+          damagedIds,
+          damagedShelters: targets,
+          candidates,
+          budget,
+          budgetId,
+          walkMin,
+          demandRatio,
+        }
+      }
+    }
+
+    // (b) Post-recovery follow-up
+    if (lastTaskIsRecovery) {
+      const canEscalateBudget = ESCALATE_RE.test(raw)
+        && (input.lastRecoveryBudget ?? maxPreset.value) < maxPreset.value
+      if (paramsChanged || canEscalateBudget) {
+        const nextBudget = !explicitBudget && canEscalateBudget ? maxPreset.value : budget
+        const nextBudgetId = !explicitBudget && canEscalateBudget ? maxPreset.id : budgetId
+        const targets = resolveDamagedTargets()
+        const damagedIds = targets.map((s) => s.shelter_id)
+        const candidates = pickCandidates(input.shelters, damagedIds, input.resultRows)
+        if (damagedIds.length > 0 && candidates.length > 0) {
+          return {
+            kind: 'recover',
+            prompt: buildRecoveryPrompt(input.town, damagedIds, nextBudget, candidates, walkMin, demandRatio),
+            displayText: raw,
+            damagedIds,
+            damagedShelters: targets,
+            candidates,
+            budget: nextBudget,
+            budgetId: nextBudgetId,
+            walkMin,
+            demandRatio,
+          }
+        }
+      }
+
+      const disabledIds = activeDamagedIds.filter((id) => shelterById.has(id))
+      const candidates = disabledIds.length > 0
+        ? pickCandidates(input.shelters, disabledIds, input.resultRows)
+        : pickBaselineReliefCandidates(input.shelters, input.resultRows)
+      const effBudget = Math.max(budget, input.lastRecoveryBudget ?? budget)
+      const effBudgetId = closestBudgetPreset(effBudget).id
+      if (candidates.length > 0) {
+        return {
+          kind: 'diagnose_relief',
+          prompt: buildDiagnoseReliefPrompt(input.town, effBudget, candidates, walkMin, demandRatio, disabledIds),
+          displayText: raw,
+          disabledIds,
+          candidates,
+          budget: effBudget,
+          budgetId: effBudgetId,
+          walkMin,
+          demandRatio,
+          preserveSession: true,
+        }
+      }
+    }
+
+    // (c) Cold start / Undamaged baseline -> bottleneck diagnosis + multi-tier relief intervention
+    const candidates = pickBaselineReliefCandidates(input.shelters, input.resultRows)
+    if (candidates.length > 0) {
+      return {
+        kind: 'diagnose_relief',
+        prompt: buildDiagnoseReliefPrompt(input.town, budget, candidates, walkMin, demandRatio, []),
+        displayText: raw,
+        disabledIds: [],
+        candidates,
+        budget,
+        budgetId,
+        walkMin,
+        demandRatio,
+        preserveSession: false,
+      }
+    }
+  }
+
   // 1. Recovery NL: e.g. "孙中山纪念堂受损了，给个解决方案" / "孙中山纪念堂和实验小学都受损了，给个解决方案"
-  if ((hasDamage && hasRecovery) || (/灾后恢复|恢复规划|恢复方案|生成恢复|给个恢复/.test(raw))) {
+  if ((hasDamage && hasRecovery) || isExplicitRecoveryPhrase) {
     const targets = resolveDamagedTargets()
     const damagedIds = targets.map((s) => s.shelter_id)
     const candidates = pickCandidates(input.shelters, damagedIds, input.resultRows)

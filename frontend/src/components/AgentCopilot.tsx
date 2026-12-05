@@ -493,11 +493,30 @@ export function extractSelectedOptions(
     }
   }
 
-  // Fallback for explain_result / raw message prose containing RECOVERY_zs_xxx_T1 / _T2
+  // Fallback for explain_result / diagnose_intervene / optimize prose containing RECOVERY_zs_xxx_T1 / _T2 / OPT_...
   if (out.length === 0 && rawText) {
-    const matches = rawText.match(/(?:RECOVERY|OPT)_zs_[a-f0-9]{6,12}(?:_(?:T|TIER)\d+)?/gi) ?? []
+    const optRe = /(?:RECOVERY|OPT)_zs_[a-f0-9]{6,12}(?:_(?:T|TIER)\d+)?/gi
+    const lines = rawText.split('\n').map((l) => l.trim()).filter(Boolean)
+    const targetedLines = lines.filter((l) => /^【(?:干预优化|优化结果|恢复方案明细|恢复方案|优化方案解释)】/.test(l))
+    const scanPool = targetedLines.length
+      ? targetedLines.join('\n')
+      : lines.filter((l) => !/^【(?:Greedy对照|阶段与对照证据|停用场所|受灾停用明细)】/.test(l)).join('\n')
+    const matches = scanPool.match(optRe) ?? []
     for (const optId of matches) {
       addOption(optId)
+    }
+    if (out.length === 0) {
+      const capMatches = scanPool.match(/CAP_\d+_([A-F0-9]{6})/gi) ?? []
+      for (const code of capMatches) {
+        const suffix = code.split('_').pop()?.toLowerCase() ?? ''
+        if (!suffix) continue
+        for (const s of shelterById.values()) {
+          if (s.shelter_id.toLowerCase().endsWith(suffix)) {
+            addOption(code, s.shelter_id)
+            break
+          }
+        }
+      }
     }
   }
 
@@ -563,13 +582,93 @@ export function buildExecutiveSummary(
     return { headline: humanizeText(rawText, shelterById), bullets: [], bottleneck: null, selectedShelters: matchedShelters, hasLog: false }
   }
 
-  // Dedicated natural-Chinese synthesis for bottleneck diagnosis (no raw Python dicts or English enums!)
+  // Dedicated natural-Chinese synthesis for bottleneck diagnosis & multi-tier relief intervention
   const bottleneck = parseBottleneck(rawText)
   if (turn.task_type === 'diagnose_intervene' && bottleneck && (bottleneck.noConnPersons > 0 || bottleneck.capShortPersons > 0)) {
     const totalUnserved = bottleneck.noConnPersons + bottleneck.capShortPersons
     const noConnPct = totalUnserved > 0 ? ((bottleneck.noConnPersons / totalUnserved) * 100).toFixed(1) : '0.0'
     const capPct = totalUnserved > 0 ? ((bottleneck.capShortPersons / totalUnserved) * 100).toFixed(1) : '0.0'
     const dominant = bottleneck.noConnPersons >= bottleneck.capShortPersons ? '步行距离盲区' : '现有场所容量不足'
+
+    const selectedMeta = extractSelectedOptions(turn, rawText, shelterById)
+    const m = turn.metrics ?? {}
+    const baseServed = typeof m.served_demand === 'number' ? Math.round(m.served_demand) : null
+    const optServed = typeof m.optimized_served_demand === 'number' ? Math.round(m.optimized_served_demand) : null
+    const delta = optServed !== null && baseServed !== null
+      ? Math.round(optServed - baseServed)
+      : typeof m.coverage_delta_persons === 'number'
+        ? Math.round(m.coverage_delta_persons)
+        : null
+    const hasReliefPlan = selectedMeta.length > 0 || (optServed !== null && baseServed !== null && optServed > baseServed)
+
+    if (hasReliefPlan) {
+      const formatSiteName = (name: string) => {
+        if (selectedMeta.length < 3) return name
+        return name
+          .replace(/^(?:石岐|东区)街道(.+?)(?:(?:室内)?应急避[护难](?:场所|中心)|党群服务中心办公楼|经联社办公楼)$/, '$1')
+          .replace(/^中山市(.+?)(?:室内)?应急避[护难](?:场所|中心)$/, '$1')
+      }
+      const selectedNames = selectedMeta.map((opt) => {
+        const display = formatSiteName(opt.shelter.name)
+        return opt.tierLabel ? `「${display} · ${opt.tierLabel}」` : `「${display}」`
+      })
+      const budgetMatch = rawText.match(/总成本\s*([\d.]+)\s*\/\s*预算\s*([\d.]+)/)
+      const costUsed = budgetMatch ? Number(budgetMatch[1]) : null
+      const budgetCap = budgetMatch ? Number(budgetMatch[2]) : null
+      const budgetInline = budgetCap !== null && Number.isFinite(budgetCap)
+        ? `预算 ${Number.isInteger(budgetCap) ? budgetCap : budgetCap.toFixed(1)} 单位`
+        : '当前预算下'
+      const siteCountText = selectedMeta.length > 0 ? ` ${selectedMeta.length} 处场所` : ''
+      const headline = optServed !== null && delta !== null && delta > 0
+        ? `当前共有 **${intFmt.format(totalUnserved)} 人**未获覆盖（步行盲区 **${noConnPct}%**，容量满载 **${capPct}%**）；${budgetInline}优先扩容${siteCountText}可立即新增安置 **+${intFmt.format(delta)} 人**，提升至 **${intFmt.format(optServed)} 人**。`
+        : `核心瓶颈为「${dominant}」（未覆盖 ${intFmt.format(totalUnserved)} 人：步行盲区 ${noConnPct}%、容量满载 ${capPct}%），已生成优先扩容干预方案。`
+
+      const costText = costUsed !== null && budgetCap !== null && Number.isFinite(costUsed) && Number.isFinite(budgetCap)
+        ? `，动用预算 ${Number.isInteger(costUsed) ? costUsed : costUsed.toFixed(1)} / ${Number.isInteger(budgetCap) ? budgetCap : budgetCap.toFixed(1)} 单位`
+        : ''
+
+      let greedyBonus = ''
+      const greedy = turn.greedy_comparison
+      if (greedy?.status === 'available') {
+        const gRec = greedy as Record<string, unknown>
+        const gServed = typeof greedy.greedy_served_demand === 'number'
+          ? greedy.greedy_served_demand
+          : typeof gRec.served_demand === 'number'
+            ? Number(gRec.served_demand)
+            : null
+        const gDiff = typeof greedy.served_demand_gap === 'number'
+          ? Math.round(greedy.served_demand_gap)
+          : gServed !== null && optServed !== null
+            ? Math.round(optServed - gServed)
+            : null
+        if (gDiff !== null && gDiff > 0) {
+          greedyBonus = `（较经验贪心多安置 **+${intFmt.format(gDiff)} 人**）`
+        }
+      } else {
+        const gLineMatch = rawText.match(/MIP\s*差值\s*([+\-]?[\d,.]+)\s*人/)
+        if (gLineMatch) {
+          const gDiff = Math.round(Number(gLineMatch[1].replace(/,/g, '')))
+          if (Number.isFinite(gDiff) && gDiff > 0) {
+            greedyBonus = `（较经验贪心多安置 **+${intFmt.format(gDiff)} 人**）`
+          }
+        }
+      }
+
+      const bullets: string[] = []
+      if (selectedNames.length > 0) {
+        bullets.push(`**优先扩容缓解**：推荐 ${selectedNames.join('、')}${costText}${greedyBonus}。`)
+      } else if (delta !== null && delta > 0) {
+        bullets.push(`**优先扩容缓解**：全局优化方案可新增安置 **+${intFmt.format(delta)} 人**${costText}${greedyBonus}。`)
+      }
+      bullets.push(
+        `**容量满载缺口**：${intFmt.format(bottleneck.capShortPersons)} 人（${intFmt.format(bottleneck.capShortNodes)} 个网格）因周边场所满载受阻，可通过分档扩容直接缓解。`,
+      )
+      bullets.push(
+        `**步行距离盲区**：${intFmt.format(bottleneck.noConnPersons)} 人（${intFmt.format(bottleneck.noConnNodes)} 个网格）超出当前步行阈值，建议在盲区片区增设微型避难布点或适度放宽步行时间。`,
+      )
+      return { headline, bullets, bottleneck, selectedShelters: matchedShelters, hasLog: true }
+    }
+
     const headline = `核心瓶颈为「${dominant}」：当前共有 ${intFmt.format(totalUnserved)} 人未能获得避难服务，其中 ${noConnPct}% 因步行不可达，${capPct}% 因周边避难所已满载。`
     const bullets: string[] = [
       `步行盲区（${intFmt.format(bottleneck.noConnPersons)} 人，${intFmt.format(bottleneck.noConnNodes)} 个网格）：单纯扩容现有场所无法覆盖，建议在盲区片区新增避难布点。`,
