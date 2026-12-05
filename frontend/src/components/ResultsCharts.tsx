@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef } from 'react'
 import ReactECharts from 'echarts-for-react'
 import {
   ArrowLeft,
@@ -13,6 +13,9 @@ import {
 import type {
   AssignmentRow,
   CoverageStat,
+  FacilityMode,
+  GreenfieldSummary,
+  ProposedShelterSite,
   RegionMetadata,
   ResultLayer,
   ShelterRecord,
@@ -33,6 +36,12 @@ const PINE_DEEP = '#0A5E4D'
 const VERMILION = '#D9472B'
 const BLUE = '#2F6BFF'
 const BLUE_LIGHT = '#5B8CFF'
+const CYAN = '#0284C7'
+const CYAN_LIGHT = '#38BDF8'
+const CYAN_DEEP = '#0369A1'
+const AMBER = '#D97706'
+const AMBER_LIGHT = '#F59E0B'
+const AMBER_DEEP = '#B45309'
 const SLATE_FULL = '#3A3F4A'
 const SLATE_MID = '#64748B'
 const SLATE_LIGHT = '#94A3B8'
@@ -135,6 +144,17 @@ export type ExpansionLeapChartProps = {
   onLocateShelter: (id: string) => void
 }
 
+export type GreenfieldPlanDashboardProps = {
+  region: RegionMetadata
+  turn: TurnEnvelope
+  greenfield: GreenfieldSummary
+  conditionsLabel: string
+  onOpenEvidence: (rid: string | null) => void
+  onGoPlan?: () => void
+  onLocateSite?: (site: ProposedShelterSite) => void
+  headerExtra?: ReactNode
+}
+
 /* ==================== Formatting & Label Helpers ==================== */
 function formatWanPeople(n: number): string {
   if (!Number.isFinite(n)) return '—'
@@ -164,6 +184,49 @@ export function compactLabel(name: string, maxLen = 7): string {
     .trim()
   const base = cleaned || raw
   return base.length > maxLen ? `${base.slice(0, maxLen - 1)}…` : base
+}
+
+export function compactSiteLabel(name: string, maxLen = 7): string {
+  const raw = (name ?? '').trim()
+  if (!raw || /^(?:zs|gf|site|temp|perm|new)_[a-z0-9_-]+$/i.test(raw)) return '拟建场所'
+  const cleaned = raw
+    .replace(/^广东省/, '')
+    .replace(/^中山市/, '')
+    .replace(/^石岐街道|^石岐区|^东区街道|^东区|^小榄镇/, '')
+    .replace(/孙中山纪念堂(?:前广场)?/, '纪念堂')
+    .replace(/华侨中学初中部/, '华侨初中')
+    .replace(/华侨中学高中部/, '华侨高中')
+    .replace(/社区[·・\-]拟建永久(?:避难)?所?/, '·永')
+    .replace(/社区[·・\-]拟建临时(?:避难)?所?/, '·临')
+    .replace(/[·・\-]拟建永久(?:避难)?所?/, '·永')
+    .replace(/[·・\-]拟建临时(?:避难)?所?/, '·临')
+    .replace(/拟建永久(?:固定)?(?:应急)?避[难护](?:场所|所|中心)?/, '永久')
+    .replace(/拟建临时(?:应急)?避[难护](?:场所|所|中心)?/, '临时')
+    .replace(/周边(?=·)/, '')
+    .trim()
+  const base = cleaned || raw
+  return base.length > maxLen ? `${base.slice(0, maxLen - 1)}…` : base
+}
+
+function formatCostUnits(n: number): string {
+  if (!Number.isFinite(n)) return '—'
+  return Math.abs(n - Math.round(n)) < 0.05 ? intFmt.format(Math.round(n)) : dec1Fmt.format(n)
+}
+
+function formatAxisPeople(v: number): string {
+  if (!Number.isFinite(v) || v === 0) return '0'
+  if (v >= 10_000) {
+    const w = v / 10_000
+    return `${Math.abs(w - Math.round(w)) < 0.05 ? Math.round(w) : dec1Fmt.format(w)}万`
+  }
+  if (v >= 1_000) return `${Math.round(v / 1_000)}k`
+  return String(Math.round(v))
+}
+
+function formatFacilityModeBadge(mode: FacilityMode): { label: string; className: string } {
+  if (mode === 'temporary') return { label: '仅临时避难所', className: 'vz-pill-amber' }
+  if (mode === 'permanent') return { label: '仅永久避难所', className: 'vz-pill-cyan' }
+  return { label: '智能混合 · 省资源', className: 'tone-pine' }
 }
 
 function niceAxisMax(rawMax: number, splits = 3): { max: number; interval: number } {
@@ -2667,5 +2730,817 @@ export function ExpansionLeapChart({
         </div>
       )}
     </section>
+  )
+}
+
+/* ==================== 6. GreenfieldPlanDashboard (Round 7) ==================== */
+export function GreenfieldPlanDashboard({
+  region,
+  turn,
+  greenfield,
+  conditionsLabel,
+  onOpenEvidence,
+  onGoPlan,
+  onLocateSite,
+  headerExtra,
+}: GreenfieldPlanDashboardProps) {
+  const baseCovPct = Number((greenfield.baseline_coverage_ratio * 100).toFixed(1))
+  const finalCovPct = Number((greenfield.final_coverage_ratio * 100).toFixed(1))
+  const maxReachPct = Number((greenfield.max_reachable_coverage_ratio * 100).toFixed(1))
+  const newUtilPct = Number((greenfield.new_capacity_utilization * 100).toFixed(1))
+  const costSavedPct = Number((greenfield.cost_saved_ratio * 100).toFixed(1))
+  const addedServed = Math.max(0, Math.round(greenfield.added_served_demand))
+  const finalServed = Math.max(0, Math.round(greenfield.final_served_demand))
+  const baseServed = Math.max(0, Math.round(greenfield.baseline_served_demand))
+  const totalDemand = Math.max(0, Math.round(greenfield.total_demand))
+  const walkMinStr = greenfield.weighted_walk_time_min !== null && Number.isFinite(greenfield.weighted_walk_time_min)
+    ? dec1Fmt.format(greenfield.weighted_walk_time_min)
+    : null
+  const modeBadge = formatFacilityModeBadge(greenfield.facility_mode)
+
+  // Chart A: Pareto frontier (cost_units vs coverage_ratio %)
+  const paretoData = useMemo(() => {
+    const raw = (greenfield.pareto_curve ?? [])
+      .filter((pt) => Number.isFinite(pt.cost_units) && Number.isFinite(pt.coverage_ratio))
+      .map((pt) => ({
+        targetRatio: pt.target_ratio,
+        covPct: Number((pt.coverage_ratio * 100).toFixed(1)),
+        served: Math.round(pt.served_demand),
+        cost: Number(pt.cost_units),
+        newSites: pt.new_sites,
+        perm: pt.permanent_count,
+        temp: pt.temporary_count,
+      }))
+      .sort((a, b) => (a.cost - b.cost) || (a.covPct - b.covPct))
+
+    const currentPt = {
+      targetRatio: greenfield.target_coverage_ratio,
+      covPct: finalCovPct,
+      served: finalServed,
+      cost: Number(greenfield.total_cost_units),
+      newSites: greenfield.total_new_sites,
+      perm: greenfield.permanent_count,
+      temp: greenfield.temporary_count,
+    }
+
+    const pts = raw.length > 0
+      ? [...raw]
+      : [
+          {
+            targetRatio: greenfield.baseline_coverage_ratio,
+            covPct: baseCovPct,
+            served: baseServed,
+            cost: 0,
+            newSites: 0,
+            perm: 0,
+            temp: 0,
+          },
+          ...(currentPt.cost > 0 || Math.abs(currentPt.covPct - baseCovPct) > 0.05 ? [currentPt] : []),
+        ]
+
+    const nearCurrent = pts.some(
+      (p) => Math.abs(p.cost - currentPt.cost) <= 0.5 && Math.abs(p.covPct - currentPt.covPct) <= 0.8,
+    )
+    if (!nearCurrent) {
+      pts.push(currentPt)
+      pts.sort((a, b) => (a.cost - b.cost) || (a.covPct - b.covPct))
+    }
+
+    // Deduplicate identical (cost, covPct) points keeping highest served
+    const deduped: typeof pts = []
+    for (const p of pts) {
+      const prev = deduped[deduped.length - 1]
+      if (prev && Math.abs(prev.cost - p.cost) < 0.01 && Math.abs(prev.covPct - p.covPct) < 0.05) {
+        if (p.served > prev.served) deduped[deduped.length - 1] = p
+      } else {
+        deduped.push(p)
+      }
+    }
+
+    const nextHigher = deduped.find((p) => p.covPct > currentPt.covPct + 1.5 && p.cost > currentPt.cost)
+    return { points: deduped, current: currentPt, nextHigher }
+  }, [
+    baseCovPct,
+    baseServed,
+    finalCovPct,
+    finalServed,
+    greenfield.baseline_coverage_ratio,
+    greenfield.pareto_curve,
+    greenfield.permanent_count,
+    greenfield.target_coverage_ratio,
+    greenfield.temporary_count,
+    greenfield.total_cost_units,
+    greenfield.total_new_sites,
+  ])
+
+  const paretoKey = paretoData.points
+    .map((p) => `${p.cost}:${p.covPct}:${p.newSites}:${p.perm}:${p.temp}`)
+    .join('|')
+    + `::cur=${paretoData.current.cost}:${paretoData.current.covPct}:max=${maxReachPct}`
+
+  const paretoOption = useMemo(() => {
+    const maxCostVal = Math.max(
+      10,
+      paretoData.current.cost,
+      ...paretoData.points.map((p) => p.cost),
+    )
+    const { max: xMax, interval: xInterval } = niceAxisMax(maxCostVal, 4)
+    const curRatioX = xMax > 0 ? paretoData.current.cost / xMax : 0.5
+    const curLabelPos = curRatioX <= 0.34
+      ? 'right'
+      : paretoData.current.covPct >= 74 || curRatioX >= 0.62
+        ? 'left'
+        : 'top'
+
+    const lineCoords = paretoData.points.map((p) => ({
+      value: [p.cost, p.covPct] as [number, number],
+      meta: p,
+    }))
+
+    return {
+      animationDuration: 520,
+      animationEasing: 'cubicOut',
+      grid: { top: 26, right: 18, bottom: 26, left: 40 },
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'item',
+        formatter: (params: Record<string, unknown>) => {
+          const dataObj = params.data as { meta?: typeof paretoData.current } | undefined
+          const pt = dataObj?.meta ?? paretoData.current
+          const isCur = Math.abs(pt.cost - paretoData.current.cost) <= 0.5
+            && Math.abs(pt.covPct - paretoData.current.covPct) <= 0.8
+          return (
+            `<div style="font-weight:700;margin-bottom:4px;color:${INK}">`
+            + `${isCur ? '当前选址方案' : pt.newSites === 0 ? '现状基线（未新建）' : `目标 ${Math.round(pt.targetRatio * 100)}% 帕累托档位`}</div>`
+            + `<div>全区覆盖率：<b>${dec1Fmt.format(pt.covPct)}%</b>（${intFmt.format(pt.served)} 人）</div>`
+            + `<div>建设总成本：<b>${formatCostUnits(pt.cost)}</b> 单位</div>`
+            + `<div>拟建配置：<b>${pt.newSites}</b> 处（永久 ${pt.perm} · 临时 ${pt.temp}）</div>`
+          )
+        },
+      },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: xMax,
+        interval: xInterval,
+        axisLine: { lineStyle: { color: HAIRLINE } },
+        axisTick: { show: false },
+        splitLine: { show: false },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10.5,
+          fontFamily: NUM_FONT,
+          formatter: (v: number) => formatCostUnits(v),
+        },
+      },
+      yAxis: {
+        type: 'value',
+        min: 0,
+        max: 100,
+        interval: 25,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10.5,
+          fontFamily: NUM_FONT,
+          formatter: '{value}%',
+        },
+      },
+      series: [
+        {
+          name: '帕累托前沿',
+          type: 'line',
+          smooth: 0.24,
+          symbol: 'circle',
+          symbolSize: 6.5,
+          lineStyle: { width: 2.6, color: CYAN },
+          itemStyle: { color: '#FFFFFF', borderColor: CYAN, borderWidth: 2 },
+          areaStyle: {
+            color: {
+              type: 'linear',
+              x: 0,
+              y: 0,
+              x2: 0,
+              y2: 1,
+              colorStops: [
+                { offset: 0, color: 'rgba(2, 132, 199, 0.20)' },
+                { offset: 1, color: 'rgba(2, 132, 199, 0.01)' },
+              ],
+            },
+          },
+          data: lineCoords,
+          markLine: maxReachPct > 0 && maxReachPct <= 100
+            ? {
+                symbol: ['none', 'none'],
+                silent: true,
+                lineStyle: { color: SLATE_LIGHT, width: 1.15, type: 'dashed' },
+                label: {
+                  show: true,
+                  position: 'insideStartTop',
+                  distance: [2, 3],
+                  formatter: `路网可达上限 ${dec1Fmt.format(maxReachPct)}%`,
+                  color: INK_3,
+                  fontSize: 10,
+                  fontWeight: 600,
+                  fontFamily: UI_FONT,
+                },
+                data: [{ yAxis: maxReachPct }],
+              }
+            : undefined,
+        },
+        {
+          name: '当前方案',
+          type: 'scatter',
+          z: 6,
+          symbol: 'circle',
+          symbolSize: 11,
+          itemStyle: {
+            color: PINE,
+            borderColor: '#FFFFFF',
+            borderWidth: 2.5,
+            shadowBlur: 10,
+            shadowColor: 'rgba(14, 122, 101, 0.42)',
+          },
+          label: {
+            show: true,
+            position: curLabelPos,
+            distance: 9,
+            formatter: `当前 ${dec1Fmt.format(paretoData.current.covPct)}% · ${formatCostUnits(paretoData.current.cost)}单位`,
+            color: PINE_DEEP,
+            fontSize: 10.5,
+            fontWeight: 700,
+            fontFamily: NUM_FONT,
+            backgroundColor: 'rgba(255, 255, 255, 0.94)',
+            borderColor: 'rgba(14, 122, 101, 0.30)',
+            borderWidth: 1,
+            borderRadius: 999,
+            padding: [3, 7],
+            shadowBlur: 6,
+            shadowColor: 'rgba(15, 23, 42, 0.08)',
+          },
+          data: [
+            {
+              value: [paretoData.current.cost, paretoData.current.covPct],
+              meta: paretoData.current,
+            },
+          ],
+        },
+      ],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paretoKey])
+
+  // Chart B: 3-facility capacity vs actual served (Existing, Proposed Permanent, Proposed Temporary)
+  const facilityMix = useMemo(() => {
+    const sites = greenfield.proposed_sites ?? []
+    let shownPermServed = 0
+    let shownTempServed = 0
+    let shownPermCap = 0
+    let shownTempCap = 0
+
+    for (const s of sites) {
+      if (s.facility_type === 'permanent') {
+        shownPermServed += Math.max(0, s.served_persons)
+        shownPermCap += Math.max(0, s.capacity_persons)
+      } else {
+        shownTempServed += Math.max(0, s.served_persons)
+        shownTempCap += Math.max(0, s.capacity_persons)
+      }
+    }
+
+    const permCap = greenfield.permanent_count > 0
+      ? (sites.length >= greenfield.total_new_sites && shownPermCap > 0
+          ? shownPermCap
+          : greenfield.permanent_count * greenfield.permanent_unit_capacity)
+      : 0
+    const tempCap = greenfield.temporary_count > 0
+      ? (sites.length >= greenfield.total_new_sites && shownTempCap > 0
+          ? shownTempCap
+          : greenfield.temporary_count * greenfield.temporary_unit_capacity)
+      : 0
+
+    let permServed = shownPermServed
+    let tempServed = shownTempServed
+    if (sites.length < greenfield.total_new_sites) {
+      const remainderServed = Math.max(0, greenfield.new_served_demand - (shownPermServed + shownTempServed))
+      const remPermCap = Math.max(0, permCap - shownPermCap)
+      const remTempCap = Math.max(0, tempCap - shownTempCap)
+      const remTotalCap = remPermCap + remTempCap
+      if (remTotalCap > 0 && remainderServed > 0) {
+        const addPerm = Math.min(Math.max(0, permCap - permServed), remainderServed * (remPermCap / remTotalCap))
+        const addTemp = Math.min(Math.max(0, tempCap - tempServed), remainderServed - addPerm)
+        permServed += addPerm
+        tempServed += addTemp
+      } else if (greenfield.permanent_count > 0 && greenfield.temporary_count === 0) {
+        permServed = Math.min(permCap, greenfield.new_served_demand)
+      } else if (greenfield.temporary_count > 0 && greenfield.permanent_count === 0) {
+        tempServed = Math.min(tempCap, greenfield.new_served_demand)
+      }
+    }
+
+    const existCap = Math.max(0, Math.round(greenfield.existing_total_capacity))
+    const existServed = Math.max(0, Math.round(greenfield.existing_served_demand))
+    const pCap = Math.max(0, Math.round(permCap))
+    const pServed = Math.max(0, Math.round(permServed))
+    const tCap = Math.max(0, Math.round(tempCap))
+    const tServed = Math.max(0, Math.round(tempServed))
+
+    return [
+      {
+        key: 'existing',
+        label: '现状已建',
+        count: greenfield.existing_active_count,
+        cap: existCap,
+        served: existServed,
+        utilPct: existCap > 0 ? Math.min(100, (existServed / existCap) * 100) : 0,
+        solid: '#475569',
+        gradTop: '#64748B',
+        tint: 'rgba(100, 116, 139, 0.17)',
+        border: '#64748B',
+        text: INK_2,
+      },
+      {
+        key: 'permanent',
+        label: '拟建永久',
+        count: greenfield.permanent_count,
+        cap: pCap,
+        served: pServed,
+        utilPct: pCap > 0 ? Math.min(100, (pServed / pCap) * 100) : 0,
+        solid: CYAN,
+        gradTop: CYAN_LIGHT,
+        tint: 'rgba(2, 132, 199, 0.17)',
+        border: CYAN,
+        text: CYAN_DEEP,
+      },
+      {
+        key: 'temporary',
+        label: '拟建临时',
+        count: greenfield.temporary_count,
+        cap: tCap,
+        served: tServed,
+        utilPct: tCap > 0 ? Math.min(100, (tServed / tCap) * 100) : 0,
+        solid: AMBER,
+        gradTop: AMBER_LIGHT,
+        tint: 'rgba(217, 119, 6, 0.17)',
+        border: AMBER,
+        text: AMBER_DEEP,
+      },
+    ]
+  }, [
+    greenfield.existing_active_count,
+    greenfield.existing_served_demand,
+    greenfield.existing_total_capacity,
+    greenfield.new_served_demand,
+    greenfield.permanent_count,
+    greenfield.permanent_unit_capacity,
+    greenfield.proposed_sites,
+    greenfield.temporary_count,
+    greenfield.temporary_unit_capacity,
+    greenfield.total_new_sites,
+  ])
+
+  const mixKey = facilityMix.map((m) => `${m.key}:${m.count}:${m.cap}:${m.served}`).join('|')
+
+  const mixOption = useMemo(() => {
+    const rawMax = Math.max(100, ...facilityMix.map((m) => Math.max(m.cap, m.served)))
+    const { max: yMax, interval: yInterval } = niceAxisMax(rawMax, 3)
+
+    return {
+      animationDuration: 520,
+      animationEasing: 'cubicOut',
+      grid: { top: 28, right: 10, bottom: 32, left: 40 },
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(15, 23, 42, 0.04)' } },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params as Array<Record<string, unknown>> : []
+          const idx = typeof list[0]?.dataIndex === 'number' ? list[0].dataIndex : -1
+          const item = facilityMix[idx]
+          if (!item) return ''
+          return (
+            `<div style="font-weight:700;margin-bottom:4px;color:${INK}">${item.label}（${item.count} 处）</div>`
+            + `<div>有效容量：<b>${intFmt.format(item.cap)}</b> 人</div>`
+            + `<div>实际承接：<b>${intFmt.format(item.served)}</b> 人</div>`
+            + `<div>容量利用率：<b>${item.cap > 0 ? `${dec1Fmt.format(item.utilPct)}%` : '未配置'}</b></div>`
+          )
+        },
+      },
+      xAxis: {
+        type: 'category',
+        data: facilityMix.map((m) => `${m.label}\n${m.count}处`),
+        axisLine: { lineStyle: { color: HAIRLINE } },
+        axisTick: { show: false },
+        axisLabel: {
+          color: INK_2,
+          fontSize: 10.5,
+          fontWeight: 600,
+          lineHeight: 14,
+          fontFamily: UI_FONT,
+          interval: 0,
+        },
+      },
+      yAxis: {
+        type: 'value',
+        min: 0,
+        max: yMax,
+        interval: yInterval,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10,
+          fontFamily: NUM_FONT,
+          formatter: (v: number) => formatAxisPeople(v),
+        },
+      },
+      series: [
+        {
+          name: '有效容量',
+          type: 'bar',
+          barMaxWidth: 20,
+          barGap: '16%',
+          data: facilityMix.map((m) => ({
+            value: m.cap,
+            itemStyle: {
+              color: m.tint,
+              borderColor: m.border,
+              borderWidth: 1.25,
+              borderType: m.key === 'existing' ? 'solid' : 'dashed',
+              borderRadius: [5, 5, 0, 0],
+            },
+          })),
+        },
+        {
+          name: '实际承接',
+          type: 'bar',
+          barMaxWidth: 20,
+          data: facilityMix.map((m) => ({
+            value: m.served,
+            itemStyle: {
+              borderRadius: [5, 5, 0, 0],
+              color: {
+                type: 'linear',
+                x: 0,
+                y: 1,
+                x2: 0,
+                y2: 0,
+                colorStops: [
+                  { offset: 0, color: m.solid },
+                  { offset: 1, color: m.gradTop },
+                ],
+              },
+            },
+            label: {
+              show: true,
+              position: 'top',
+              distance: 4,
+              formatter: m.cap > 0 ? `${Math.round(m.utilPct)}%` : '—',
+              color: m.cap > 0 ? m.text : INK_3,
+              fontSize: 10.5,
+              fontWeight: 700,
+              fontFamily: NUM_FONT,
+            },
+          })),
+        },
+      ],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mixKey])
+
+  // Chart C: Top-8 proposed virtual shelters sorted by served_persons
+  const topSites = useMemo(
+    () =>
+      [...(greenfield.proposed_sites ?? [])]
+        .sort((a, b) => (b.served_persons - a.served_persons) || (b.capacity_persons - a.capacity_persons) || a.site_id.localeCompare(b.site_id))
+        .slice(0, 8),
+    [greenfield.proposed_sites],
+  )
+  const topSitesRev = useMemo(() => [...topSites].reverse(), [topSites])
+  const topSitesServedSum = useMemo(
+    () => topSites.reduce((acc, s) => acc + Math.max(0, s.served_persons), 0),
+    [topSites],
+  )
+  const topSitesSharePct = greenfield.new_served_demand > 0
+    ? Math.min(100, (topSitesServedSum / greenfield.new_served_demand) * 100)
+    : 0
+
+  const topSitesKey = topSitesRev
+    .map((s) => `${s.site_id}:${s.facility_type}:${Math.round(s.served_persons)}:${Math.round(s.utilization * 100)}`)
+    .join('|')
+
+  const topSitesOption = useMemo(() => {
+    const rawMax = Math.max(500, ...topSitesRev.map((s) => Math.max(s.served_persons, s.capacity_persons * 0.5)))
+    const { max: xMax, interval: xInterval } = niceAxisMax(rawMax, 3)
+
+    return {
+      animationDuration: 520,
+      animationEasing: 'cubicOut',
+      grid: { top: 6, right: 98, bottom: 20, left: 78 },
+      tooltip: {
+        ...TOOLTIP_CHROME,
+        trigger: 'axis',
+        axisPointer: { type: 'shadow', shadowStyle: { color: 'rgba(2, 132, 199, 0.06)' } },
+        formatter: (params: unknown) => {
+          const list = Array.isArray(params) ? params as Array<Record<string, unknown>> : []
+          const idx = typeof list[0]?.dataIndex === 'number' ? list[0].dataIndex : -1
+          const site = topSitesRev[idx]
+          if (!site) return ''
+          const typeZh = site.facility_type === 'permanent' ? '拟建永久避难所（虚拟未建）' : '拟建临时避难所（虚拟未建）'
+          const commLine = site.nearest_community ? `<div>临近片区：${escapeHtml(site.nearest_community)}</div>` : ''
+          return (
+            `<div style="font-weight:700;margin-bottom:4px;color:${INK}">${escapeHtml(site.name)}</div>`
+            + `<div>类型：<b>${typeZh}</b></div>`
+            + commLine
+            + `<div>实际承接：<b>${intFmt.format(Math.round(site.served_persons))}</b> / ${intFmt.format(Math.round(site.capacity_persons))} 人（<b>${dec1Fmt.format(site.utilization * 100)}%</b>）</div>`
+            + `<div>成本：<b>${formatCostUnits(site.cost_units)}</b> 单位 · 覆盖 <b>${intFmt.format(site.covered_nodes)}</b> 个网格</div>`
+            + (onLocateSite ? `<div style="margin-top:4px;color:${CYAN};font-weight:600">点击柱条定位 3D 虚拟柱体</div>` : '')
+          )
+        },
+      },
+      xAxis: {
+        type: 'value',
+        min: 0,
+        max: xMax,
+        interval: xInterval,
+        axisLine: { show: false },
+        axisTick: { show: false },
+        splitLine: { lineStyle: { color: GRIDLINE, type: 'dashed' } },
+        axisLabel: {
+          color: INK_3,
+          fontSize: 10,
+          fontFamily: NUM_FONT,
+          formatter: (v: number) => formatAxisPeople(v),
+        },
+      },
+      yAxis: {
+        type: 'category',
+        data: topSitesRev.map((s) => compactSiteLabel(s.name, 7)),
+        axisLine: { show: false },
+        axisTick: { show: false },
+        axisLabel: {
+          color: INK_2,
+          fontSize: 11,
+          fontWeight: 600,
+          fontFamily: UI_FONT,
+        },
+      },
+      series: [
+        {
+          type: 'bar',
+          barMaxWidth: 14,
+          data: topSitesRev.map((site) => {
+            const isPerm = site.facility_type === 'permanent'
+            return {
+              value: Math.round(site.served_persons),
+              itemStyle: {
+                borderRadius: [0, 6, 6, 0],
+                color: {
+                  type: 'linear',
+                  x: 0,
+                  y: 0,
+                  x2: 1,
+                  y2: 0,
+                  colorStops: isPerm
+                    ? [
+                        { offset: 0, color: CYAN },
+                        { offset: 1, color: CYAN_LIGHT },
+                      ]
+                    : [
+                        { offset: 0, color: AMBER },
+                        { offset: 1, color: AMBER_LIGHT },
+                      ],
+                },
+              },
+              label: {
+                show: true,
+                position: 'right',
+                distance: 5,
+                formatter: `${intFmt.format(Math.round(site.served_persons))}人 · ${Math.round(site.utilization * 100)}%`,
+                color: isPerm ? CYAN_DEEP : AMBER_DEEP,
+                fontSize: 10.5,
+                fontWeight: 700,
+                fontFamily: NUM_FONT,
+              },
+            }
+          }),
+        },
+      ],
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [topSitesKey, Boolean(onLocateSite)])
+
+  const handleTopSiteClick = useCallback(
+    (params: Record<string, unknown>) => {
+      if (!onLocateSite) return
+      const idx = typeof params.dataIndex === 'number' ? params.dataIndex : -1
+      const site = topSitesRev[idx]
+      if (site) onLocateSite(site)
+    },
+    [onLocateSite, topSitesRev],
+  )
+
+  const synthesisText = greenfield.total_new_sites === 0
+    ? `在保留现状 ${intFmt.format(greenfield.existing_active_count)} 处场所基础上，当前覆盖水平已满足目标，无需新建避难所。`
+    : greenfield.cost_saved_units > 0 && greenfield.cost_saved_ratio > 0
+      ? `在保留现状 ${intFmt.format(greenfield.existing_active_count)} 处场所基础上，拟建 ${intFmt.format(greenfield.total_new_sites)} 处避难所（永久 ${intFmt.format(greenfield.permanent_count)} + 临时 ${intFmt.format(greenfield.temporary_count)}），新建设施平均负荷率 ${dec1Fmt.format(newUtilPct)}%，较全建永久方案节省建设成本 ${dec1Fmt.format(costSavedPct)}%。`
+      : `在保留现状 ${intFmt.format(greenfield.existing_active_count)} 处场所基础上，拟建 ${intFmt.format(greenfield.total_new_sites)} 处避难所（永久 ${intFmt.format(greenfield.permanent_count)} + 临时 ${intFmt.format(greenfield.temporary_count)}），新建设施平均负荷率 ${dec1Fmt.format(newUtilPct)}%${walkMinStr ? `，规划加权步行 ${walkMinStr} 分钟` : ''}。`
+
+  return (
+    <div className="vz-gf" aria-label={`${region.town} 全域选址新建规划简报`}>
+      {/* Top Hero Card */}
+      <section className="rp-card vz-gf-hero">
+        <div className="vz-hero-top">
+          <div className="rp-hero-pills">
+            <span className="rp-pill vz-pill-cyan">
+              <Compass size={12} /> 全域选址新建规划 · 虚拟未建
+            </span>
+            <span className={`rp-pill ${modeBadge.className}`}>{modeBadge.label}</span>
+            <span className="rp-pill">{conditionsLabel}</span>
+            {headerExtra}
+          </div>
+
+          <div className="vz-hero-actions">
+            {onGoPlan && (
+              <button type="button" className="rp-back-btn" onClick={onGoPlan}>
+                <ArrowLeft size={13} /> 返回沙盘
+              </button>
+            )}
+            <button
+              type="button"
+              className="vz-audit-chip"
+              onClick={() => onOpenEvidence(turn.result_id ?? null)}
+            >
+              <ShieldCheck size={13} /> 校验明细
+            </button>
+          </div>
+        </div>
+
+        <div className="vz-hero-headline-row">
+          <div className="vz-hero-titles">
+            <div className="vz-gf-headline">
+              <h1>
+                全区覆盖率由 <span className="num">{dec1Fmt.format(baseCovPct)}%</span> 跃升至{' '}
+                <span className="num vz-tone-cyan">{dec1Fmt.format(finalCovPct)}%</span>
+              </h1>
+              <span className="vz-gf-gain-pill num">+{intFmt.format(addedServed)} 人</span>
+            </div>
+            <p>{synthesisText}</p>
+          </div>
+        </div>
+
+        <div className="vz-kpi-strip" aria-label="选址新建关键指标">
+          <div className="vz-kpi-tile is-accent-cyan">
+            <span className="vz-kpi-label">规划后服务规模</span>
+            <strong className="vz-kpi-val num vz-tone-cyan">
+              {intFmt.format(finalServed)}
+              <em>人</em>
+            </strong>
+            <span className="vz-kpi-sub num">
+              总需求 {intFmt.format(totalDemand)} 人 · 现状 {intFmt.format(baseServed)} 人
+            </span>
+          </div>
+
+          <div className="vz-kpi-tile">
+            <span className="vz-kpi-label">拟建规模结构</span>
+            <strong className="vz-kpi-val num">
+              {intFmt.format(greenfield.total_new_sites)}
+              <em>处</em>
+            </strong>
+            <span className="vz-kpi-sub num">
+              永久 {intFmt.format(greenfield.permanent_count)} · 临时 {intFmt.format(greenfield.temporary_count)}
+            </span>
+          </div>
+
+          <div className="vz-kpi-tile is-accent-pine">
+            <span className="vz-kpi-label">资源集约效率</span>
+            <strong className="vz-kpi-val num vz-tone-pine">
+              {dec1Fmt.format(newUtilPct)}
+              <em>%</em>
+            </strong>
+            <span className="vz-kpi-sub num">
+              {greenfield.cost_saved_units > 0
+                ? `较纯永久省 ${formatCostUnits(greenfield.cost_saved_units)} 单位 / ${dec1Fmt.format(costSavedPct)}%`
+                : `新增容量 ${intFmt.format(Math.round(greenfield.new_total_capacity))} 人`}
+            </span>
+          </div>
+
+          <div className="vz-kpi-tile">
+            <span className="vz-kpi-label">建设总成本</span>
+            <strong className="vz-kpi-val num">
+              {formatCostUnits(greenfield.total_cost_units)}
+              <em>单位</em>
+            </strong>
+            <span className="vz-kpi-sub num">
+              路网可达上限 {dec1Fmt.format(maxReachPct)}%{walkMinStr ? ` · 步行 ${walkMinStr} 分` : ''}
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* 3-Column Visual Bento */}
+      <div className="vz-gf-grid">
+        {/* Chart A: Coverage vs Cost Pareto Frontier */}
+        <section className="rp-card vz-card vz-gf-chart" aria-label="覆盖率与建设成本帕累托曲线">
+          <div className="vz-card-head">
+            <div>
+              <h3>覆盖率 vs 建设成本帕累托曲线</h3>
+              <p>多目标档位边际成本曲线 · 兼顾高覆盖与省资源</p>
+            </div>
+            <span className="rp-pill vz-pill-cyan num">
+              <TrendingUp size={11} /> 当前 {dec1Fmt.format(finalCovPct)}%
+            </span>
+          </div>
+
+          <ResponsiveEChart option={paretoOption} height={206} />
+
+          <div className="vz-insight-box is-cyan">
+            <span className="vz-insight-badge">边际成本</span>
+            <p>
+              当前 <b className="num">{dec1Fmt.format(finalCovPct)}%</b> 成本{' '}
+              <b className="num">{formatCostUnits(greenfield.total_cost_units)}</b> 单位
+              {paretoData.nextHigher
+                ? (
+                    <>
+                      {' '}· 再提至 <b className="num">{dec1Fmt.format(paretoData.nextHigher.covPct)}%</b> 需增{' '}
+                      <b className="num">+{formatCostUnits(paretoData.nextHigher.cost - paretoData.current.cost)}</b> 单位
+                    </>
+                  )
+                : greenfield.cost_saved_units > 0
+                  ? (
+                      <>
+                        {' '}· 较全建永久省 <b className="num">{formatCostUnits(greenfield.cost_saved_units)}</b> 单位
+                      </>
+                    )
+                  : ` · 横轴为建设成本（单位）`}
+            </p>
+          </div>
+        </section>
+
+        {/* Chart B: 3-Facility Capacity vs Actual Served */}
+        <section className="rp-card vz-card vz-gf-chart" aria-label="三类设施容量与实际承接结构">
+          <div className="vz-card-head">
+            <div>
+              <h3>三类设施容量与实际承接</h3>
+              <p>对比有效容量与实际分配人数 · 验证资源无闲置</p>
+            </div>
+            <span className="rp-pill tone-pine num">新建负荷 {dec1Fmt.format(newUtilPct)}%</span>
+          </div>
+
+          <ResponsiveEChart option={mixOption} height={184} />
+
+          <div className="vz-gf-mix-strip" aria-label="三类设施负荷摘要">
+            {facilityMix.map((m) => (
+              <div key={m.key} className="vz-gf-mix-cell">
+                <div className="vz-gf-mix-head">
+                  <span><i style={{ background: m.solid }} />{m.label}</span>
+                  <b className="num">{m.cap > 0 ? `${Math.round(m.utilPct)}%` : '—'}</b>
+                </div>
+                <strong className="vz-gf-mix-val num">{formatWanPeople(m.served)}人</strong>
+                <span className="vz-gf-mix-sub num">容量 {formatWanPeople(m.cap)}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* Chart C: Top-8 Proposed Virtual Shelters */}
+        <section className="rp-card vz-card vz-gf-chart" aria-label="重点拟建虚拟避难所 Top-8">
+          <div className="vz-card-head">
+            <div>
+              <h3>重点拟建虚拟避难所 Top-{Math.min(8, topSites.length || 8)}</h3>
+              <p>按实际承接人数降序 · 点击定位 3D 虚拟柱体</p>
+            </div>
+            {onLocateSite && topSites.length > 0 && (
+              <span className="rp-pill vz-pill-cyan">
+                <MapPin size={11} /> 点击定位
+              </span>
+            )}
+          </div>
+
+          {topSites.length > 0 ? (
+            <ResponsiveEChart
+              option={topSitesOption}
+              height={216}
+              onClick={onLocateSite ? handleTopSiteClick : undefined}
+            />
+          ) : (
+            <div className="vz-empty-chart-box">
+              <p>当前方案未新增拟建虚拟避难所。</p>
+            </div>
+          )}
+
+          <div className="vz-card-foot">
+            <div className="vz-swatches">
+              <span><i style={{ background: CYAN }} />永久 {intFmt.format(greenfield.permanent_unit_capacity)}人</span>
+              <span><i style={{ background: AMBER }} />临时 {intFmt.format(greenfield.temporary_unit_capacity)}人</span>
+            </div>
+            <span className="num">前 {topSites.length} 处占 {dec1Fmt.format(topSitesSharePct)}%</span>
+          </div>
+        </section>
+      </div>
+    </div>
   )
 }

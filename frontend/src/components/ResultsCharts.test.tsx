@@ -1,10 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import type { RegionMetadata, ResultLayer, ShelterRecord, TurnEnvelope } from '../api/types'
+import type {
+  GreenfieldSummary,
+  RegionMetadata,
+  ResultLayer,
+  ShelterRecord,
+  TurnEnvelope,
+} from '../api/types'
 import {
   compactLabel,
+  compactSiteLabel,
   DiagnosticVisualDashboard,
   ExpansionLeapChart,
+  GreenfieldPlanDashboard,
   RegionalBaselineDashboard,
   ShelterSystemStructureChart,
   StrategyMechanismChart,
@@ -540,5 +548,211 @@ describe('ResultsCharts visualization suite', () => {
     // Chart click on dataIndex 0 (reversed list -> unselected zs_small_2)
     fireEvent.click(screen.getByTestId('mock-echart-0'))
     expect(onLocateShelter).toHaveBeenCalledWith('zs_small_2')
+  })
+
+  it('sanitizes proposed virtual site names and never leaks raw identifiers in compactSiteLabel', () => {
+    expect(compactSiteLabel('烟墩社区·拟建永久所01')).toBe('烟墩·永01')
+    expect(compactSiteLabel('石岐街道宏基社区·拟建临时所02')).toBe('宏基·临02')
+    expect(compactSiteLabel('孙中山纪念堂周边·拟建永久所03')).toBe('纪念堂·永03')
+    expect(compactSiteLabel('GF_TEMP_001')).toBe('拟建场所')
+    expect(compactSiteLabel('zs_7c10257791')).toBe('拟建场所')
+  })
+
+  it('renders GreenfieldPlanDashboard with hero KPIs, 3 memoized charts, clickable virtual site locate, and headerExtra', () => {
+    const onOpenEvidence = vi.fn()
+    const onGoPlan = vi.fn()
+    const onLocateSite = vi.fn()
+
+    const greenfield: GreenfieldSummary = {
+      facility_mode: 'hybrid',
+      target_coverage_ratio: 0.9,
+      achieved_target: true,
+      max_reachable_coverage_ratio: 0.986,
+      baseline_served_demand: 11958,
+      final_served_demand: 108458,
+      added_served_demand: 96500,
+      total_demand: 120343,
+      baseline_coverage_ratio: 0.0994,
+      final_coverage_ratio: 0.9012,
+      weighted_walk_time_min: 7.8,
+      walk_catchment_m: 726,
+      existing_active_count: 25,
+      existing_served_demand: 18458,
+      existing_total_capacity: 24675,
+      total_new_sites: 24,
+      permanent_count: 14,
+      temporary_count: 10,
+      permanent_unit_capacity: 5000,
+      temporary_unit_capacity: 1800,
+      permanent_unit_cost: 5,
+      temporary_unit_cost: 2,
+      new_total_capacity: 88000,
+      new_served_demand: 90000,
+      new_capacity_utilization: 0.914,
+      total_cost_units: 90,
+      all_permanent_cost_units: 120,
+      cost_saved_units: 30,
+      cost_saved_ratio: 0.25,
+      proposed_sites: [
+        {
+          site_id: 'gf_perm_01',
+          name: '烟墩社区·拟建永久所01',
+          facility_type: 'permanent',
+          lon: 113.381,
+          lat: 22.521,
+          capacity_persons: 5000,
+          served_persons: 4920,
+          utilization: 0.984,
+          cost_units: 5,
+          covered_nodes: 312,
+          catchment_radius_m: 726,
+          nearest_community: '烟墩社区',
+        },
+        {
+          site_id: 'gf_temp_02',
+          name: '宏基社区·拟建临时所02',
+          facility_type: 'temporary',
+          lon: 113.392,
+          lat: 22.533,
+          capacity_persons: 1800,
+          served_persons: 1640,
+          utilization: 0.911,
+          cost_units: 2,
+          covered_nodes: 148,
+          catchment_radius_m: 726,
+          nearest_community: '宏基社区',
+        },
+      ],
+      pareto_curve: [
+        { target_ratio: 0.0994, coverage_ratio: 0.0994, served_demand: 11958, cost_units: 0, new_sites: 0, permanent_count: 0, temporary_count: 0 },
+        { target_ratio: 0.75, coverage_ratio: 0.752, served_demand: 90500, cost_units: 62, new_sites: 16, permanent_count: 10, temporary_count: 6 },
+        { target_ratio: 0.9, coverage_ratio: 0.9012, served_demand: 108458, cost_units: 90, new_sites: 24, permanent_count: 14, temporary_count: 10 },
+        { target_ratio: 0.96, coverage_ratio: 0.961, served_demand: 115650, cost_units: 124, new_sites: 34, permanent_count: 18, temporary_count: 16 },
+      ],
+    }
+
+    const turn: TurnEnvelope = {
+      turn_id: 't-gf-1',
+      session_id: 's-gf-1',
+      status: 'SUCCEEDED',
+      task_type: 'greenfield_plan',
+      result_id: 'res-gf-1',
+      greenfield,
+    }
+
+    const { rerender } = render(
+      <GreenfieldPlanDashboard
+        region={sampleRegion}
+        turn={turn}
+        greenfield={greenfield}
+        conditionsLabel="15 分钟步行 · 20% 需求"
+        onOpenEvidence={onOpenEvidence}
+        onGoPlan={onGoPlan}
+        onLocateSite={onLocateSite}
+        headerExtra={<span data-testid="briefing-switcher">选址新建简报</span>}
+      />,
+    )
+
+    expect(screen.getByText('全域选址新建规划 · 虚拟未建')).toBeInTheDocument()
+    expect(screen.getByText('智能混合 · 省资源')).toBeInTheDocument()
+    expect(screen.getByTestId('briefing-switcher')).toBeInTheDocument()
+    expect(screen.getByText('+96,500 人')).toBeInTheDocument()
+    expect(screen.getByText('108,458')).toBeInTheDocument()
+    expect(screen.getByText('永久 14 · 临时 10')).toBeInTheDocument()
+    expect(screen.getByText('较纯永久省 30 单位 / 25.0%')).toBeInTheDocument()
+    expect(screen.getByText('覆盖率 vs 建设成本帕累托曲线')).toBeInTheDocument()
+    expect(screen.getByText('三类设施容量与实际承接')).toBeInTheDocument()
+    expect(screen.queryByText(/双环/)).not.toBeInTheDocument()
+    expect(capturedCharts).toHaveLength(3)
+
+    // Chart C: reversed topSites -> index 0 is gf_temp_02 (smaller served_persons)
+    fireEvent.click(screen.getByTestId('mock-echart-2'))
+    expect(onLocateSite).toHaveBeenCalledWith(expect.objectContaining({ site_id: 'gf_temp_02' }))
+
+    fireEvent.click(screen.getByRole('button', { name: /返回沙盘/ }))
+    expect(onGoPlan).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(screen.getByRole('button', { name: /校验明细/ }))
+    expect(onOpenEvidence).toHaveBeenCalledWith('res-gf-1')
+
+    // Memoization check: cloned greenfield object with identical data keeps identical ECharts option refs
+    const [opt0, opt1, opt2] = capturedCharts.map((c) => c.option)
+    rerender(
+      <GreenfieldPlanDashboard
+        region={sampleRegion}
+        turn={turn}
+        greenfield={{
+          ...greenfield,
+          proposed_sites: greenfield.proposed_sites.map((s) => ({ ...s })),
+          pareto_curve: greenfield.pareto_curve.map((p) => ({ ...p })),
+        }}
+        conditionsLabel="15 分钟步行 · 20% 需求"
+        onOpenEvidence={onOpenEvidence}
+        onGoPlan={onGoPlan}
+        onLocateSite={onLocateSite}
+        headerExtra={<span data-testid="briefing-switcher">选址新建简报</span>}
+      />,
+    )
+    expect(capturedCharts[3].option).toBe(opt0)
+    expect(capturedCharts[4].option).toBe(opt1)
+    expect(capturedCharts[5].option).toBe(opt2)
+  })
+
+  it('handles GreenfieldPlanDashboard temporary-only mode and empty proposed_sites/pareto_curve cleanly', () => {
+    const emptyGf: GreenfieldSummary = {
+      facility_mode: 'temporary',
+      target_coverage_ratio: 0.75,
+      achieved_target: true,
+      max_reachable_coverage_ratio: 0.986,
+      baseline_served_demand: 11958,
+      final_served_demand: 11958,
+      added_served_demand: 0,
+      total_demand: 15000,
+      baseline_coverage_ratio: 0.7972,
+      final_coverage_ratio: 0.7972,
+      weighted_walk_time_min: null,
+      walk_catchment_m: 726,
+      existing_active_count: 25,
+      existing_served_demand: 11958,
+      existing_total_capacity: 24675,
+      total_new_sites: 0,
+      permanent_count: 0,
+      temporary_count: 0,
+      permanent_unit_capacity: 5000,
+      temporary_unit_capacity: 1800,
+      permanent_unit_cost: 5,
+      temporary_unit_cost: 2,
+      new_total_capacity: 0,
+      new_served_demand: 0,
+      new_capacity_utilization: 0,
+      total_cost_units: 0,
+      all_permanent_cost_units: 0,
+      cost_saved_units: 0,
+      cost_saved_ratio: 0,
+      proposed_sites: [],
+      pareto_curve: [],
+    }
+    const turn: TurnEnvelope = {
+      turn_id: 't-gf-empty',
+      session_id: 's-gf-empty',
+      status: 'SUCCEEDED',
+      task_type: 'greenfield_plan',
+      result_id: 'res-gf-empty',
+      greenfield: emptyGf,
+    }
+
+    render(
+      <GreenfieldPlanDashboard
+        region={sampleRegion}
+        turn={turn}
+        greenfield={emptyGf}
+        conditionsLabel="15 分钟步行 · 10% 需求"
+        onOpenEvidence={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByText('仅临时避难所')).toBeInTheDocument()
+    expect(screen.getByText('当前方案未新增拟建虚拟避难所。')).toBeInTheDocument()
+    expect(capturedCharts).toHaveLength(2)
   })
 })

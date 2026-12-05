@@ -62,27 +62,53 @@
 
 .vz-baseline .rp-pill.tone-pine,
 .vz-diag .rp-pill.tone-pine,
+.vz-gf .rp-pill.tone-pine,
 .vz-card .rp-pill.tone-pine {
   background: var(--dx-pine-soft, rgba(14, 122, 101, 0.10));
   color: var(--dx-pine-deep, #0A5E4D);
 }
 
+.vz-gf .rp-pill.vz-pill-cyan,
+.vz-card .rp-pill.vz-pill-cyan {
+  background: rgba(2, 132, 199, 0.11);
+  color: #0369A1;
+}
+
+.vz-gf .rp-pill.vz-pill-amber,
+.vz-card .rp-pill.vz-pill-amber {
+  background: rgba(217, 119, 6, 0.11);
+  color: #B45309;
+}
+
 .vz-baseline .vz-tone-pine,
 .vz-diag .vz-tone-pine,
+.vz-gf .vz-tone-pine,
 .vz-card .vz-tone-pine {
   color: var(--dx-pine, #0E7A65);
 }
 
 .vz-baseline .vz-tone-damage,
 .vz-diag .vz-tone-damage,
+.vz-gf .vz-tone-damage,
 .vz-card .vz-tone-damage {
   color: var(--dx-vermilion, #D9472B);
 }
 
 .vz-baseline .vz-tone-ochre,
 .vz-diag .vz-tone-ochre,
+.vz-gf .vz-tone-ochre,
 .vz-card .vz-tone-ochre {
   color: var(--dx-ochre, #C28222);
+}
+
+.vz-gf .vz-tone-cyan,
+.vz-card .vz-tone-cyan {
+  color: #0284C7;
+}
+
+.vz-gf .vz-tone-amber,
+.vz-card .vz-tone-amber {
+  color: #D97706;
 }
 
 /* Swatches & Legend Dots */
@@ -274,6 +300,11 @@
 .vz-kpi-tile.is-accent-pine {
   background: rgba(14, 122, 101, 0.055);
   border-color: rgba(14, 122, 101, 0.14);
+}
+
+.vz-kpi-tile.is-accent-cyan {
+  background: rgba(2, 132, 199, 0.055);
+  border-color: rgba(2, 132, 199, 0.16);
 }
 
 .vz-kpi-label {
@@ -1013,20 +1044,151 @@
   transform: translate(1px, -1px);
 }
 
+.vz-insight-box.is-cyan {
+  background: rgba(2, 132, 199, 0.055);
+  border-color: rgba(2, 132, 199, 0.16);
+}
+
+.vz-insight-box.is-cyan .vz-insight-badge {
+  background: rgba(2, 132, 199, 0.12);
+  color: #0369A1;
+}
+
+/* ==================== 6. GreenfieldPlanDashboard (Round 7) ==================== */
+.vz-gf {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vz-gf-hero {
+  padding: 16px 22px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  background:
+    radial-gradient(540px 210px at 0% 0%, rgba(2, 132, 199, 0.085), transparent 68%),
+    radial-gradient(460px 210px at 100% 0%, rgba(217, 119, 6, 0.065), transparent 68%),
+    var(--dx-surface-strong, rgba(255, 255, 255, 0.92));
+}
+
+.vz-gf-headline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.vz-gf-gain-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: var(--dx-radius-pill, 999px);
+  background: rgba(14, 122, 101, 0.11);
+  border: 1px solid rgba(14, 122, 101, 0.22);
+  color: var(--dx-pine-deep, #0A5E4D);
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.vz-gf-grid {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr 1.08fr;
+  gap: 14px;
+  align-items: stretch;
+}
+
+.vz-gf-chart {
+  min-height: 312px;
+}
+
+.vz-gf-mix-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid var(--dx-line, rgba(15, 23, 42, 0.08));
+}
+
+.vz-gf-mix-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px 7px;
+  border-radius: var(--dx-radius-sm, 8px);
+  background: rgba(15, 23, 42, 0.028);
+  border: 1px solid rgba(15, 23, 42, 0.055);
+  min-width: 0;
+}
+
+.vz-gf-mix-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--dx-ink-3, #5A6474);
+  white-space: nowrap;
+}
+
+.vz-gf-mix-head span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.vz-gf-mix-head i {
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  flex: none;
+}
+
+.vz-gf-mix-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--dx-ink, #111827);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vz-gf-mix-sub {
+  font-size: 10px;
+  color: var(--dx-ink-3, #5A6474);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ==================== Widescreen 1920x1080 Scaling ==================== */
 @media (min-width: 1680px) {
   .vz-baseline,
-  .vz-diag {
+  .vz-diag,
+  .vz-gf {
     gap: 18px;
   }
   .vz-baseline-grid,
-  .vz-diag-grid {
+  .vz-diag-grid,
+  .vz-gf-grid {
     gap: 18px;
   }
   .vz-baseline-hero,
-  .vz-diag-hero {
-    padding: 22px 26px 20px;
+  .vz-diag-hero,
+  .vz-gf-hero {
+    padding: 20px 26px 19px;
     gap: 14px;
+  }
+  .vz-gf-chart {
+    min-height: 348px;
+  }
+  .vz-gf-gain-pill {
+    font-size: 16px;
+    padding: 4px 12px;
   }
   .vz-hero-titles h1 {
     font-size: 27px;
@@ -1066,6 +1228,7 @@
 @media (max-width: 1180px) {
   .vz-baseline-grid,
   .vz-diag-grid,
+  .vz-gf-grid,
   .vz-diag-head-grid {
     grid-template-columns: 1fr;
   }
