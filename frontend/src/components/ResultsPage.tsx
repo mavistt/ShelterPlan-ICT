@@ -1733,6 +1733,11 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
     return Array.from(byId.values())
   }, [stageEntries.greenfield?.turn.greenfield?.proposed_sites, stageLayersByStage.greenfield])
 
+  const builtShelters = useMemo(
+    () => shelters.filter((s) => !/^GF_(?:PERM|TEMP)_/i.test(s.shelter_id)),
+    [shelters],
+  )
+
   const activeMergedShelters = useMemo(
     () => mergeSheltersWithProposed(shelters, activeStageLayers, fallbackProposedSites),
     [activeStageLayers, fallbackProposedSites, shelters],
@@ -1971,7 +1976,7 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
               ) : region ? (
                 <RegionalBaselineDashboard
                   region={region}
-                  shelters={shelters}
+                  shelters={builtShelters}
                   walkMin={effectiveWalk}
                   demandRatio={effectiveRatio}
                   onStartRecovery={canQuickStart}

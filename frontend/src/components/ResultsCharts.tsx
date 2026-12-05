@@ -206,10 +206,9 @@ export function mergeSheltersWithProposed(
   fallbackSites?: ProposedShelterSite[],
   extraReferencedIds?: string[],
 ): ShelterRecord[] {
-  const map = new Map<string, ShelterRecord>()
-  for (const s of shelters) {
-    map.set(s.shelter_id, s)
-  }
+  const isVirtualShelterId = (id: string) => /^GF_(?:PERM|TEMP)_/i.test(id)
+  const layerProposedSites = extractProposedSitesFromLayers(layers)
+  const layerProposedIds = new Set(layerProposedSites.map((s) => s.site_id))
 
   const rowIds = new Set<string>(extraReferencedIds ?? [])
   const rowCapById = new Map<string, number>()
@@ -227,6 +226,15 @@ export function mergeSheltersWithProposed(
         }
       }
     }
+  }
+
+  const map = new Map<string, ShelterRecord>()
+  for (const s of shelters) {
+    // Exclude unreferenced virtual shelters from built-only stage layers (e.g. App.tsx passing allKnownShelters to plain 现状评估 or built-only 灾后恢复)
+    if (isVirtualShelterId(s.shelter_id) && hasUtilRows && !rowIds.has(s.shelter_id) && !layerProposedIds.has(s.shelter_id)) {
+      continue
+    }
+    map.set(s.shelter_id, s)
   }
 
   const upsertProposedSite = (site: ProposedShelterSite) => {
@@ -260,7 +268,7 @@ export function mergeSheltersWithProposed(
   }
 
   // 1. Always merge proposed_shelters carried directly on the active layers
-  for (const site of extractProposedSitesFromLayers(layers)) {
+  for (const site of layerProposedSites) {
     upsertProposedSite(site)
   }
 

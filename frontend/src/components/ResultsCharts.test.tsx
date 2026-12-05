@@ -1038,6 +1038,16 @@ describe('ResultsCharts visualization suite', () => {
     expect(permRec).toMatchObject({ name: '杨仙逸小学片区·拟建永久所02', capacity: 5000, lon: 113.3845, lat: 22.5261 })
     expect(tempRec).toMatchObject({ name: '拟建临时避难所05', capacity: 1800 })
 
+    // Built-only stage layers (e.g. plain 现状评估) exclude unreferenced virtual shelters even if passed via allKnownShelters
+    const builtOnlyLayers: ResultLayer[] = [{
+      layer_id: 'shelter_utilization',
+      variant: 'auto',
+      kind: 'table',
+      rows: [{ shelter_id: 'zs_hub_1', load_persons: 4200, utilization: 0.525, capacity_persons: 8000 }],
+    }]
+    const isolatedBuilt = mergeSheltersWithProposed(merged, builtOnlyLayers)
+    expect(isolatedBuilt.map((s) => s.shelter_id)).toEqual(['zs_hub_1', 'zs_hub_2'])
+
     const onLocateShelter = vi.fn()
     const stressTurn: TurnEnvelope = {
       turn_id: 't-stress-gf',
