@@ -19,12 +19,46 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
+import socket
+import threading
 import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
 from agent.errors import HarnessError
+
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_LOCAL_PROBE_TIMEOUT_S = 0.12
+_LOCAL_PROBE_FAILURE_TTL_S = 10.0
+_LOCAL_PROBE_LOCK = threading.RLock()
+_LOCAL_PROBE_FAILURES: dict[tuple[str, int], float] = {}
+
+
+def _is_local_port_open(base_url: str) -> tuple[bool, str | None]:
+    """Fast TCP probe for loopback LLM servers so offline endpoints fail in <120ms."""
+    parsed = urlparse(base_url)
+    host = (parsed.hostname or "").lower()
+    if host not in _LOCAL_HOSTS:
+        return True, None
+    port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    key = (host, int(port))
+    now = time.monotonic()
+    with _LOCAL_PROBE_LOCK:
+        failed_at = _LOCAL_PROBE_FAILURES.get(key)
+        if failed_at is not None and (now - failed_at) < _LOCAL_PROBE_FAILURE_TTL_S:
+            return False, "ConnectionRefusedError(cached)"
+    try:
+        with socket.create_connection((host, int(port)), timeout=_LOCAL_PROBE_TIMEOUT_S):
+            pass
+    except OSError as exc:
+        with _LOCAL_PROBE_LOCK:
+            _LOCAL_PROBE_FAILURES[key] = time.monotonic()
+        return False, exc.__class__.__name__
+    with _LOCAL_PROBE_LOCK:
+        _LOCAL_PROBE_FAILURES.pop(key, None)
+    return True, None
 
 
 def _env(name: str, default: str) -> str:
@@ -94,6 +128,7 @@ class LLMAdapter:
 
     def __init__(self, config: LLMConfig | None = None, *, transport: httpx.BaseTransport | None = None) -> None:
         self.config = config or LLMConfig.from_env()
+        self._custom_transport = transport is not None
         local = any(token in self.config.base_url for token in ("127.0.0.1", "localhost", "::1"))
         self._client = httpx.Client(
             base_url=self.config.base_url,
@@ -139,6 +174,17 @@ class LLMAdapter:
             headers["Authorization"] = f"Bearer {self.config.api_key}"
 
         started = time.perf_counter()
+        if not self._custom_transport:
+            port_ok, probe_err = _is_local_port_open(self.config.base_url)
+            if not port_ok:
+                raise HarnessError(
+                    f"LLM endpoint unreachable: {probe_err}",
+                    details={
+                        "base_url": self.config.base_url,
+                        "model": self.config.model,
+                        "fast_probe": True,
+                    },
+                )
         last_error: Exception | None = None
         reasoning_downgraded = False
         for attempt in range(self.config.max_transport_retries + 1):

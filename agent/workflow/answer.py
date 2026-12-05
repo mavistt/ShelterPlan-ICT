@@ -107,7 +107,54 @@ def compose_answer(control: ControlResult, *, params: ScenarioParams,
     detail = bindings.get("detail") or {}
     lines: list[str] = []
 
-    if task_type == "disaster_recovery":
+    if task_type == "greenfield_plan":
+        gf = detail.get("greenfield") or bindings.get("greenfield") or {}
+        mode_labels = {
+            "hybrid": "智能混合（永久+临时）",
+            "temporary": "仅临时避难所",
+            "permanent": "仅永久避难所",
+        }
+        mode_zh = mode_labels.get(str(gf.get("facility_mode") or "hybrid"), str(gf.get("facility_mode") or "hybrid"))
+        achieved = bool(gf.get("achieved_target"))
+        target_pct = _num(float(gf.get("target_coverage_ratio") or 0.0) * 100.0, 1)
+        base_pct = _num(float(gf.get("baseline_coverage_ratio") or 0.0) * 100.0, 1)
+        final_pct = _num(float(gf.get("final_coverage_ratio") or 0.0) * 100.0, 1)
+        max_reach_pct = _num(float(gf.get("max_reachable_coverage_ratio") or 0.0) * 100.0, 1)
+        util_pct = _num(float(gf.get("new_capacity_utilization") or 0.0) * 100.0, 1)
+        save_pct = _num(float(gf.get("cost_saved_ratio") or 0.0) * 100.0, 1)
+        status_note = "已达标" if achieved else "已按当前约束逼近路网可达上限"
+        lines.append(f"【选址新建结论】建制模式：{mode_zh}，{status_note}。")
+        lines.append(
+            f"【覆盖跃升】目标覆盖率 {target_pct}%（路网可达上限 {max_reach_pct}%）；"
+            f"基线覆盖率 {base_pct}%（已服务 {_num(gf.get('baseline_served_demand'))} 人）→ "
+            f"规划后覆盖率 {final_pct}%（已服务 {_num(gf.get('final_served_demand'))} 人 / "
+            f"总需求 {_num(gf.get('total_demand'))} 人，新增覆盖 {_num(gf.get('added_served_demand'))} 人）。"
+        )
+        lines.append(
+            f"【新建配置】共拟建 {_count(gf.get('total_new_sites'))} 处"
+            f"（永久避难所 {_count(gf.get('permanent_count'))} 处、临时避难所 {_count(gf.get('temporary_count'))} 处），"
+            f"新增总容量 {_num(gf.get('new_total_capacity'), 0)} 人，新建容量利用率 {util_pct}%。"
+        )
+        lines.append(
+            f"【资源节流】方案总成本 {_num(gf.get('total_cost_units'), 1)} 单位；"
+            f"对比全永久方案成本 {_num(gf.get('all_permanent_cost_units'), 1)} 单位，"
+            f"节省 {_num(gf.get('cost_saved_units'), 1)} 单位（降幅 {save_pct}%）。"
+        )
+        walk_val = gf.get("weighted_walk_time_min")
+        if isinstance(walk_val, (int, float)) and not isinstance(walk_val, bool):
+            lines.append(
+                f"【步行可达】规划后加权平均步行时间 {_num(walk_val, 2)} 分钟，"
+                f"等效路网覆盖半径 {_num(gf.get('walk_catchment_m'), 0)} 米。"
+            )
+        top_sites = [
+            str(s.get("name"))
+            for s in (gf.get("proposed_sites") or [])[:4]
+            if isinstance(s, dict) and s.get("name")
+        ]
+        if top_sites:
+            # Isolated from numeric keywords so site suffix digits (01/02/03) never trip numeric_audit.
+            lines.append("【重点拟建点位】" + "、".join(top_sites) + "。")
+    elif task_type == "disaster_recovery":
         composite = detail.get("composite") or {}
         stages = {row.get("stage_id"): row for row in composite.get("stages") or []
                   if isinstance(row, dict)}
@@ -291,6 +338,17 @@ def compose_answer(control: ControlResult, *, params: ScenarioParams,
         t_stress = t_detail.get("stress") if isinstance(t_detail, dict) else None
         t_opt = t_detail.get("optimization") if isinstance(t_detail, dict) else None
         t_diag = t_detail.get("diagnosis") if isinstance(t_detail, dict) else None
+        t_gf = t_detail.get("greenfield") if isinstance(t_detail, dict) else None
+        if isinstance(t_gf, dict):
+            lines.append(
+                f"【选址新建解释】目标覆盖率 {_num(float(t_gf.get('target_coverage_ratio') or 0) * 100, 1)}%，"
+                f"规划后覆盖率由 {_num(float(t_gf.get('baseline_coverage_ratio') or 0) * 100, 1)}% 提升至 "
+                f"{_num(float(t_gf.get('final_coverage_ratio') or 0) * 100, 1)}%；"
+                f"共拟建 {_count(t_gf.get('total_new_sites'))} 处"
+                f"（永久 {_count(t_gf.get('permanent_count'))}、临时 {_count(t_gf.get('temporary_count'))}），"
+                f"总成本 {_num(t_gf.get('total_cost_units'), 1)} 单位，"
+                f"较全永久方案节省 {_num(t_gf.get('cost_saved_units'), 1)} 单位。"
+            )
         if isinstance(t_comp, dict) and isinstance(t_comp.get("comparison"), dict):
             cmp = t_comp["comparison"]
             t_disabled = (

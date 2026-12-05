@@ -122,8 +122,8 @@ def _submit_schema(description: str) -> dict[str, Any]:
         "description": description,
         "parameters": {"type": "object", "properties": {
             "task_type": {"type": "string", "enum": ["assess", "optimize", "diagnose_intervene",
-                                                     "stress_test", "disaster_recovery", "compare", "sensitivity",
-                                                     "explain_result"]},
+                                                     "stress_test", "disaster_recovery", "greenfield_plan",
+                                                     "compare", "sensitivity", "explain_result"]},
             "changes": {"type": "object",
                         "description": "population_demand_ratio(0-1), max_walk_time_min(>0), "
                                        "budget_units(>=0), disabled_shelter_ids[]"},

@@ -156,6 +156,7 @@ class HarnessService:
                 "task_types": [
                     "assess", "optimize", "diagnose_intervene", "stress_test",
                     "compare", "sensitivity", "explain_result", "disaster_recovery",
+                    "greenfield_plan",
                 ],
                 "skill_count": 0,
                 "composite_count": 0,
@@ -293,9 +294,12 @@ def _infer_task_type(full: dict[str, Any]) -> str:
     if isinstance(explicit, str) and explicit in {
         "assess", "optimize", "diagnose_intervene", "stress_test",
         "compare", "sensitivity", "explain_result", "disaster_recovery",
+        "greenfield_plan",
     }:
         return explicit
     detail = full.get("result_detail") or {}
+    if "greenfield" in detail:
+        return "greenfield_plan"
     composite_id = (full.get("plan_decision") or {}).get("composite_id")
     if composite_id == "C03" or "intervention" in detail or ("diagnosis" in detail and "optimization" in detail):
         return "diagnose_intervene"

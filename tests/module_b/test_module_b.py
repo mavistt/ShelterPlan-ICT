@@ -555,6 +555,118 @@ class PlannerAndVerifierTests(unittest.TestCase):
         # Calibrated B=12 multi-hub scenario: MIP (4x T1 = +2540) strictly beats Greedy (2x T2 = +2350).
         self.assertGreater(opt["objective_value"], greedy["served_demand"] + 100.0)
 
+    def test_greenfield_plan_shiqi_walk_modes_and_savings(self):
+        # 15m hybrid 90%
+        res_15 = execute_task(TaskRequest(
+            task_type="greenfield_plan",
+            region_id="shiqi",
+            analysis_mode="demo",
+            changes={"population_demand_ratio": 0.2, "max_walk_time_min": 15.0},
+            parameters={"target_coverage_ratio": 0.90, "facility_mode": "hybrid"},
+        ))
+        self.assertEqual(res_15["verification_status"], "PASS_DEMO")
+        gf15 = res_15["result_detail"]["greenfield"]
+        self.assertTrue(gf15["achieved_target"])
+        self.assertGreaterEqual(gf15["final_coverage_ratio"], 0.90)
+        self.assertGreaterEqual(gf15["new_capacity_utilization"], 0.75)
+        self.assertGreater(gf15["cost_saved_units"], 0.0)
+        self.assertLess(gf15["total_cost_units"], gf15["all_permanent_cost_units"])
+        self.assertGreaterEqual(len(gf15["pareto_curve"]), 4)
+        self.assertAlmostEqual(
+            gf15["existing_served_demand"] + gf15["new_served_demand"],
+            gf15["final_served_demand"],
+            places=1,
+        )
+        # Verify G01/G02/G03/S12 trace records and all 6 GF_* verifier checks.
+        trace_skills = [row["skill_id"] for row in res_15["trace"]]
+        for expected_skill in ("G01", "G02", "G03", "S12"):
+            self.assertIn(expected_skill, trace_skills)
+        gf_check_ids = {
+            row["check_id"]
+            for row in res_15["certificate"]["checks"]
+            if str(row.get("check_id", "")).startswith("GF_")
+        }
+        self.assertEqual(
+            gf_check_ids,
+            {
+                "GF_DEMAND_CONSERVATION",
+                "GF_SNAP_AND_NODE_BOUNDS",
+                "GF_SITE_CAPACITY_BOUND",
+                "GF_WALK_CATCHMENT_BOUND",
+                "GF_FACILITY_MODE_AND_GEO",
+                "GF_COST_AND_LIMITS",
+            },
+        )
+        self.assertTrue(all(row["passed"] for row in res_15["greenfield_certificate"]["checks"]))
+        for site in gf15["proposed_sites"]:
+            self.assertNotIn("zs_", site["name"])
+            self.assertLessEqual(site["served_persons"], site["capacity_persons"] + 0.02)
+
+        # 10m vs 20m: tighter walk threshold must require strictly more sites at 90% coverage.
+        res_10 = execute_task(TaskRequest(
+            task_type="greenfield_plan",
+            region_id="shiqi",
+            analysis_mode="demo",
+            changes={"population_demand_ratio": 0.2, "max_walk_time_min": 10.0},
+            parameters={"target_coverage_ratio": 0.90, "facility_mode": "hybrid"},
+        ))
+        res_20 = execute_task(TaskRequest(
+            task_type="greenfield_plan",
+            region_id="shiqi",
+            analysis_mode="demo",
+            changes={"population_demand_ratio": 0.2, "max_walk_time_min": 20.0},
+            parameters={"target_coverage_ratio": 0.90, "facility_mode": "hybrid"},
+        ))
+        self.assertEqual(res_10["verification_status"], "PASS_DEMO")
+        self.assertEqual(res_20["verification_status"], "PASS_DEMO")
+        self.assertGreater(
+            res_10["result_detail"]["greenfield"]["total_new_sites"],
+            res_20["result_detail"]["greenfield"]["total_new_sites"],
+        )
+
+        # Mode exclusivity & budget/max_new_sites caps.
+        res_temp = execute_task(TaskRequest(
+            task_type="greenfield_plan",
+            region_id="shiqi",
+            analysis_mode="demo",
+            changes={"population_demand_ratio": 0.2, "max_walk_time_min": 15.0},
+            parameters={"target_coverage_ratio": 0.85, "facility_mode": "temporary"},
+        ))
+        self.assertEqual(res_temp["result_detail"]["greenfield"]["permanent_count"], 0)
+        res_perm = execute_task(TaskRequest(
+            task_type="greenfield_plan",
+            region_id="shiqi",
+            analysis_mode="demo",
+            changes={"population_demand_ratio": 0.2, "max_walk_time_min": 15.0},
+            parameters={"target_coverage_ratio": 0.85, "facility_mode": "permanent", "max_new_sites": 5},
+        ))
+        self.assertEqual(res_perm["result_detail"]["greenfield"]["temporary_count"], 0)
+        self.assertLessEqual(res_perm["result_detail"]["greenfield"]["total_new_sites"], 5)
+        res_budget = execute_task(TaskRequest(
+            task_type="greenfield_plan",
+            region_id="shiqi",
+            analysis_mode="demo",
+            changes={"population_demand_ratio": 0.2, "max_walk_time_min": 15.0},
+            parameters={"target_coverage_ratio": 0.95, "facility_mode": "hybrid", "budget_units": 15.0},
+        ))
+        self.assertLessEqual(res_budget["result_detail"]["greenfield"]["total_cost_units"], 15.0)
+
+    def test_greenfield_plan_east_district_scale_and_verification(self):
+        res = execute_task(TaskRequest(
+            task_type="greenfield_plan",
+            region_id="east_district",
+            analysis_mode="demo",
+            changes={"population_demand_ratio": 0.2, "max_walk_time_min": 15.0},
+            parameters={"target_coverage_ratio": 0.90, "facility_mode": "hybrid"},
+        ))
+        self.assertEqual(res["verification_status"], "PASS_DEMO")
+        gf = res["result_detail"]["greenfield"]
+        self.assertGreater(gf["total_new_sites"], 0)
+        self.assertGreater(gf["final_coverage_ratio"], 0.80)
+        self.assertGreater(gf["cost_saved_units"], 0.0)
+        self.assertGreaterEqual(gf["new_capacity_utilization"], 0.70)
+        self.assertTrue(all(row["passed"] for row in res["greenfield_certificate"]["checks"]))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,6 +27,7 @@ from agent.harness.session import Session
 TASK_TYPES = (
     "assess", "optimize", "diagnose_intervene", "stress_test",
     "compare", "sensitivity", "explain_result", "disaster_recovery",
+    "greenfield_plan",
 )
 PARAMETER_ALLOWLIST = {
     "assess": set(),
@@ -37,6 +38,7 @@ PARAMETER_ALLOWLIST = {
     "sensitivity": {"parameter", "values"},
     "explain_result": set(),
     "disaster_recovery": set(),
+    "greenfield_plan": {"target_coverage_ratio", "facility_mode", "max_new_sites", "budget_units"},
 }
 SENSITIVITY_FIELDS = {"budget_units", "population_demand_ratio", "max_walk_time_min"}
 MAX_BUDGET = 1_000_000_000.0
@@ -237,6 +239,38 @@ def preflight(
             raise GuardInvalidParam("sensitivity requires 1-20 values.", details={"count": None})
         if any(not _is_number(value) for value in values):
             raise GuardInvalidParam("sensitivity values must all be finite numbers.")
+
+    if task_type == "greenfield_plan":
+        target = parameters.get("target_coverage_ratio", 0.90)
+        if not _is_number(target) or not (0.50 - 1e-9 <= float(target) <= 1.0 + 1e-9):
+            raise GuardInvalidParam(
+                "target_coverage_ratio must be a finite number in [0.50, 1.0].",
+                details={"field": "target_coverage_ratio", "value": target},
+            )
+        parameters["target_coverage_ratio"] = float(target)
+        mode = str(parameters.get("facility_mode") or "hybrid").strip().lower()
+        if mode not in {"hybrid", "temporary", "permanent"}:
+            raise GuardInvalidParam(
+                "facility_mode must be one of hybrid, temporary, permanent.",
+                details={"field": "facility_mode", "value": mode},
+            )
+        parameters["facility_mode"] = mode
+        if "max_new_sites" in parameters and parameters["max_new_sites"] is not None:
+            m_sites = parameters["max_new_sites"]
+            if not _is_number(m_sites) or int(m_sites) < 1 or int(m_sites) > 500 or float(m_sites) != float(int(m_sites)):
+                raise GuardInvalidParam(
+                    "max_new_sites must be an integer in [1, 500].",
+                    details={"field": "max_new_sites", "value": m_sites},
+                )
+            parameters["max_new_sites"] = int(m_sites)
+        if "budget_units" in parameters and parameters["budget_units"] is not None:
+            gf_budget = parameters["budget_units"]
+            if not _is_number(gf_budget) or not (0.0 <= float(gf_budget) <= MAX_BUDGET):
+                raise GuardInvalidParam(
+                    "budget_units must be a finite number in [0, 1e9].",
+                    details={"field": "budget_units", "value": gf_budget},
+                )
+            parameters["budget_units"] = float(gf_budget)
 
     if task_type == "explain_result":
         if not result_id:

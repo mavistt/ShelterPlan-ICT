@@ -416,6 +416,17 @@ class ConversationService:
                 comp_greedy = (composite_block.get("comparison") or {}).get("greedy_comparison")
                 if isinstance(comp_greedy, dict):
                     envelope["greedy_comparison"] = deepcopy(comp_greedy)
+        greenfield_block = bindings.get("greenfield") or (bindings.get("detail") or {}).get("greenfield")
+        if isinstance(greenfield_block, dict):
+            envelope["greenfield"] = deepcopy(greenfield_block)
+        sem_parse = getattr(record, "semantic_parse", None)
+        if not isinstance(sem_parse, dict):
+            for row in reversed(getattr(run, "intents", None) or []):
+                if isinstance(row, dict) and isinstance(row.get("semantic_parse"), dict):
+                    sem_parse = row["semantic_parse"]
+                    break
+        if isinstance(sem_parse, dict):
+            envelope["semantic_parse"] = deepcopy(sem_parse)
         if record.status == STATUS_NEEDS_CLARIFICATION:
             envelope["clarification"] = {
                 "fields": list(record.clarification_fields),
@@ -640,6 +651,18 @@ class ConversationService:
                 "kind": "table",
                 "geometry": None,
                 "rows": _assignment_rows(fixed_assignment),
+            })
+        greenfield_detail = detail.get("greenfield") if isinstance(detail, dict) else None
+        if isinstance(greenfield_detail, dict):
+            proposed_sites = list(greenfield_detail.get("proposed_sites") or [])
+            layers.append({
+                "layer_id": "proposed_shelters",
+                "variant": "greenfield",
+                "kind": "point_table",
+                "geometry": None,
+                "sites": proposed_sites,
+                "rows": proposed_sites,
+                "note": "选址新建拟建点位（含 WGS84 坐标、建制类型、容量、负荷与等效步行覆盖半径）。",
             })
 
         deficits = primary_assignment.get("deficits") or []

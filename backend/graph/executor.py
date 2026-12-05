@@ -380,6 +380,7 @@ def execute_task(request: TaskRequest, *, source_override: tuple[PlanningInput, 
         "compare": {"scenarios"},
         "sensitivity": {"parameter", "values"},
         "explain_result": set(),
+        "greenfield_plan": {"target_coverage_ratio", "facility_mode", "max_new_sites", "budget_units"},
     }
     unknown_parameters = set(request.parameters) - allowed_parameters[request.task_type]
     if unknown_parameters:
@@ -623,9 +624,66 @@ def execute_task(request: TaskRequest, *, source_override: tuple[PlanningInput, 
             "verification_status": previous.get("verification_status"),
         }
 
+    if request.task_type == "greenfield_plan":
+        from backend.greenfield import solve_greenfield_plan
+        gf_input = {
+            "assignment_key": assignment_key,
+            "parameters": request.parameters,
+            "walk": scenario.max_walk_time_min,
+            "ratio": scenario.population_demand_ratio,
+        }
+        gf_key = canonical_hash(gf_input)
+        gf_cached = CACHE.get(gf_key)
+        gf_hit = gf_cached is not None
+        if gf_cached is None:
+            gf_cached = solve_greenfield_plan(data, scenario, base_result, request.parameters)
+            if gf_cached["certificate"]["verification_status"] != "FAIL":
+                CACHE.put(gf_key, gf_cached)
+        gf_payload = gf_cached["greenfield"]
+        gf_cert = gf_cached["certificate"]
+        gf_timings = gf_cached.get("timings_ms") or {}
+        if gf_cert["verification_status"] == "FAIL":
+            raise ScenarioError(
+                "Independent verifier rejected the greenfield siting plan",
+                details={"certificate": gf_cert},
+            )
+        result["greenfield"] = gf_payload
+        result["greenfield_certificate"] = gf_cert
+        for g_skill, g_out in (
+            ("G01", gf_cached.get("diagnostics") or {}),
+            ("G02", {
+                "total_new_sites": gf_payload.get("total_new_sites"),
+                "permanent_count": gf_payload.get("permanent_count"),
+                "temporary_count": gf_payload.get("temporary_count"),
+                "final_coverage_ratio": gf_payload.get("final_coverage_ratio"),
+                "total_cost_units": gf_payload.get("total_cost_units"),
+            }),
+            ("G03", {
+                "all_permanent_cost_units": gf_payload.get("all_permanent_cost_units"),
+                "cost_saved_units": gf_payload.get("cost_saved_units"),
+                "pareto_points": len(gf_payload.get("pareto_curve") or []),
+            }),
+        ):
+            rec = _node_record(g_skill, gf_key, g_out, time.perf_counter(), cache_hit=gf_hit)
+            if not gf_hit and g_skill in gf_timings:
+                rec["duration_ms"] = float(gf_timings[g_skill])
+            records.append(rec)
+        if gf_payload.get("total_new_sites", 0) > 0:
+            warnings.append(
+                "GREENFIELD_PLAN_ASSUMPTION: proposed new shelter locations, capacities (1800/5000) "
+                "and cost units (2/5) are siting model assumptions, not field-verified land approvals."
+            )
+
     cert = verify_assignment(data, scenario, base_result)
     if cert.verification_status == "FAIL":
         raise ScenarioError("Independent verifier rejected the assignment", details={"certificate": cert.model_dump()})
+    cert_dict = cert.model_dump()
+    greenfield_certificate = result.get("greenfield_certificate")
+    if isinstance(greenfield_certificate, dict):
+        cert_dict = {
+            **cert_dict,
+            "checks": [*(cert_dict.get("checks") or []), *(greenfield_certificate.get("checks") or [])],
+        }
     result_id = str(uuid.uuid4())
     artifact_id = str(uuid.uuid4())
     evidence = {
@@ -644,12 +702,32 @@ def execute_task(request: TaskRequest, *, source_override: tuple[PlanningInput, 
         result["optimization_certificate"] = optimization_certificate
         if optimization_certificate["verification_status"] == "FAIL":
             raise ScenarioError("Independent verifier rejected the budgeted result", details={"certificate": optimization_certificate})
-    records.append(_node_record("S12", canonical_hash({"result": result, "certificate": cert.model_dump(), "optimization_certificate": optimization_certificate}), evidence, time.perf_counter()))
+    records.append(_node_record("S12", canonical_hash({"result": result, "certificate": cert_dict, "optimization_certificate": optimization_certificate, "greenfield_certificate": greenfield_certificate}), evidence, time.perf_counter()))
     diagnosis_for_summary = result.get("diagnosis")
     if diagnosis_for_summary is None:
         diagnosis_for_summary = diagnose(data, scenario, base_result)
+    summary_payload: dict = {
+        "served_demand": base_result.served_demand,
+        "total_demand": base_result.total_demand,
+        "weighted_walk_time_min": base_result.weighted_walk_time_min,
+        "optimized_served_demand": result.get("optimization", {}).get("objective_value"),
+        "diagnosed_unserved_nodes": len(diagnosis_for_summary),
+    }
+    if "greenfield" in result:
+        gf_summary = result["greenfield"]
+        summary_payload.update({
+            "greenfield_final_served_demand": gf_summary.get("final_served_demand"),
+            "greenfield_final_coverage_ratio": gf_summary.get("final_coverage_ratio"),
+            "greenfield_new_sites": gf_summary.get("total_new_sites"),
+            "greenfield_cost_units": gf_summary.get("total_cost_units"),
+        })
+    solver_status_out = (
+        result.get("greenfield", {}).get("solver_status")
+        if "greenfield" in result
+        else result.get("optimization", {}).get("solver_status", base_result.solver_status)
+    )
     return {
-        "task_id": task_id, "job_id": run_id, "result_id": result_id,
+        "task_id": task_id, "task_type": request.task_type, "job_id": run_id, "result_id": result_id,
         "scenario_id": scenario.scenario_id, "parent_scenario_id": scenario.parent_scenario_id,
         "scenario_changes": scenario.changes or request.changes, "scenario_hash": scenario_version["scenario_hash"],
         # Echo the exact immutable snapshot used to execute this registered B task.
@@ -659,9 +737,9 @@ def execute_task(request: TaskRequest, *, source_override: tuple[PlanningInput, 
         "analysis_mode": scenario.analysis_mode, "source_label": data.source_label,
         "skill_graph_version": SKILL_GRAPH_VERSION, "execution_trace_id": trace_id,
         "plan_decision": {"status": plan.status, "reason_codes": plan.reason_codes, "composite_id": plan.composite_id, "nodes": plan.nodes},
-        "solver_status": result.get("optimization", {}).get("solver_status", base_result.solver_status), "verification_status": cert.verification_status,
-        "certificate": cert.model_dump(), "optimization_certificate": optimization_certificate, "warnings": warnings,
-        "result_summary": {"served_demand": base_result.served_demand, "total_demand": base_result.total_demand, "weighted_walk_time_min": base_result.weighted_walk_time_min, "optimized_served_demand": result.get("optimization", {}).get("objective_value"), "diagnosed_unserved_nodes": len(diagnosis_for_summary)},
+        "solver_status": solver_status_out, "verification_status": cert.verification_status,
+        "certificate": cert_dict, "optimization_certificate": optimization_certificate, "greenfield_certificate": greenfield_certificate, "warnings": warnings,
+        "result_summary": summary_payload,
         "artifacts": [{"artifact_id": artifact_id, "kind": "result_detail", "media_type": "application/json"}],
         "result_detail": result, "trace": records,
         "provenance": evidence,

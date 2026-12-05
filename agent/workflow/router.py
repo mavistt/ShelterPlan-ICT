@@ -213,6 +213,24 @@ def route(intent: ParsedIntent, *, params: ScenarioParams, changes: dict[str, An
             if plan.options:
                 plan.reason_codes.append("options_reused_from_memory")
 
+    elif task_type == "greenfield_plan":
+        gf_spec = dict(intent.greenfield or {})
+        target = gf_spec.get("target_coverage_ratio", 0.90)
+        mode = gf_spec.get("facility_mode", "hybrid")
+        gf_params: dict[str, Any] = {
+            "target_coverage_ratio": float(target),
+            "facility_mode": str(mode),
+        }
+        if gf_spec.get("max_new_sites") is not None:
+            gf_params["max_new_sites"] = int(gf_spec["max_new_sites"])
+        if gf_spec.get("budget_units") is not None:
+            gf_params["budget_units"] = float(gf_spec["budget_units"])
+        elif "budget_units" in plan.changes and plan.changes["budget_units"] is not None:
+            gf_params["budget_units"] = float(plan.changes.pop("budget_units"))
+        plan.parameters = gf_params
+        plan.options = []
+        plan.reason_codes.append("greenfield_facility_siting")
+
     elif task_type == "explain_result":
         # A resumed clarification can name the result explicitly; that id wins
         # over "the last one in this session".

@@ -93,6 +93,7 @@ class TurnRecord:
     cancelled: bool = False
     job_id: str | None = None
     bindings: dict[str, Any] = field(default_factory=dict)
+    semantic_parse: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -386,12 +387,14 @@ class StructuredRunner:
                     llm_calls=extraction.llm_calls,
                     latency_ms=round(extraction.llm_latency_ms, 1))
         return self._execute_intent(index, text, extraction.intent, run,
-                                    intent_payload=extraction.to_dict())
+                                    intent_payload=extraction.to_dict(),
+                                    semantic_parse=extraction.semantic_parse)
 
     # ------------------------------------------------------------------ #
     def _execute_intent(self, index: int, text: str, intent: Any, run: AgentRun, *,
                         resumed: bool = False,
-                        intent_payload: dict[str, Any] | None = None) -> TurnRecord:
+                        intent_payload: dict[str, Any] | None = None,
+                        semantic_parse: dict[str, Any] | None = None) -> TurnRecord:
         params = self._params()
         if intent_payload is not None:
             run.intents[-1] = {"turn": index, **intent_payload}
@@ -499,7 +502,8 @@ class StructuredRunner:
                           clarification_fields=list(plan.clarify_fields),
                           job_id=(control.outcome or {}).get("job_id"),
                           bindings=dict(control.bindings or {}),
-                          intent=intent.to_dict())
+                          intent=intent.to_dict(),
+                          semantic_parse=semantic_parse)
 
     def _refuse(self, index: int, text: str, refusal: Any, run: AgentRun,
                 params: ScenarioParams) -> TurnRecord:

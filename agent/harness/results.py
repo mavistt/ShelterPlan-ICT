@@ -189,6 +189,8 @@ SECTION_ALIASES = {
     "composite_stages": ("result_detail", "composite", "stage_results"),
     "constraint_checks": ("result_detail", "composite", "contract", "constraint_checks"),
     "branch_decisions": ("result_detail", "composite", "contract", "branch_decisions"),
+    "greenfield_sites": ("result_detail", "greenfield", "proposed_sites"),
+    "greenfield_checks": ("greenfield_certificate", "checks"),
 }
 
 MAX_WARNINGS = 5
@@ -219,6 +221,7 @@ def resolve_optimality(full_result: dict[str, Any]) -> bool | None:
     if root is not None:
         return bool(root)
     for path in (
+        ("result_detail", "greenfield", "optimality_proven"),
         ("result_detail", "optimization", "optimality_proven"),
         ("result_detail", "assignment", "optimality_proven"),
         ("result_detail", "stress", "fixed_plan_stress", "assignment", "optimality_proven"),
@@ -965,6 +968,14 @@ def project(full_result: dict[str, Any], *, task_type: str,
             "damaged_served_demand": summary.get("damaged_served_demand"),
             "recovered_served_demand": summary.get("recovered_served_demand"),
         })
+    if task_type == "greenfield_plan":
+        gf_raw = _dig(full_result, ("result_detail", "greenfield")) or {}
+        metrics.update({
+            "greenfield_final_served_demand": gf_raw.get("final_served_demand", summary.get("greenfield_final_served_demand")),
+            "greenfield_final_coverage_ratio": gf_raw.get("final_coverage_ratio", summary.get("greenfield_final_coverage_ratio")),
+            "greenfield_new_sites": gf_raw.get("total_new_sites", summary.get("greenfield_new_sites")),
+            "greenfield_cost_units": gf_raw.get("total_cost_units", summary.get("greenfield_cost_units")),
+        })
 
     document: dict[str, Any] = {
         "result_id": full_result.get("result_id"),
@@ -1059,6 +1070,9 @@ def project(full_result: dict[str, Any], *, task_type: str,
 
 def _detail_for(task_type: str, full_result: dict[str, Any], *,
                 scenario_params: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    if task_type == "greenfield_plan":
+        block = _greenfield_block(full_result)
+        return {"greenfield": block} if block else None
     if task_type == "disaster_recovery":
         block = _composite_block(full_result)
         return {"composite": block} if block else None
@@ -1137,11 +1151,48 @@ def _composite_block(full_result: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+def _greenfield_block(full_result: dict[str, Any], max_sites: int = 36) -> dict[str, Any] | None:
+    source = _dig(full_result, ("result_detail", "greenfield"))
+    if not isinstance(source, dict):
+        return None
+    all_sites = [row for row in (source.get("proposed_sites") or []) if isinstance(row, dict)]
+    compact_sites = [
+        {
+            "site_id": row.get("site_id"),
+            "name": row.get("name"),
+            "facility_type": row.get("facility_type"),
+            "lon": row.get("lon"),
+            "lat": row.get("lat"),
+            "capacity_persons": row.get("capacity_persons"),
+            "served_persons": row.get("served_persons"),
+            "utilization": row.get("utilization"),
+            "cost_units": row.get("cost_units"),
+            "covered_nodes": row.get("covered_nodes"),
+            "catchment_radius_m": row.get("catchment_radius_m"),
+            "nearest_community": row.get("nearest_community"),
+        }
+        for row in all_sites[:max_sites]
+    ]
+    out = {k: v for k, v in source.items() if k != "proposed_sites"}
+    out["proposed_sites"] = compact_sites
+    if len(all_sites) > len(compact_sites):
+        out["proposed_sites_truncated"] = True
+        out["proposed_sites_total"] = len(all_sites)
+    return out
+
+
 def _shrink_detail(detail: dict[str, Any]) -> dict[str, Any]:
     """Drop the largest list-bearing sub-blocks first."""
     shrunk: dict[str, Any] = {}
     for key, value in detail.items():
-        if isinstance(value, dict) and "scenarios" in value:
+        if isinstance(value, dict) and "proposed_sites" in value:
+            rows = value.get("proposed_sites") or []
+            shrunk[key] = {
+                **value,
+                "proposed_sites": rows[:12],
+                "proposed_sites_truncated": len(rows) > 12 or bool(value.get("proposed_sites_truncated")),
+            }
+        elif isinstance(value, dict) and "scenarios" in value:
             rows = value.get("scenarios") or []
             shrunk[key] = {**value, "scenarios": rows[:3], "scenarios_truncated": len(rows) > 3}
         elif isinstance(value, dict) and "points" in value:

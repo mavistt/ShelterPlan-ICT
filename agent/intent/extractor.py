@@ -26,8 +26,207 @@ from agent.intent.schema import (
     IntentParseError,
     ParsedIntent,
     ParamOp,
+    _parse_greenfield,
     parse_intent_payload,
     repair_json,
+)
+
+# OpenAI-compatible function-calling schemas for native semantic tool decomposition.
+INTENT_TOOLS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "plan_new_shelters",
+            "description": "新建避难所选址规划（临时/永久/混合建制），按目标覆盖率与步行阈值计算最少选址、建制配比和资源节流方案。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target_coverage_ratio": {
+                        "type": "number",
+                        "description": "目标覆盖率（0.50到1.0，例如0.90表示90%，全覆盖/兜底用0.96）",
+                    },
+                    "facility_mode": {
+                        "type": "string",
+                        "enum": ["hybrid", "temporary", "permanent"],
+                        "description": "建制模式：hybrid=智能混合（永久+临时），temporary=仅临时避难所，permanent=仅永久避难所",
+                    },
+                    "max_walk_time_min": {"type": "number", "description": "步行时间阈值（分钟）"},
+                    "population_demand_ratio": {"type": "number", "description": "需求人口比例（0到1，如0.2）"},
+                    "budget_units": {"type": "number", "description": "可选建设预算上限"},
+                    "max_new_sites": {"type": "integer", "description": "可选最大新建点位数"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "assess_coverage",
+            "description": "评估当前既有避难所的基线覆盖率、服务人数、步行时间与缺口现状。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "population_demand_ratio": {"type": "number", "description": "需求人口比例（0到1）"},
+                    "max_walk_time_min": {"type": "number", "description": "步行时间阈值（分钟）"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "simulate_disaster",
+            "description": "模拟停用或关停指定避难场所（压力测试），评估服务损失与影响。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "disabled_shelter_ids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "要停用的场所ID列表（zs_开头）",
+                    },
+                    "population_demand_ratio": {"type": "number"},
+                    "max_walk_time_min": {"type": "number"},
+                    "budget_units": {"type": "number"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "plan_disaster_recovery",
+            "description": "执行灾后恢复复合规划：基线→受损→瓶颈诊断→预算内多档扩容恢复优化→对照→核验。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "disabled_shelter_ids": {"type": "array", "items": {"type": "string"}},
+                    "budget_units": {"type": "number"},
+                    "population_demand_ratio": {"type": "number"},
+                    "max_walk_time_min": {"type": "number"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "diagnose_and_intervene",
+            "description": "诊断未服务需求的瓶颈原因（距离盲区或容量不足），并视情况结合预算与扩容候选给出缓解方案。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "budget_units": {"type": "number"},
+                    "disabled_shelter_ids": {"type": "array", "items": {"type": "string"}},
+                    "population_demand_ratio": {"type": "number"},
+                    "max_walk_time_min": {"type": "number"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "optimize_expansion",
+            "description": "在预算约束下从候选扩容措施中选择最优组合以最大化服务人数。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "budget_units": {"type": "number"},
+                    "population_demand_ratio": {"type": "number"},
+                    "max_walk_time_min": {"type": "number"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "compare_scenarios",
+            "description": "对比同一参数在不同取值下的避难所覆盖结果差异。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "field": {
+                        "type": "string",
+                        "enum": ["population_demand_ratio", "max_walk_time_min", "budget_units"],
+                    },
+                    "values": {"type": "array", "items": {"type": "number"}},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sensitivity_sweep",
+            "description": "对预算、需求比例或步行阈值执行多档位敏感性分析。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "parameter": {
+                        "type": "string",
+                        "enum": ["budget_units", "population_demand_ratio", "max_walk_time_min"],
+                    },
+                    "values": {"type": "array", "items": {"type": "number"}},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "explain_last_result",
+            "description": "解释上一条规划结果的数值来源、约束与求解结论。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "focus": {"type": "string", "description": "需要解释的关注点"},
+                },
+            },
+        },
+    },
+]
+
+TOOL_TO_INTENT: dict[str, str] = {
+    "plan_new_shelters": "greenfield_plan",
+    "assess_coverage": "assess",
+    "simulate_disaster": "stress_test",
+    "plan_disaster_recovery": "disaster_recovery",
+    "diagnose_and_intervene": "diagnose",
+    "optimize_expansion": "optimize",
+    "compare_scenarios": "compare",
+    "sensitivity_sweep": "sensitivity",
+    "explain_last_result": "explain",
+}
+
+INTENT_TO_TOOL: dict[str, str] = {
+    "greenfield_plan": "plan_new_shelters",
+    "assess": "assess_coverage",
+    "stress_test": "simulate_disaster",
+    "disaster_recovery": "plan_disaster_recovery",
+    "diagnose": "diagnose_and_intervene",
+    "optimize": "optimize_expansion",
+    "compare": "compare_scenarios",
+    "sensitivity": "sensitivity_sweep",
+    "explain": "explain_last_result",
+    "modify_scenario": "assess_coverage",
+    "clarify": "clarify",
+}
+
+TOOL_SYSTEM_PROMPT = (
+    "你是 ShelterPlan 应急避难所规划系统的语义意图路由与工具调度器。\n"
+    "请根据用户问题，优先直接调用最匹配的一个工具并准确抽取结构化参数：\n"
+    "- 涉及新建避难所、选址新建、临时/永久避难所配比、全区兜底选址、按目标覆盖率新建点位 → 调用 plan_new_shelters。\n"
+    "- 涉及现状评估、覆盖情况查询 → 调用 assess_coverage。\n"
+    "- 涉及停用/关停指定场所并评估损失（压力测试） → 调用 simulate_disaster。\n"
+    "- 涉及停用场所并做灾后恢复复合规划 → 调用 plan_disaster_recovery。\n"
+    "- 涉及诊断瓶颈、缺口原因或缓解建议 → 调用 diagnose_and_intervene。\n"
+    "- 涉及预算内给既有场所扩容优化 → 调用 optimize_expansion。\n"
+    "- 涉及两种取值对比 → 调用 compare_scenarios；多档位扫描 → 调用 sensitivity_sweep。\n"
+    "- 涉及解释刚才的结果或数字来源 → 调用 explain_last_result。\n"
+    "如果只是相对修改上一轮参数（如“预算减半”“步行改成20分钟其它不变”），或信息不足需要澄清，"
+    "可直接输出严格 JSON（不调用工具）：\n" + INTENT_SCHEMA_HINT
 )
 
 SYSTEM_PROMPT = (
@@ -99,7 +298,7 @@ COMPOSITE_DAMAGE_BEFORE_RE = re.compile(
 @dataclass
 class ExtractionResult:
     intent: ParsedIntent
-    mode: str  # llm | llm_repaired | llm_retry | rules | rules_fallback
+    mode: str  # llm_tool_call | llm | llm_repaired | llm_retry | rules | rules_fallback
     llm_calls: int = 0
     llm_latency_ms: float = 0.0
     prompt_tokens: int = 0
@@ -107,33 +306,39 @@ class ExtractionResult:
     error: str | None = None
     raw_text: str | None = None
     call_stats: list[dict[str, Any]] = field(default_factory=list)
+    semantic_parse: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "intent": self.intent.to_dict(),
             "mode": self.mode,
             "llm_calls": self.llm_calls,
             "llm_latency_ms": round(self.llm_latency_ms, 1),
             "error": self.error,
         }
+        if self.semantic_parse is not None:
+            out["semantic_parse"] = self.semantic_parse
+        return out
 
 
 class IntentExtractor:
     """Wraps any object exposing `chat(messages, ...)` (adapter or scripted LLM)."""
 
     def __init__(self, llm: Any, *, max_tokens: int = 900,
-                 reasoning_effort: str | None = None) -> None:
+                 reasoning_effort: str | None = None,
+                 use_tool_calling: bool = True) -> None:
         self.llm = llm
         self.max_tokens = max_tokens
         # Extraction is classification + slot filling, not open-ended reasoning.
         # Disabling hidden thinking on this single call is a 5-10x latency win
         # when the model supports it; None keeps the server default.
         self.reasoning_effort = reasoning_effort
+        self.use_tool_calling = use_tool_calling
 
     def extract(self, text: str, *, params: ScenarioParams,
                 last_task: str | None = None,
                 last_actions: list[str] | None = None) -> ExtractionResult:
-        messages = self._messages(text, params, last_task, last_actions)
+        messages = self._messages(text, params, last_task, last_actions, use_tools=self.use_tool_calling)
         total_latency = 0.0
         prompt_tokens = completion_tokens = 0
         last_error: str | None = None
@@ -142,10 +347,22 @@ class IntentExtractor:
 
         for attempt in range(1, MAX_ATTEMPTS + 1):
             started = time.perf_counter()
+            use_tools_now = self.use_tool_calling and attempt == 1
             try:
-                result = self.llm.chat(messages, max_tokens=self.max_tokens,
-                                       response_format={"type": "json_object"},
-                                       reasoning_effort=self.reasoning_effort)
+                if use_tools_now:
+                    result = self.llm.chat(
+                        messages,
+                        tools=INTENT_TOOLS,
+                        max_tokens=self.max_tokens,
+                        reasoning_effort=self.reasoning_effort,
+                    )
+                else:
+                    result = self.llm.chat(
+                        messages,
+                        max_tokens=self.max_tokens,
+                        response_format={"type": "json_object"},
+                        reasoning_effort=self.reasoning_effort,
+                    )
             except HarnessError as exc:
                 elapsed = (time.perf_counter() - started) * 1000
                 total_latency += elapsed
@@ -164,8 +381,32 @@ class IntentExtractor:
             call_stats.append({"latency_ms": round(elapsed, 1),
                                "prompt_tokens": call_prompt,
                                "completion_tokens": call_completion})
-            content = result.content or ""
 
+            # Path 1: Native OpenAI function/tool call decomposition.
+            tool_calls = getattr(result, "tool_calls", None) or []
+            if tool_calls:
+                first_call = tool_calls[0]
+                tool_name = str(first_call.get("name") or "")
+                raw_args = first_call.get("arguments")
+                tool_args = dict(raw_args) if isinstance(raw_args, dict) else {}
+                parsed = _tool_call_to_intent(tool_name, tool_args, text, params=params)
+                if parsed is not None:
+                    parsed = _deterministic_repairs(text, parsed)
+                    sem = _build_semantic_parse("llm_tool_call", parsed, tool_name=tool_name, arguments=tool_args)
+                    return ExtractionResult(
+                        intent=parsed,
+                        mode="llm_tool_call",
+                        llm_calls=calls,
+                        llm_latency_ms=total_latency,
+                        prompt_tokens=prompt_tokens,
+                        completion_tokens=completion_tokens,
+                        raw_text=f"{tool_name}({_compact(tool_args)})"[:600],
+                        call_stats=call_stats,
+                        semantic_parse=sem,
+                    )
+
+            # Path 2: JSON-mode response (backward compatible with JSON LLMs and scripted tests).
+            content = result.content or ""
             payload, repaired = _decode(content)
             if payload is not None:
                 try:
@@ -180,17 +421,19 @@ class IntentExtractor:
                         mode = "llm_repaired"
                     else:
                         mode = "llm"
+                    sem = _build_semantic_parse("llm_json", parsed)
                     return ExtractionResult(
                         intent=parsed, mode=mode, llm_calls=calls,
                         llm_latency_ms=total_latency, prompt_tokens=prompt_tokens,
                         completion_tokens=completion_tokens,
                         raw_text=content[:600], call_stats=call_stats,
+                        semantic_parse=sem,
                     )
             else:
-                last_error = "INTENT_PARSE_ERROR: response contained no JSON object"
+                last_error = "INTENT_PARSE_ERROR: response contained no tool call or JSON object"
 
             if attempt < MAX_ATTEMPTS:
-                messages = messages + [
+                messages = self._messages(text, params, last_task, last_actions, use_tools=False) + [
                     {"role": "assistant", "content": content[:800]},
                     {"role": "user", "content": (
                         "上面的输出不是合法 JSON 或不符合结构：" + (last_error or "") +
@@ -199,16 +442,19 @@ class IntentExtractor:
 
         fallback = rule_extract(text)
         fallback.warnings.append(f"llm extraction failed: {last_error}")
+        sem = _build_semantic_parse("semantic_rules", fallback)
         return ExtractionResult(
             intent=fallback, mode="rules_fallback", llm_calls=calls,
             llm_latency_ms=total_latency, prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens, error=last_error,
             raw_text=None, call_stats=call_stats,
+            semantic_parse=sem,
         )
 
     # ------------------------------------------------------------------ #
     def _messages(self, text: str, params: ScenarioParams,
-                  last_task: str | None, last_actions: list[str] | None) -> list[dict[str, Any]]:
+                  last_task: str | None, last_actions: list[str] | None,
+                  *, use_tools: bool = False) -> list[dict[str, Any]]:
         snapshot = {key: value for key, value in params.business_fields().items()}
         context = (
             "当前参数：" + _compact(snapshot) + "\n"
@@ -216,7 +462,8 @@ class IntentExtractor:
             f"最近动作：{', '.join((last_actions or [])[-3:]) or '无'}\n"
             f"用户：{text}"
         )
-        return [{"role": "system", "content": SYSTEM_PROMPT},
+        prompt = TOOL_SYSTEM_PROMPT if use_tools else SYSTEM_PROMPT
+        return [{"role": "system", "content": prompt},
                 {"role": "user", "content": context}]
 
 
@@ -244,6 +491,30 @@ def _deterministic_repairs(text: str, intent: ParsedIntent) -> ParsedIntent:
         intent.compare = None
         intent.sensitivity = None
         intent.warnings.append("composite recovery slots grounded in user text")
+        return intent
+
+    if intent.name == "greenfield_plan" or _is_greenfield_request(text):
+        intent.name = "greenfield_plan"
+        rule_gf = _rule_greenfield(text)
+        merged_gf = dict(intent.greenfield or {})
+        # Text-grounded target/mode/limits override guesses while preserving model slots when text omits them.
+        for key, value in rule_gf.items():
+            if key in {"target_coverage_ratio", "facility_mode", "max_new_sites", "budget_units"}:
+                if key == "target_coverage_ratio" and not _has_explicit_greenfield_target(text) and key in merged_gf:
+                    continue
+                if key == "facility_mode" and not _has_explicit_greenfield_mode(text) and key in merged_gf:
+                    continue
+                merged_gf[key] = value
+        merged_gf.setdefault("target_coverage_ratio", 0.90)
+        merged_gf.setdefault("facility_mode", "hybrid")
+        intent.greenfield = _parse_greenfield(merged_gf) or {"target_coverage_ratio": 0.90, "facility_mode": "hybrid"}
+        intent.compare = None
+        intent.sensitivity = None
+        intent.options = []
+        intent.clarify = []
+        # Ground scenario scalar ops (walk time, demand ratio) cleanly without misreading coverage %.
+        gf_ops = _greenfield_scenario_ops(text, intent.ops)
+        intent.ops = gf_ops
         return intent
 
     if (_has_explicit_damage(text) and re.search(r"比较|对比|影响", text)
@@ -696,7 +967,227 @@ BOUND_RE = re.compile(
 # name, a shelter id, or a number the user wants planned with.
 ACTIONABLE_RE = re.compile(
     r"评估|现状|优化|扩容|比较|对比|差异|压力测试|敏感性|诊断|缓解|缺口|盲区|解释|模拟|结果|"
-    r"预算|比例|步行|阈值|停用|关停|关闭|覆盖|zs_|\d")
+    r"预算|比例|步行|阈值|停用|关停|关闭|覆盖|新建|选址|临时|永久|兜底|zs_|\d")
+
+GREENFIELD_CUE_RE = re.compile(
+    r"(?:新建.{0,8}避难|选址.{0,6}规划|选址新建|一键规划.{0,10}避难|"
+    r"新建几[处个座].{0,8}避难|全区兜底.{0,6}选址|兜底选址|"
+    r"临时[和与及]永久避难|规划.{0,6}(?:临时|永久)避难|"
+    r"(?:临时|永久)避难所.{0,12}(?:覆盖率|全覆盖|新建|选址)|"
+    r"覆盖率.{0,10}(?:新建|临时避难所|永久避难所))",
+    re.I,
+)
+GREENFIELD_TARGET_PCT_RE = re.compile(
+    r"(?:目标覆盖率|覆盖率|覆盖(?:达到|提到|提升到|提至|到|至)?|达到|提到|提升到|提至)"
+    r"[^0-9%]{0,8}(\d+(?:\.\d+)?)\s*%",
+    re.I,
+)
+GREENFIELD_FULL_COV_RE = re.compile(r"(?:尽可能|尽量|力争)?全覆盖|全区兜底|兜底选址|最大化覆盖")
+GREENFIELD_MAX_SITES_RE = re.compile(r"(?:最多|不超过|至多|上限)\s*(?:新建|布设|规划)?\s*(\d+)\s*(?:处|个|座|点位)")
+GREENFIELD_WALK_BEFORE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(?:分钟|min)\s*(?:步行|内|覆盖|可达|步距)", re.I)
+GREENFIELD_RATIO_RE = re.compile(
+    r"(?:需求比例|人口比例|需求率|population_demand_ratio)\s*(?:为|是|设为|按|[:：=])?\s*(\d+(?:\.\d+)?)\s*(%)?",
+    re.I,
+)
+
+
+def _is_greenfield_request(text: str) -> bool:
+    if not text or _is_composite_recovery(text):
+        return False
+    if COMPOSITE_OPTION_RE.search(text) or OPTION_RE.search(text):
+        return False
+    return bool(GREENFIELD_CUE_RE.search(text))
+
+
+def _has_explicit_greenfield_target(text: str) -> bool:
+    return bool(GREENFIELD_TARGET_PCT_RE.search(text or "") or GREENFIELD_FULL_COV_RE.search(text or ""))
+
+
+def _has_explicit_greenfield_mode(text: str) -> bool:
+    text = text or ""
+    return bool(re.search(r"智能混合|混合建制|混合模式|临时[和与及]永久|永久[和与及]临时|临时避难所|永久避难所|仅临时|纯临时|仅永久|纯永久", text))
+
+
+def _rule_greenfield(text: str) -> dict[str, Any]:
+    text = text or ""
+    spec: dict[str, Any] = {}
+    pct_match = GREENFIELD_TARGET_PCT_RE.search(text)
+    if pct_match:
+        val = float(pct_match.group(1)) / 100.0
+        spec["target_coverage_ratio"] = round(max(0.50, min(1.0, val)), 4)
+    elif GREENFIELD_FULL_COV_RE.search(text):
+        spec["target_coverage_ratio"] = 0.96
+    else:
+        spec["target_coverage_ratio"] = 0.90
+
+    has_temp = bool(re.search(r"临时", text))
+    has_perm = bool(re.search(r"永久", text))
+    has_hybrid = bool(re.search(r"混合|智能混合", text))
+    if has_hybrid or (has_temp and has_perm):
+        spec["facility_mode"] = "hybrid"
+    elif has_temp and not has_perm:
+        spec["facility_mode"] = "temporary"
+    elif has_perm and not has_temp:
+        spec["facility_mode"] = "permanent"
+    else:
+        spec["facility_mode"] = "hybrid"
+
+    max_sites_match = GREENFIELD_MAX_SITES_RE.search(text)
+    if max_sites_match:
+        spec["max_new_sites"] = int(max_sites_match.group(1))
+    budget_match = BUDGET_RE.search(text)
+    if budget_match:
+        bval = float(budget_match.group(1))
+        if bval >= 0:
+            spec["budget_units"] = bval
+    return spec
+
+
+def _greenfield_scenario_ops(text: str, existing_ops: list[ParamOp]) -> list[ParamOp]:
+    """Extract text-grounded scenario ops (walk time, demand ratio) for greenfield_plan.
+
+    Unmentioned fields are intentionally omitted so Session inherits current values
+    without tripping normalizer grounding on echoed defaults or coverage percentages.
+    """
+    del existing_ops
+    ops: list[ParamOp] = []
+    walk_match = WALK_RE.search(text or "") or COMPOSITE_WALK_RE.search(text or "") or GREENFIELD_WALK_BEFORE_RE.search(text or "")
+    if walk_match:
+        ops.append(ParamOp("max_walk_time_min", "set", float(walk_match.group(1))))
+
+    ratio_match = GREENFIELD_RATIO_RE.search(text or "")
+    if ratio_match:
+        rval = float(ratio_match.group(1))
+        if ratio_match.group(2):
+            rval /= 100.0
+        ops.append(ParamOp("population_demand_ratio", "set", rval))
+
+    disabled_ids = _composite_disabled_ids(text or "")
+    if disabled_ids:
+        ops.append(ParamOp("disabled_shelter_ids", "set", disabled_ids))
+    return ops
+
+
+def _tool_call_to_intent(
+    tool_name: str,
+    arguments: dict[str, Any],
+    text: str,
+    *,
+    params: ScenarioParams | None = None,
+) -> ParsedIntent | None:
+    """Convert an OpenAI function/tool call into a validated ParsedIntent."""
+    intent_name = TOOL_TO_INTENT.get(tool_name)
+    if intent_name is None:
+        return None
+    ops: list[ParamOp] = []
+    for scalar_field in ("population_demand_ratio", "max_walk_time_min", "budget_units"):
+        if scalar_field in arguments and arguments[scalar_field] is not None:
+            if intent_name == "greenfield_plan" and scalar_field == "budget_units":
+                continue
+            raw_v = arguments[scalar_field]
+            try:
+                num = float(raw_v)
+            except (TypeError, ValueError):
+                continue
+            if scalar_field == "population_demand_ratio" and num > 1.0 and num <= 100.0 and "%" in (text or ""):
+                num /= 100.0
+            # Skip unchanged echoed session defaults so normalizer text-grounding never blocks a turn.
+            if params is not None:
+                cur_val = getattr(params, scalar_field, None)
+                if isinstance(cur_val, (int, float)) and abs(float(cur_val) - num) <= 1e-9:
+                    continue
+            ops.append(ParamOp(scalar_field, "set", num))
+    if isinstance(arguments.get("disabled_shelter_ids"), list) and arguments["disabled_shelter_ids"]:
+        ops.append(ParamOp("disabled_shelter_ids", "set", [str(x) for x in arguments["disabled_shelter_ids"]]))
+
+    compare = None
+    sensitivity = None
+    greenfield = None
+    if intent_name == "compare" and arguments.get("field") and isinstance(arguments.get("values"), list):
+        compare = {"field": str(arguments["field"]), "values": [float(v) for v in arguments["values"] if isinstance(v, (int, float))]}
+    if intent_name == "sensitivity" and arguments.get("parameter") and isinstance(arguments.get("values"), list):
+        sensitivity = {"parameter": str(arguments["parameter"]), "values": [float(v) for v in arguments["values"] if isinstance(v, (int, float))]}
+    if intent_name == "greenfield_plan":
+        greenfield = _parse_greenfield({
+            "target_coverage_ratio": arguments.get("target_coverage_ratio"),
+            "facility_mode": arguments.get("facility_mode"),
+            "max_new_sites": arguments.get("max_new_sites"),
+            "budget_units": arguments.get("budget_units"),
+        })
+
+    return ParsedIntent(
+        name=intent_name,
+        ops=ops,
+        compare=compare,
+        sensitivity=sensitivity,
+        greenfield=greenfield,
+        options=[],
+        confidence=0.92,
+        clarify=[],
+        reason=f"tool_call:{tool_name}",
+        source="llm",
+        raw={"tool_name": tool_name, "arguments": dict(arguments)},
+    )
+
+
+def _build_semantic_parse(
+    mode: str,
+    intent: ParsedIntent,
+    *,
+    tool_name: str | None = None,
+    arguments: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    resolved_tool = tool_name or INTENT_TO_TOOL.get(intent.name, intent.name)
+    resolved_args: dict[str, Any] = dict(arguments or {})
+    if not resolved_args:
+        for op in intent.ops:
+            resolved_args[op.field] = op.value
+        if isinstance(intent.greenfield, dict):
+            resolved_args.update(intent.greenfield)
+        if isinstance(intent.compare, dict):
+            resolved_args.update(intent.compare)
+        if isinstance(intent.sensitivity, dict):
+            resolved_args.update(intent.sensitivity)
+    elif isinstance(intent.greenfield, dict):
+        resolved_args.update(intent.greenfield)
+
+    tool_zh = {
+        "plan_new_shelters": "选址新建规划",
+        "assess_coverage": "现状覆盖评估",
+        "simulate_disaster": "停用压力测试",
+        "plan_disaster_recovery": "灾后恢复复合规划",
+        "diagnose_and_intervene": "瓶颈诊断与缓解",
+        "optimize_expansion": "预算扩容优化",
+        "compare_scenarios": "情景对比分析",
+        "sensitivity_sweep": "多档敏感性扫描",
+        "explain_last_result": "结果证据解释",
+    }.get(resolved_tool, resolved_tool)
+
+    parts: list[str] = [tool_zh]
+    if intent.name == "greenfield_plan" and isinstance(intent.greenfield, dict):
+        tgt = intent.greenfield.get("target_coverage_ratio")
+        fmode = {"hybrid": "智能混合", "temporary": "仅临时", "permanent": "仅永久"}.get(
+            str(intent.greenfield.get("facility_mode") or "hybrid"), "智能混合"
+        )
+        if isinstance(tgt, (int, float)):
+            parts.append(f"目标覆盖 {tgt * 100:.0f}%")
+        parts.append(f"建制 {fmode}")
+    for op in intent.ops:
+        if op.field == "max_walk_time_min" and isinstance(op.value, (int, float)):
+            parts.append(f"步行 {op.value:g} 分钟")
+        elif op.field == "population_demand_ratio" and isinstance(op.value, (int, float)):
+            parts.append(f"需求比例 {op.value:g}")
+        elif op.field == "budget_units" and isinstance(op.value, (int, float)):
+            parts.append(f"预算 {op.value:g}")
+        elif op.field == "disabled_shelter_ids" and isinstance(op.value, list) and op.value:
+            parts.append(f"停用 {len(op.value)} 处")
+
+    return {
+        "mode": mode,
+        "tool_name": resolved_tool,
+        "arguments": resolved_args,
+        "summary_zh": " · ".join(parts),
+    }
 
 
 def _effective_disable(text: str) -> bool:
@@ -766,6 +1257,19 @@ def rule_extract(text: str) -> ParsedIntent:
             options=_composite_options(text), confidence=0.9,
             source="rules", warnings=warnings + ["composite recovery slots extracted from explicit text"],
             reason="finite disaster recovery workflow",
+        )
+
+    if _is_greenfield_request(text):
+        gf_spec = _rule_greenfield(text)
+        return ParsedIntent(
+            name="greenfield_plan",
+            ops=_greenfield_scenario_ops(text, []),
+            greenfield=gf_spec,
+            options=[],
+            confidence=0.9,
+            source="rules",
+            warnings=warnings + ["greenfield siting slots extracted from explicit text"],
+            reason="greenfield shelter siting plan",
         )
 
     disabled_ids: list[str] = []
@@ -841,6 +1345,8 @@ def rule_extract(text: str) -> ParsedIntent:
 def _rule_intent(text: str, *, has_ops: bool, ids: list[str]) -> str:
     if _is_composite_recovery(text):
         return "disaster_recovery"
+    if _is_greenfield_request(text):
+        return "greenfield_plan"
     if _has_explicit_damage(text) and re.search(r"比较|对比|影响", text):
         return "stress_test"
     if re.search(r"解释|说明一下|每个数字|来源", text):

@@ -153,6 +153,19 @@ def bind_outcome(outcome: dict[str, Any]) -> dict[str, Any]:
             bindings["optimized_weighted_walk_time_min"] = opt_walk
         bindings["primary_stage_optimal"] = opt.get("primary_stage_optimal")
         bindings["greedy_comparison"] = opt.get("greedy_comparison")
+    gf = detail.get("greenfield") if isinstance(detail, dict) else None
+    if isinstance(gf, dict):
+        bindings["greenfield"] = gf
+        for gf_key in (
+            "final_served_demand",
+            "final_coverage_ratio",
+            "baseline_coverage_ratio",
+            "total_new_sites",
+            "total_cost_units",
+        ):
+            val = gf.get(gf_key)
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                bindings[f"greenfield_{gf_key}"] = val
     mono = summary.get("monotonicity_check")
     if mono is None and isinstance(detail, dict):
         mono = ((detail.get("sensitivity") or {}).get("monotonicity_check")

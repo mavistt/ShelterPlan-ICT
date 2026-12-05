@@ -57,10 +57,12 @@ TASK_TO_INTENT = {
     "explain_result": "explain",
     "diagnose_intervene": "diagnose",
     "disaster_recovery": "disaster_recovery",
+    "greenfield_plan": "greenfield_plan",
 }
 
 TASK_WORDS = (
     ("disaster_recovery", re.compile(r"灾后恢复|恢复方案|恢复规划")),
+    ("greenfield_plan", re.compile(r"选址新建|新建避难所|选址规划|一键规划|临时和永久避难所|兜底选址")),
     ("sensitivity", re.compile(r"敏感性|档位")),
     ("compare", re.compile(r"比较|对比|差异")),
     ("stress_test", re.compile(r"压力测试|停用|关停|关闭")),

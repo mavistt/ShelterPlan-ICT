@@ -25,6 +25,7 @@ INTENTS = (
     "compare",
     "stress_test",
     "disaster_recovery",
+    "greenfield_plan",
     "sensitivity",
     "diagnose",
     "explain",
@@ -40,6 +41,7 @@ TASK_BY_INTENT: dict[str, str | None] = {
     "compare": "compare",
     "stress_test": "stress_test",
     "disaster_recovery": "disaster_recovery",
+    "greenfield_plan": "greenfield_plan",
     "sensitivity": "sensitivity",
     "diagnose": "diagnose_intervene",
     "explain": "explain_result",
@@ -61,6 +63,11 @@ INTENT_ALIASES = {
     "disaster_recovery": "disaster_recovery", "recovery_planning": "disaster_recovery",
     "災後恢復規劃": "disaster_recovery", "灾后恢复规划": "disaster_recovery",
     "災後恢復": "disaster_recovery", "灾后恢复": "disaster_recovery",
+    "greenfield_plan": "greenfield_plan", "greenfield": "greenfield_plan",
+    "plan_new_shelters": "greenfield_plan", "new_shelters": "greenfield_plan",
+    "选址新建": "greenfield_plan", "新建选址": "greenfield_plan",
+    "新建避难所": "greenfield_plan", "选址规划": "greenfield_plan",
+    "一键规划": "greenfield_plan", "兜底选址": "greenfield_plan",
     "diagnose": "diagnose", "diagnosis": "diagnose", "diagnose_intervene": "diagnose",
     "诊断": "diagnose", "瓶颈": "diagnose",
     "explain": "explain", "explain_result": "explain", "explanation": "explain",
@@ -130,6 +137,7 @@ class ParsedIntent:
     ops: list[ParamOp] = field(default_factory=list)
     compare: dict[str, Any] | None = None
     sensitivity: dict[str, Any] | None = None
+    greenfield: dict[str, Any] | None = None
     options: list[dict[str, Any]] = field(default_factory=list)
     confidence: float = 0.0
     clarify: list[str] = field(default_factory=list)
@@ -144,6 +152,7 @@ class ParsedIntent:
             "ops": [op.to_dict() for op in self.ops],
             "compare": self.compare,
             "sensitivity": self.sensitivity,
+            "greenfield": self.greenfield,
             "options": self.options,
             "confidence": self.confidence,
             "clarify": self.clarify,
@@ -155,7 +164,7 @@ class ParsedIntent:
 # The prompt fragment mirrors the parser exactly; keep them in one file so a
 # schema change cannot drift away from its documentation.
 INTENT_SCHEMA_HINT = """{
-  "intent": "assess|optimize|compare|stress_test|disaster_recovery|sensitivity|diagnose|explain|modify_scenario|clarify",
+  "intent": "assess|optimize|compare|stress_test|disaster_recovery|greenfield_plan|sensitivity|diagnose|explain|modify_scenario|clarify",
   "ops": [
     {"field": "population_demand_ratio|max_walk_time_min|budget_units|disabled_shelter_ids",
      "op": "set|delta|scale|restore",
@@ -163,6 +172,7 @@ INTENT_SCHEMA_HINT = """{
   ],
   "compare": {"field": "参数名", "values": [数字, 数字]} 或 null,
   "sensitivity": {"parameter": "参数名", "values": [数字, ...]} 或 null,
+  "greenfield": {"target_coverage_ratio": 0.9, "facility_mode": "hybrid|temporary|permanent", "max_new_sites": null, "budget_units": null} 或 null,
   "options": [{"option_id": "可选方案ID", "shelter_id": "zs_x", "delta_capacity_persons": 300, "cost_units": 1, "combination_policy": "standalone|stackable|exclusive_group", "exclusive_group": "互斥组名或null"}],
   "confidence": 0.0,
   "clarify": ["缺少的字段名"]
@@ -236,6 +246,7 @@ def parse_intent_payload(payload: dict[str, Any], *, source: str = "llm") -> Par
 
     result.compare = _parse_compare(payload.get("compare"))
     result.sensitivity = _parse_sensitivity(payload.get("sensitivity"))
+    result.greenfield = _parse_greenfield(payload.get("greenfield"))
     result.options = _parse_options(payload.get("options") or payload.get("improvement_options"))
     result.confidence = _clamp_confidence(payload.get("confidence"))
     result.clarify = _parse_clarify(payload.get("clarify"))
@@ -310,6 +321,37 @@ def _parse_sensitivity(raw: Any) -> dict[str, Any] | None:
     numbers = [_as_number(value) for value in values]
     numbers = [value for value in numbers if value is not None]
     return {"parameter": parameter, "values": numbers} if numbers else None
+
+
+def _parse_greenfield(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    out: dict[str, Any] = {}
+    target_raw = raw.get("target_coverage_ratio", raw.get("target_coverage"))
+    target = _as_number(target_raw)
+    if target is not None:
+        if target > 1.0 and target <= 100.0:
+            target = target / 100.0
+        out["target_coverage_ratio"] = round(max(0.50, min(1.0, float(target))), 4)
+    mode_raw = raw.get("facility_mode", raw.get("mode"))
+    if isinstance(mode_raw, str) and mode_raw.strip():
+        key = mode_raw.strip().lower()
+        mode_map = {
+            "hybrid": "hybrid", "智能混合": "hybrid", "混合": "hybrid", "混合建制": "hybrid",
+            "temporary": "temporary", "temp": "temporary", "临时": "temporary", "临时避难所": "temporary",
+            "permanent": "permanent", "perm": "permanent", "永久": "permanent", "永久避难所": "permanent",
+        }
+        if key in mode_map:
+            out["facility_mode"] = mode_map[key]
+        elif mode_raw.strip() in mode_map:
+            out["facility_mode"] = mode_map[mode_raw.strip()]
+    max_sites = _as_number(raw.get("max_new_sites"))
+    if max_sites is not None and max_sites >= 1:
+        out["max_new_sites"] = int(round(max_sites))
+    budget = _as_number(raw.get("budget_units"))
+    if budget is not None and budget >= 0:
+        out["budget_units"] = float(budget)
+    return out or None
 
 
 def _parse_options(raw: Any) -> list[dict[str, Any]]:

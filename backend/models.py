@@ -126,7 +126,7 @@ class PlanningInput(StrictModel):
 
 TaskType = Literal[
     "assess", "optimize", "diagnose_intervene", "stress_test", "compare",
-    "sensitivity", "explain_result",
+    "sensitivity", "explain_result", "greenfield_plan",
 ]
 
 

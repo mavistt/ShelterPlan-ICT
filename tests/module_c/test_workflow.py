@@ -810,3 +810,215 @@ def test_answer_diagnose_intervene_includes_greedy_comparison_zero_audit_violati
     assert "【Greedy对照】Greedy 已服务 15,407.97 人，成本 15.00。" in text_raw
     audit_raw = check_citations(text_raw, {"summaries": [summary_raw]})
     assert audit_raw["consistent"], audit_raw
+
+
+# --------------------------------------------------------------------------- #
+# Round 7: Greenfield siting + semantic tool calling + fast localhost probe
+# --------------------------------------------------------------------------- #
+def test_greenfield_natural_language_parsing_and_routing():
+    from agent.intent.extractor import rule_extract
+    from agent.intent.normalizer import apply_ops
+
+    cases = [
+        (
+            "请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。",
+            0.90, "hybrid", 15.0, 0.2,
+        ),
+        (
+            "一键规划临时和永久避难所，让覆盖率尽可能全覆盖但别浪费资源",
+            0.96, "hybrid", None, None,
+        ),
+        (
+            "10分钟步行达到85%覆盖率需要新建几处临时避难所",
+            0.85, "temporary", 10.0, None,
+        ),
+        (
+            "新建永久避难所把20分钟覆盖率提到95%",
+            0.95, "permanent", 20.0, None,
+        ),
+        (
+            "全区兜底选址规划",
+            0.96, "hybrid", None, None,
+        ),
+    ]
+    base_params = ScenarioParams(0.2, 15.0, 6.0, (), "shelterplan_module_a_v2.0-demo__shiqi", "demo", "shiqi")
+    for text, exp_target, exp_mode, exp_walk, exp_ratio in cases:
+        intent = rule_extract(text)
+        assert intent.name == "greenfield_plan", text
+        assert intent.greenfield is not None
+        assert intent.greenfield["target_coverage_ratio"] == pytest.approx(exp_target), text
+        assert intent.greenfield["facility_mode"] == exp_mode, text
+        normalized = apply_ops(base_params, intent.ops, defaults=base_params, text=text)
+        plan = route(intent, params=normalized.params, changes=normalized.changes,
+                     memory=TurnMemory(), config=HarnessConfig())
+        assert plan.action == "task"
+        assert plan.task_type == "greenfield_plan"
+        assert plan.parameters["target_coverage_ratio"] == pytest.approx(exp_target)
+        assert plan.parameters["facility_mode"] == exp_mode
+        if exp_walk is not None:
+            assert normalized.params.max_walk_time_min == pytest.approx(exp_walk)
+        if exp_ratio is not None:
+            assert normalized.params.population_demand_ratio == pytest.approx(exp_ratio)
+        # Must not leak unrelated sticky session budget=6.0 into greenfield parameters.
+        assert "budget_units" not in plan.parameters
+
+
+def test_semantic_tool_calling_extractor_and_semantic_parse():
+    from agent.intent.extractor import IntentExtractor
+    from tests.module_c.scripted_llm import ScriptedLLM, ScriptedResponse, ok_usage, tool_call
+
+    params = ScenarioParams(0.2, 15.0, None, (), "shelterplan_module_a_v2.0-demo__shiqi", "demo", "shiqi")
+    llm = ScriptedLLM([
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call(
+                "plan_new_shelters",
+                target_coverage_ratio=0.90,
+                facility_mode="hybrid",
+                max_walk_time_min=15,
+            )],
+            finish_reason="tool_calls",
+            usage=ok_usage(40, 20),
+        ),
+    ])
+    ext = IntentExtractor(llm).extract(
+        "一键规划临时和永久避难所，让15分钟覆盖率达到90%但别浪费资源",
+        params=params,
+    )
+    assert ext.mode == "llm_tool_call"
+    assert ext.intent.name == "greenfield_plan"
+    assert ext.semantic_parse is not None
+    assert ext.semantic_parse["mode"] == "llm_tool_call"
+    assert ext.semantic_parse["tool_name"] == "plan_new_shelters"
+    assert "选址新建规划" in ext.semantic_parse["summary_zh"]
+
+
+def test_fast_localhost_probe_fails_fast_when_offline():
+    import time
+    from agent.errors import HarnessError
+    from agent.llm_adapter import LLMAdapter, LLMConfig
+
+    adapter = LLMAdapter(LLMConfig(
+        base_url="http://127.0.0.1:19997/v1",
+        model="offline-test",
+        timeout_s=10.0,
+        max_transport_retries=2,
+        retry_backoff_s=1.0,
+    ))
+    try:
+        t0 = time.perf_counter()
+        with pytest.raises(HarnessError) as exc1:
+            adapter.chat([{"role": "user", "content": "评估一下现状"}])
+        dt1 = time.perf_counter() - t0
+        assert dt1 < 0.6, f"offline localhost probe took {dt1:.3f}s"
+        assert exc1.value.details.get("fast_probe") is True
+
+        # Second call hits cached failure immediately (< 50ms).
+        t1 = time.perf_counter()
+        with pytest.raises(HarnessError):
+            adapter.chat([{"role": "user", "content": "评估一下现状"}])
+        assert (time.perf_counter() - t1) < 0.05
+    finally:
+        adapter.close()
+
+
+def test_greenfield_end_to_end_api_layers_and_numeric_audit(tmp_path):
+    import time
+    from fastapi.testclient import TestClient
+    from agent.api import ConversationService, create_app
+    from agent.b_client import BClient
+    from agent.harness.results import json_bytes
+    from agent.numeric_audit import check_citations
+    from agent.service import HarnessService
+    from backend.app import app as b_app
+    from tests.module_c.scripted_llm import ScriptedLLM, ScriptedResponse, ok_usage, tool_call
+
+    cfg = HarnessConfig(
+        trace_dir=str(tmp_path / "traces"),
+        default_region_id="shiqi",
+        data_version="shelterplan_module_a_v2.0-demo__shiqi",
+    )
+    b_client = BClient(cfg, client=TestClient(b_app))
+    service = HarnessService(cfg, client=b_client, trace_dir=str(tmp_path / "traces"))
+    llm = ScriptedLLM([
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call(
+                "plan_new_shelters",
+                target_coverage_ratio=0.90,
+                facility_mode="hybrid",
+                max_walk_time_min=15,
+                population_demand_ratio=0.2,
+            )],
+            finish_reason="tool_calls",
+            usage=ok_usage(50, 22),
+        ),
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call("explain_last_result", focus="选址新建结果")],
+            finish_reason="tool_calls",
+            usage=ok_usage(30, 12),
+        ),
+    ])
+    conv = ConversationService(
+        cfg, service=service, llm=llm, store_dir=str(tmp_path / "state"), arm="harness_opt",
+    )
+    c_app = create_app(config=cfg, conversation=conv)
+    client = TestClient(c_app)
+    try:
+        sess = client.post("/v1/sessions", json={"region_id": "shiqi"}).json()
+        sid = sess["session_id"]
+        turn_resp = client.post(
+            f"/v1/sessions/{sid}/turns",
+            json={"text": "请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。"},
+        )
+        assert turn_resp.status_code == 202
+        tid = turn_resp.json()["turn_id"]
+        deadline = time.time() + 15.0
+        turn = client.get(f"/v1/turns/{tid}").json()
+        while turn["status"] == "RUNNING" and time.time() < deadline:
+            time.sleep(0.05)
+            turn = client.get(f"/v1/turns/{tid}").json()
+        assert turn["status"] == "SUCCEEDED", turn
+        assert turn["task_type"] == "greenfield_plan"
+        assert isinstance(turn.get("greenfield"), dict)
+        assert turn["greenfield"]["achieved_target"] is True
+        assert turn["greenfield"]["total_new_sites"] > 0
+        assert isinstance(turn.get("semantic_parse"), dict)
+        assert turn["semantic_parse"]["mode"] == "llm_tool_call"
+        assert turn["semantic_parse"]["tool_name"] == "plan_new_shelters"
+        assert "DEMO_ONLY" in turn["message"]
+
+        # Summary size <= 20KB & numeric_audit 100% consistent.
+        rid = turn["result_id"]
+        summary = service.result(rid, session_id=sid)
+        assert json_bytes(summary) <= cfg.summary_max_bytes
+        audit = check_citations(turn["message"], {"summaries": [summary]})
+        assert audit["consistent"], audit
+
+        # Result layers expose proposed_shelters with both `sites` and `rows`.
+        layers_res = client.get(f"/v1/results/{rid}/layers", params={"session_id": sid})
+        assert layers_res.status_code == 200
+        layers = layers_res.json()["layers"]
+        ps_layer = next((row for row in layers if row["layer_id"] == "proposed_shelters"), None)
+        assert ps_layer is not None
+        assert ps_layer["kind"] == "point_table"
+        assert len(ps_layer["sites"]) == turn["greenfield"]["total_new_sites"]
+        assert ps_layer["sites"] == ps_layer["rows"]
+
+        # Follow-up explain_result on greenfield_plan passes numeric_audit cleanly.
+        exp_resp = client.post(
+            f"/v1/sessions/{sid}/turns",
+            json={"text": "解释一下刚才的选址新建结果"},
+        )
+        exp_tid = exp_resp.json()["turn_id"]
+        exp_turn = client.get(f"/v1/turns/{exp_tid}").json()
+        while exp_turn["status"] == "RUNNING" and time.time() < deadline:
+            time.sleep(0.05)
+            exp_turn = client.get(f"/v1/turns/{exp_tid}").json()
+        assert exp_turn["status"] == "SUCCEEDED", exp_turn
+        exp_summary = service.result(exp_turn["result_id"], session_id=sid)
+        exp_audit = check_citations(exp_turn["message"], {"summaries": [summary, exp_summary]})
+        assert exp_audit["consistent"], exp_audit
+    finally:
+        conv.close()

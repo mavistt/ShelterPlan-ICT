@@ -50,7 +50,7 @@ def validate_plan(task_type: str, proposed: ProposedSkillPlan | None, has_candid
     if len(ids) != len(set(ids)):
         raise PlanRejectedError("Proposed plan has duplicate node IDs", details={"reason_code": "DUPLICATE_NODE"})
     known = {node["skill_id"] for node in nodes}
-    unknown = sorted(known - {f"S{i:02d}" for i in range(1, 13)})
+    unknown = sorted(known - ({f"S{i:02d}" for i in range(1, 13)} | {"G01", "G02", "G03"}))
     if unknown:
         raise PlanRejectedError("Proposed plan contains unregistered skills", details={"reason_code": "UNKNOWN_SKILL", "skills": unknown})
     if any(node["skill_version"] != SKILL_VERSION for node in nodes):

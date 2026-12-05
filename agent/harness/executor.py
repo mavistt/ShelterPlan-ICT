@@ -140,6 +140,15 @@ class HarnessExecutor:
                                 **{k: v for k, v in t_detail.items() if k != "composite"},
                                 "composite": compact_comp,
                             }
+                        elif isinstance(t_detail, dict) and isinstance(t_detail.get("greenfield"), dict):
+                            gf = t_detail["greenfield"]
+                            target_snapshot["detail"] = {
+                                **{k: v for k, v in t_detail.items() if k != "greenfield"},
+                                "greenfield": {
+                                    **gf,
+                                    "proposed_sites": (gf.get("proposed_sites") or [])[:8],
+                                },
+                            }
                     if json_bytes(summary) > self.config.summary_max_bytes:
                         target_snapshot.pop("warnings", None)
                         target_snapshot.pop("evidence", None)
@@ -489,9 +498,10 @@ def _normalize_request(request: ExecuteRequest) -> tuple[dict[str, Any], dict[st
     """Promote scenario knobs out of `parameters` and into the scenario delta."""
     changes = dict(request.changes or {})
     parameters = dict(request.parameters or {})
-    for key in SCENARIO_PARAM_KEYS:
-        if key in parameters and key not in changes:
-            changes[key] = parameters.pop(key)
+    if request.task_type != "greenfield_plan":
+        for key in SCENARIO_PARAM_KEYS:
+            if key in parameters and key not in changes:
+                changes[key] = parameters.pop(key)
     if request.task_type == "stress_test" and "disabled_shelter_ids" not in changes:
         disabled = parameters.pop("disabled_shelter_ids", None)
         if disabled:
