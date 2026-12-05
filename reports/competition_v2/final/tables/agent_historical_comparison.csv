@@ -1,0 +1,7 @@
+﻿arm,metric,value,source,denominator
+Baseline,holdout_success_rate_pct,21.4,docs/module_c/HARNESS_V1_REPORT.md,14 holdout cases
+Harness,holdout_success_rate_pct,42.9,docs/module_c/HARNESS_V1_REPORT.md,14 holdout cases
+Baseline,llm_calls_per_case,3.57,docs/module_c/HARNESS_V1_REPORT.md,24 NL cases
+Harness,llm_calls_per_case,2.57,docs/module_c/HARNESS_V1_REPORT.md,24 NL cases
+Baseline,tokens_per_case,5156,docs/module_c/HARNESS_V1_REPORT.md,24 NL cases
+Harness,tokens_per_case,5180,docs/module_c/HARNESS_V1_REPORT.md,24 NL cases

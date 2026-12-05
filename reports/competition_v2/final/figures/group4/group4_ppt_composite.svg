@@ -1,0 +1,1734 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="833.727009pt" height="430.2pt" viewBox="0 0 833.727009 430.2" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:date>2026-12-05T13:22:16.238986</dc:date>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.8.4, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 430.2 
+L 833.727009 430.2 
+L 833.727009 0 
+L 0 0 
+z
+" style="fill: #ffffff"/>
+  </g>
+  <g id="axes_1">
+   <g id="text_1">
+    <!-- LOW-COST, TRACEABLE, AND BUSINESS-ORIENTED -->
+    <g transform="translate(29.519442 48.78) scale(0.23 -0.23)">
+     <defs>
+      <path id="MicrosoftYaHei-Bold-4c" d="M 3400 0 
+L 559 0 
+L 559 4841 
+L 1591 4841 
+L 1591 844 
+L 3400 844 
+L 3400 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-4f" d="M 256 2356 
+Q 256 3494 920 4208 
+Q 1584 4922 2675 4922 
+Q 3713 4922 4345 4231 
+Q 4978 3541 4978 2456 
+Q 4978 1325 4320 620 
+Q 3663 -84 2597 -84 
+Q 1556 -84 906 598 
+Q 256 1281 256 2356 
+z
+M 1341 2413 
+Q 1341 1706 1681 1257 
+Q 2022 809 2616 809 
+Q 3222 809 3559 1239 
+Q 3897 1669 3897 2394 
+Q 3897 3150 3569 3589 
+Q 3241 4028 2644 4028 
+Q 2038 4028 1689 3578 
+Q 1341 3128 1341 2413 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-57" d="M 6825 4841 
+L 5534 0 
+L 4388 0 
+L 3563 3156 
+Q 3497 3413 3484 3691 
+L 3472 3691 
+Q 3441 3366 3384 3156 
+L 2541 0 
+L 1350 0 
+L 59 4841 
+L 1191 4841 
+L 1909 1559 
+Q 1956 1344 1975 1016 
+L 1997 1016 
+Q 2013 1272 2094 1575 
+L 2994 4841 
+L 4091 4841 
+L 4909 1534 
+Q 4959 1338 4988 1022 
+L 5003 1022 
+Q 5016 1294 5075 1553 
+L 5778 4841 
+L 6825 4841 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-2d" d="M 2328 1497 
+L 481 1497 
+L 481 2209 
+L 2328 2209 
+L 2328 1497 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-43" d="M 4013 175 
+Q 3484 -84 2634 -84 
+Q 1541 -84 898 570 
+Q 256 1225 256 2316 
+Q 256 3463 973 4192 
+Q 1691 4922 2825 4922 
+Q 3534 4922 4013 4738 
+L 4013 3741 
+Q 3522 4028 2900 4028 
+Q 2191 4028 1766 3575 
+Q 1341 3122 1341 2391 
+Q 1341 1678 1744 1243 
+Q 2147 809 2834 809 
+Q 3481 809 4013 1122 
+L 4013 175 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-53" d="M 338 1219 
+Q 922 734 1666 734 
+Q 2088 734 2300 879 
+Q 2513 1025 2513 1253 
+Q 2513 1450 2344 1625 
+Q 2175 1800 1453 2100 
+Q 319 2581 319 3500 
+Q 319 4175 833 4548 
+Q 1347 4922 2194 4922 
+Q 2903 4922 3384 4738 
+L 3384 3769 
+Q 2897 4100 2244 4100 
+Q 1863 4100 1634 3961 
+Q 1406 3822 1406 3588 
+Q 1406 3400 1562 3242 
+Q 1719 3084 2334 2816 
+Q 3056 2506 3326 2162 
+Q 3597 1819 3597 1344 
+Q 3597 647 3103 281 
+Q 2609 -84 1700 -84 
+Q 869 -84 338 184 
+L 338 1219 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-54" d="M 3900 3997 
+L 2519 3997 
+L 2519 0 
+L 1484 0 
+L 1484 3997 
+L 106 3997 
+L 106 4841 
+L 3900 4841 
+L 3900 3997 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-2c" d="M 1419 841 
+L 916 -859 
+L 134 -859 
+L 484 841 
+L 1419 841 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-20" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-52" d="M 4553 0 
+L 3366 0 
+L 2606 1259 
+Q 2372 1650 2222 1762 
+Q 2072 1875 1903 1875 
+L 1591 1875 
+L 1591 0 
+L 559 0 
+L 559 4841 
+L 2256 4841 
+Q 3984 4841 3984 3528 
+Q 3984 3034 3695 2681 
+Q 3406 2328 2900 2184 
+L 2900 2172 
+Q 3234 2059 3641 1434 
+L 4553 0 
+z
+M 1591 4056 
+L 1591 2663 
+L 2097 2663 
+Q 2459 2663 2679 2873 
+Q 2900 3084 2900 3400 
+Q 2900 4056 2116 4056 
+L 1591 4056 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-41" d="M 4759 0 
+L 3634 0 
+L 3272 1109 
+L 1513 1109 
+L 1156 0 
+L 38 0 
+L 1809 4841 
+L 3022 4841 
+L 4759 0 
+z
+M 3028 1906 
+L 2478 3584 
+Q 2425 3744 2403 4006 
+L 2375 4006 
+Q 2356 3794 2291 3597 
+L 1738 1906 
+L 3028 1906 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-45" d="M 3425 0 
+L 559 0 
+L 559 4841 
+L 3313 4841 
+L 3313 3997 
+L 1591 3997 
+L 1591 2856 
+L 3191 2856 
+L 3191 2016 
+L 1591 2016 
+L 1591 844 
+L 3425 844 
+L 3425 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-42" d="M 559 0 
+L 559 4841 
+L 2278 4841 
+Q 3069 4841 3497 4541 
+Q 3925 4241 3925 3709 
+Q 3925 3316 3659 3019 
+Q 3394 2722 2991 2609 
+L 2991 2597 
+Q 3497 2534 3808 2221 
+Q 4119 1909 4119 1438 
+Q 4119 778 3650 389 
+Q 3181 0 2369 0 
+L 559 0 
+z
+M 1591 4072 
+L 1591 2875 
+L 2081 2875 
+Q 2434 2875 2637 3044 
+Q 2841 3213 2841 3516 
+Q 2841 4072 2028 4072 
+L 1591 4072 
+z
+M 1591 2097 
+L 1591 769 
+L 2203 769 
+Q 2594 769 2814 950 
+Q 3034 1131 3034 1453 
+Q 3034 1759 2815 1928 
+Q 2597 2097 2194 2097 
+L 1591 2097 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-4e" d="M 4863 0 
+L 3806 0 
+L 1756 3131 
+Q 1597 3375 1525 3525 
+L 1509 3525 
+Q 1538 3275 1538 2753 
+L 1538 0 
+L 559 0 
+L 559 4841 
+L 1684 4841 
+L 3659 1797 
+Q 3856 1494 3900 1413 
+L 3916 1413 
+Q 3884 1588 3884 2081 
+L 3884 4841 
+L 4863 4841 
+L 4863 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-44" d="M 559 0 
+L 559 4841 
+L 2231 4841 
+Q 4809 4841 4809 2481 
+Q 4809 1359 4087 679 
+Q 3366 0 2225 0 
+L 559 0 
+z
+M 1591 3997 
+L 1591 844 
+L 2153 844 
+Q 2888 844 3306 1281 
+Q 3725 1719 3725 2466 
+Q 3725 3188 3287 3592 
+Q 2850 3997 2150 3997 
+L 1591 3997 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-55" d="M 4466 2081 
+Q 4466 -84 2453 -84 
+Q 509 -84 509 2025 
+L 509 4841 
+L 1544 4841 
+L 1544 2019 
+Q 1544 809 2497 809 
+Q 3434 809 3434 1975 
+L 3434 4841 
+L 4466 4841 
+L 4466 2081 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-Bold-49" d="M 1588 4841 
+L 1588 0 
+L 556 0 
+L 556 4841 
+L 1588 4841 
+z
+" transform="scale(0.015625)"/>
+     </defs>
+     <use xlink:href="#MicrosoftYaHei-Bold-4c"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-4f" x="51.9375"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-57" x="133.773438"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-2d" x="241.390625"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-43" x="285.042969"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-4f" x="351.001953"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-53" x="432.837891"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-54" x="492.994141"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-2c" x="547.917969"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-20" x="576.482422"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-54" x="606.267578"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-52" x="668.816406"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-41" x="738.640625"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-43" x="812.210938"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-45" x="879.544922"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-41" x="938.097656"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-42" x="1013.292969"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-4c" x="1081.652344"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-45" x="1136.339844"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-2c" x="1193.517578"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-20" x="1222.082031"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-41" x="1251.867188"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-4e" x="1327.0625"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-44" x="1411.876953"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-20" x="1491.027344"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-42" x="1520.8125"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-55" x="1589.171875"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-53" x="1666.808594"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-49" x="1726.964844"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-4e" x="1760.509766"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-45" x="1845.324219"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-53" x="1902.501953"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-53" x="1962.658203"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-2d" x="2022.814453"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-4f" x="2066.466797"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-52" x="2148.302734"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-49" x="2218.126953"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-45" x="2251.671875"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-4e" x="2308.849609"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-54" x="2393.664062"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-45" x="2456.212891"/>
+     <use xlink:href="#MicrosoftYaHei-Bold-44" x="2513.390625"/>
+    </g>
+   </g>
+   <g id="text_2">
+    <!-- The defensible advantage is workflow completeness and evidence—not an invented price claim. -->
+    <g transform="translate(29.519442 82.044) scale(0.13 -0.13)">
+     <defs>
+      <path id="MicrosoftYaHei-54" d="M 3550 4284 
+L 2153 4284 
+L 2153 0 
+L 1525 0 
+L 1525 4284 
+L 134 4284 
+L 134 4841 
+L 3550 4841 
+L 3550 4284 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-68" d="M 3466 0 
+L 2856 0 
+L 2856 1988 
+Q 2856 3031 2081 3031 
+Q 1684 3031 1421 2726 
+Q 1159 2422 1159 1959 
+L 1159 0 
+L 547 0 
+L 547 5116 
+L 1159 5116 
+L 1159 2888 
+L 1172 2888 
+Q 1569 3538 2300 3538 
+Q 3466 3538 3466 2128 
+L 3466 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-65" d="M 3363 1572 
+L 944 1572 
+Q 959 1019 1246 717 
+Q 1534 416 2050 416 
+Q 2631 416 3116 788 
+L 3116 241 
+Q 2659 -81 1906 -81 
+Q 1156 -81 736 394 
+Q 316 869 316 1713 
+Q 316 2506 777 3022 
+Q 1238 3538 1922 3538 
+Q 2600 3538 2981 3102 
+Q 3363 2666 3363 1881 
+L 3363 1572 
+z
+M 2750 2063 
+Q 2747 2531 2528 2787 
+Q 2309 3044 1913 3044 
+Q 1547 3044 1280 2772 
+Q 1013 2500 944 2063 
+L 2750 2063 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-20" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-64" d="M 3547 0 
+L 2934 0 
+L 2934 575 
+L 2922 575 
+Q 2544 -81 1747 -81 
+Q 1091 -81 703 386 
+Q 316 853 316 1647 
+Q 316 2503 753 3020 
+Q 1191 3538 1897 3538 
+Q 2603 3538 2922 2988 
+L 2934 2988 
+L 2934 5116 
+L 3547 5116 
+L 3547 0 
+z
+M 2938 2056 
+Q 2938 2472 2664 2751 
+Q 2391 3031 1991 3031 
+Q 1503 3031 1222 2667 
+Q 941 2303 941 1675 
+Q 941 1097 1211 761 
+Q 1481 425 1931 425 
+Q 2375 425 2656 754 
+Q 2938 1084 2938 1575 
+L 2938 2056 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-66" d="M 2319 4594 
+Q 2147 4684 1947 4684 
+Q 1372 4684 1372 3972 
+L 1372 3456 
+L 2181 3456 
+L 2181 2950 
+L 1372 2950 
+L 1372 0 
+L 766 0 
+L 766 2950 
+L 175 2950 
+L 175 3456 
+L 766 3456 
+L 766 4000 
+Q 766 4556 1086 4873 
+Q 1406 5191 1900 5191 
+Q 2163 5191 2319 5131 
+L 2319 4594 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-6e" d="M 3469 0 
+L 2859 0 
+L 2859 1966 
+Q 2859 3031 2081 3031 
+Q 1678 3031 1418 2731 
+Q 1159 2431 1159 1972 
+L 1159 0 
+L 547 0 
+L 547 3456 
+L 1159 3456 
+L 1159 2884 
+L 1172 2884 
+Q 1563 3538 2306 3538 
+Q 2875 3538 3172 3173 
+Q 3469 2809 3469 2113 
+L 3469 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-73" d="M 353 747 
+Q 816 413 1350 413 
+Q 2066 413 2066 881 
+Q 2066 1081 1909 1211 
+Q 1753 1341 1275 1519 
+Q 700 1750 528 1976 
+Q 356 2203 356 2525 
+Q 356 2984 745 3261 
+Q 1134 3538 1703 3538 
+Q 2144 3538 2522 3384 
+L 2522 2794 
+Q 2134 3044 1644 3044 
+Q 1350 3044 1165 2916 
+Q 981 2788 981 2578 
+Q 981 2372 1114 2256 
+Q 1247 2141 1703 1959 
+Q 2281 1744 2484 1512 
+Q 2688 1281 2688 941 
+Q 2688 466 2298 192 
+Q 1909 -81 1291 -81 
+Q 753 -81 353 122 
+L 353 747 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-69" d="M 472 4675 
+Q 472 4838 583 4948 
+Q 694 5059 856 5059 
+Q 1022 5059 1136 4950 
+Q 1250 4841 1250 4675 
+Q 1250 4513 1136 4405 
+Q 1022 4297 856 4297 
+Q 691 4297 581 4405 
+Q 472 4513 472 4675 
+z
+M 544 0 
+L 544 3456 
+L 1156 3456 
+L 1156 0 
+L 544 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-62" d="M 1159 488 
+L 1159 0 
+L 547 0 
+L 547 5116 
+L 1159 5116 
+L 1159 2859 
+L 1172 2859 
+Q 1578 3538 2359 3538 
+Q 3009 3538 3392 3080 
+Q 3775 2622 3775 1828 
+Q 3775 953 3345 436 
+Q 2916 -81 2200 -81 
+Q 1525 -81 1172 488 
+L 1159 488 
+z
+M 1156 1422 
+Q 1156 1003 1428 714 
+Q 1700 425 2109 425 
+Q 2597 425 2872 800 
+Q 3147 1175 3147 1838 
+Q 3147 2384 2890 2707 
+Q 2634 3031 2191 3031 
+Q 1741 3031 1448 2709 
+Q 1156 2388 1156 1891 
+L 1156 1422 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-6c" d="M 544 0 
+L 544 5116 
+L 1156 5116 
+L 1156 0 
+L 544 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-61" d="M 628 3216 
+Q 1144 3538 1819 3538 
+Q 3069 3538 3069 2225 
+L 3069 0 
+L 2463 0 
+L 2463 534 
+L 2447 534 
+Q 2088 -81 1388 -81 
+Q 884 -81 587 191 
+Q 291 463 291 925 
+Q 291 1894 1438 2053 
+L 2463 2197 
+Q 2463 3044 1763 3044 
+Q 1141 3044 628 2625 
+L 628 3216 
+z
+M 1653 1625 
+Q 1228 1569 1067 1412 
+Q 906 1256 906 975 
+Q 906 728 1081 572 
+Q 1256 416 1544 416 
+Q 1944 416 2203 697 
+Q 2463 978 2463 1403 
+L 2463 1734 
+L 1653 1625 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-76" d="M 3331 3456 
+L 1963 0 
+L 1344 0 
+L 44 3456 
+L 713 3456 
+L 1556 988 
+Q 1659 691 1678 491 
+L 1694 491 
+Q 1725 753 1803 975 
+L 2688 3456 
+L 3331 3456 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-74" d="M 2206 34 
+Q 2006 -75 1666 -75 
+Q 738 -75 738 953 
+L 738 2950 
+L 144 2950 
+L 144 3456 
+L 738 3456 
+L 738 4288 
+L 1347 4481 
+L 1347 3456 
+L 2206 3456 
+L 2206 2950 
+L 1347 2950 
+L 1347 1063 
+Q 1347 722 1462 575 
+Q 1578 428 1847 428 
+Q 2053 428 2206 544 
+L 2206 34 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-67" d="M 3547 291 
+Q 3547 -1628 1684 -1628 
+Q 1041 -1628 566 -1388 
+L 566 -797 
+Q 1144 -1119 1675 -1119 
+Q 2934 -1119 2934 206 
+L 2934 572 
+L 2922 572 
+Q 2528 -81 1747 -81 
+Q 1097 -81 706 384 
+Q 316 850 316 1619 
+Q 316 2503 747 3020 
+Q 1178 3538 1897 3538 
+Q 2588 3538 2922 2988 
+L 2934 2988 
+L 2934 3456 
+L 3547 3456 
+L 3547 291 
+z
+M 2934 2056 
+Q 2938 2456 2666 2743 
+Q 2394 3031 1997 3031 
+Q 1497 3031 1219 2664 
+Q 941 2297 941 1656 
+Q 941 1106 1209 765 
+Q 1478 425 1922 425 
+Q 2369 425 2653 750 
+Q 2938 1075 2934 1575 
+L 2934 2056 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-77" d="M 4975 3456 
+L 3944 0 
+L 3306 0 
+L 2619 2425 
+Q 2575 2581 2563 2756 
+L 2550 2756 
+Q 2541 2625 2478 2431 
+L 1734 0 
+L 1116 0 
+L 78 3456 
+L 716 3456 
+L 1406 894 
+Q 1438 778 1453 578 
+L 1478 578 
+Q 1491 750 1538 903 
+L 2281 3456 
+L 2847 3456 
+L 3572 891 
+Q 3603 778 3622 572 
+L 3650 572 
+Q 3656 709 3706 891 
+L 4381 3456 
+L 4975 3456 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-6f" d="M 316 1691 
+Q 316 2547 794 3042 
+Q 1272 3538 2091 3538 
+Q 2869 3538 3311 3061 
+Q 3753 2584 3753 1744 
+Q 3753 925 3281 422 
+Q 2809 -81 2016 -81 
+Q 1241 -81 778 406 
+Q 316 894 316 1691 
+z
+M 941 1709 
+Q 941 1113 1242 769 
+Q 1544 425 2053 425 
+Q 2578 425 2853 761 
+Q 3128 1097 3128 1725 
+Q 3128 2356 2853 2693 
+Q 2578 3031 2053 3031 
+Q 1538 3031 1239 2678 
+Q 941 2325 941 1709 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-72" d="M 2400 2850 
+Q 2247 2959 1978 2959 
+Q 1622 2959 1390 2626 
+Q 1159 2294 1159 1750 
+L 1159 0 
+L 547 0 
+L 547 3456 
+L 1159 3456 
+L 1159 2753 
+L 1172 2753 
+Q 1434 3516 2078 3516 
+Q 2288 3516 2400 3469 
+L 2400 2850 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-6b" d="M 3484 0 
+L 2650 0 
+L 1172 1666 
+L 1159 1666 
+L 1159 0 
+L 547 0 
+L 547 5116 
+L 1159 5116 
+L 1159 1872 
+L 1172 1872 
+L 2575 3456 
+L 3363 3456 
+L 1800 1794 
+L 3484 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-63" d="M 2934 156 
+Q 2538 -81 1978 -81 
+Q 1228 -81 772 400 
+Q 316 881 316 1647 
+Q 316 2497 808 3017 
+Q 1300 3538 2125 3538 
+Q 2600 3538 2938 3369 
+L 2938 2763 
+Q 2572 3031 2125 3031 
+Q 1600 3031 1270 2667 
+Q 941 2303 941 1697 
+Q 941 1100 1252 762 
+Q 1563 425 2091 425 
+Q 2538 425 2934 719 
+L 2934 156 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-6d" d="M 5522 0 
+L 4909 0 
+L 4909 1984 
+Q 4909 2547 4734 2789 
+Q 4559 3031 4159 3031 
+Q 3822 3031 3581 2715 
+Q 3341 2400 3341 1969 
+L 3341 0 
+L 2728 0 
+L 2728 2047 
+Q 2728 3031 1969 3031 
+Q 1619 3031 1389 2731 
+Q 1159 2431 1159 1966 
+L 1159 0 
+L 547 0 
+L 547 3456 
+L 1159 3456 
+L 1159 2909 
+L 1172 2909 
+Q 1541 3538 2250 3538 
+Q 2597 3538 2862 3347 
+Q 3128 3156 3231 2831 
+Q 3616 3538 4381 3538 
+Q 5522 3538 5522 2131 
+L 5522 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-70" d="M 1159 488 
+L 1159 -1591 
+L 547 -1591 
+L 547 3456 
+L 1159 3456 
+L 1159 2859 
+L 1172 2859 
+Q 1578 3538 2359 3538 
+Q 3022 3538 3398 3073 
+Q 3775 2609 3775 1828 
+Q 3775 966 3348 442 
+Q 2922 -81 2200 -81 
+Q 1534 -81 1172 488 
+L 1159 488 
+z
+M 1156 1425 
+Q 1156 1003 1428 714 
+Q 1700 425 2109 425 
+Q 2597 425 2872 800 
+Q 3147 1175 3147 1838 
+Q 3147 2397 2890 2714 
+Q 2634 3031 2191 3031 
+Q 1738 3031 1447 2709 
+Q 1156 2388 1156 1884 
+L 1156 1425 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-2014" d="M 6913 1681 
+L 0 1681 
+L 0 2153 
+L 6913 2153 
+L 6913 1681 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-2e" d="M 372 322 
+Q 372 491 487 606 
+Q 603 722 775 722 
+Q 950 722 1065 605 
+Q 1181 488 1181 322 
+Q 1181 159 1065 42 
+Q 950 -75 772 -75 
+Q 600 -75 486 42 
+Q 372 159 372 322 
+z
+" transform="scale(0.015625)"/>
+     </defs>
+     <use xlink:href="#MicrosoftYaHei-54"/>
+     <use xlink:href="#MicrosoftYaHei-68" x="57.324219"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="118.896484"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="175.634766"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="205.224609"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="269.189453"/>
+     <use xlink:href="#MicrosoftYaHei-66" x="325.927734"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="360.595703"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="417.333984"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="478.955078"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="525.244141"/>
+     <use xlink:href="#MicrosoftYaHei-62" x="551.855469"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="615.722656"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="642.333984"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="699.072266"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="728.662109"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="783.935547"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="847.900391"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="898.390625"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="953.664062"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="1015.285156"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="1052.541016"/>
+     <use xlink:href="#MicrosoftYaHei-67" x="1107.814453"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1171.779297"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1228.517578"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="1258.107422"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="1284.71875"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1331.007812"/>
+     <use xlink:href="#MicrosoftYaHei-77" x="1360.597656"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="1439.302734"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="1502.876953"/>
+     <use xlink:href="#MicrosoftYaHei-6b" x="1541.060547"/>
+     <use xlink:href="#MicrosoftYaHei-66" x="1595.503906"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="1630.171875"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="1656.783203"/>
+     <use xlink:href="#MicrosoftYaHei-77" x="1720.357422"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1799.3125"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="1828.902344"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="1879.048828"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="1942.623047"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="2036.324219"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="2100.191406"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2126.802734"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="2183.541016"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2219.921875"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="2276.660156"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2338.28125"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="2395.019531"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="2441.308594"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2487.597656"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="2517.1875"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="2572.460938"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="2634.082031"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2698.046875"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2727.636719"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="2784.375"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="2836.865234"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="2863.476562"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2927.441406"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="2984.179688"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="3045.800781"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3095.947266"/>
+     <use xlink:href="#MicrosoftYaHei-2014" x="3152.685547"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3260.693359"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="3322.314453"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3385.888672"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3423.144531"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="3452.734375"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3508.007812"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3569.628906"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="3599.21875"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3625.830078"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="3687.451172"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3739.316406"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3796.054688"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3857.675781"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3894.056641"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="3950.794922"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="4014.759766"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="4044.349609"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="4108.216797"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="4146.400391"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="4173.011719"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="4223.158203"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="4279.896484"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="4309.486328"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="4359.632812"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="4386.244141"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="4441.517578"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="4468.128906"/>
+     <use xlink:href="#MicrosoftYaHei-2e" x="4561.830078"/>
+    </g>
+   </g>
+   <g id="text_3">
+    <!-- • Open-data/local-solver path avoids a mandatory external route API in the current DEMO_ONLY experiment. -->
+    <g style="fill: #111827" transform="translate(51.838884 169.362) scale(0.12 -0.12)">
+     <defs>
+      <path id="MicrosoftYaHei-2022" d="M 525 2084 
+Q 525 2459 778 2712 
+Q 1031 2966 1406 2966 
+Q 1800 2966 2044 2712 
+Q 2288 2459 2288 2084 
+Q 2288 1706 2044 1454 
+Q 1800 1203 1406 1203 
+Q 1031 1203 778 1456 
+Q 525 1709 525 2084 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-4f" d="M 313 2363 
+Q 313 3534 947 4228 
+Q 1581 4922 2666 4922 
+Q 3675 4922 4290 4244 
+Q 4906 3566 4906 2478 
+Q 4906 1300 4275 609 
+Q 3644 -81 2588 -81 
+Q 1556 -81 934 597 
+Q 313 1275 313 2363 
+z
+M 969 2413 
+Q 969 1534 1417 1004 
+Q 1866 475 2588 475 
+Q 3363 475 3805 983 
+Q 4247 1491 4247 2403 
+Q 4247 3341 3814 3850 
+Q 3381 4359 2628 4359 
+Q 1888 4359 1428 3821 
+Q 969 3284 969 2413 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-2d" d="M 2328 1681 
+L 488 1681 
+L 488 2153 
+L 2328 2153 
+L 2328 1681 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-2f" d="M 2791 4841 
+L 469 -803 
+L -103 -803 
+L 2219 4841 
+L 2791 4841 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-79" d="M 3359 3456 
+L 1791 -522 
+Q 1353 -1628 556 -1628 
+Q 328 -1628 166 -1578 
+L 166 -1041 
+Q 344 -1109 509 -1109 
+Q 925 -1109 1131 -622 
+L 1397 6 
+L 41 3456 
+L 719 3456 
+L 1622 859 
+L 1697 575 
+L 1713 575 
+Q 1731 672 1788 853 
+L 2731 3456 
+L 3359 3456 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-78" d="M 3163 3456 
+L 2006 1716 
+L 3147 0 
+L 2434 0 
+L 1775 1100 
+Q 1722 1188 1625 1369 
+L 1613 1369 
+Q 1609 1350 1456 1100 
+L 784 0 
+L 81 0 
+L 1256 1697 
+L 134 3456 
+L 847 3456 
+L 1494 2300 
+Q 1553 2194 1638 2025 
+L 1650 2025 
+L 2491 3456 
+L 3163 3456 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-75" d="M 3400 0 
+L 2784 0 
+L 2784 544 
+L 2772 544 
+Q 2425 -81 1706 -81 
+Q 478 -81 478 1388 
+L 478 3456 
+L 1084 3456 
+L 1084 1478 
+Q 1084 425 1891 425 
+Q 2291 425 2537 720 
+Q 2784 1016 2784 1466 
+L 2784 3456 
+L 3400 3456 
+L 3400 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-41" d="M 4428 0 
+L 3738 0 
+L 3244 1325 
+L 1228 1325 
+L 763 0 
+L 72 0 
+L 1916 4841 
+L 2584 4841 
+L 4428 0 
+z
+M 3050 1872 
+L 2319 3884 
+Q 2284 3981 2244 4222 
+L 2228 4222 
+Q 2194 4003 2150 3884 
+L 1425 1872 
+L 3050 1872 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-50" d="M 1250 1809 
+L 1250 0 
+L 625 0 
+L 625 4841 
+L 2000 4841 
+Q 2784 4841 3217 4462 
+Q 3650 4084 3650 3381 
+Q 3650 2669 3144 2226 
+Q 2638 1784 1878 1809 
+L 1250 1809 
+z
+M 1250 4291 
+L 1250 2359 
+L 1828 2359 
+Q 2400 2359 2697 2617 
+Q 2994 2875 2994 3356 
+Q 2994 4291 1888 4291 
+L 1250 4291 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-49" d="M 1250 4841 
+L 1250 0 
+L 625 0 
+L 625 4841 
+L 1250 4841 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-44" d="M 625 0 
+L 625 4841 
+L 2006 4841 
+Q 3106 4841 3836 4200 
+Q 4566 3559 4566 2481 
+Q 4566 1356 3836 678 
+Q 3106 0 1956 0 
+L 625 0 
+z
+M 1250 4284 
+L 1250 553 
+L 1953 553 
+Q 2875 553 3392 1056 
+Q 3909 1559 3909 2466 
+Q 3909 3372 3378 3828 
+Q 2847 4284 1981 4284 
+L 1250 4284 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-45" d="M 3228 0 
+L 625 0 
+L 625 4841 
+L 3119 4841 
+L 3119 4284 
+L 1250 4284 
+L 1250 2734 
+L 2981 2734 
+L 2981 2181 
+L 1250 2181 
+L 1250 553 
+L 3228 553 
+L 3228 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-4d" d="M 5003 0 
+L 5003 3206 
+Q 5003 3603 5050 4159 
+L 5034 4159 
+Q 4953 3809 4891 3672 
+L 3294 0 
+L 2947 0 
+L 1353 3644 
+Q 1297 3769 1209 4159 
+L 1191 4159 
+Q 1222 3822 1222 3178 
+L 1222 0 
+L 625 0 
+L 625 4841 
+L 1472 4841 
+L 2900 1522 
+Q 3063 1141 3116 928 
+L 3138 928 
+Q 3300 1375 3366 1534 
+L 4819 4841 
+L 5625 4841 
+L 5625 0 
+L 5003 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-5f" d="M 2869 -1634 
+L 0 -1634 
+L 0 -1231 
+L 2869 -1231 
+L 2869 -1634 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-4e" d="M 4578 0 
+L 3838 0 
+L 1403 3766 
+Q 1300 3925 1238 4081 
+L 1219 4081 
+Q 1244 3919 1244 3403 
+L 1244 0 
+L 625 0 
+L 625 4841 
+L 1409 4841 
+L 3778 1141 
+Q 3947 878 3978 806 
+L 3991 806 
+Q 3959 1013 3959 1513 
+L 3959 4841 
+L 4578 4841 
+L 4578 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-4c" d="M 3178 0 
+L 625 0 
+L 625 4841 
+L 1250 4841 
+L 1250 553 
+L 3178 553 
+L 3178 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-59" d="M 3828 4841 
+L 2234 1781 
+L 2234 0 
+L 1606 0 
+L 1606 1766 
+L 53 4841 
+L 769 4841 
+L 1816 2697 
+Q 1819 2694 1931 2388 
+L 1941 2388 
+Q 1978 2519 2069 2694 
+L 3163 4841 
+L 3828 4841 
+z
+" transform="scale(0.015625)"/>
+     </defs>
+     <use xlink:href="#MicrosoftYaHei-2022"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="43.945312"/>
+     <use xlink:href="#MicrosoftYaHei-4f" x="73.535156"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="155.029297"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="218.896484"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="275.634766"/>
+     <use xlink:href="#MicrosoftYaHei-2d" x="337.255859"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="380.517578"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="444.482422"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="499.755859"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="537.011719"/>
+     <use xlink:href="#MicrosoftYaHei-2f" x="592.285156"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="635.009766"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="661.621094"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="725.195312"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="775.341797"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="830.615234"/>
+     <use xlink:href="#MicrosoftYaHei-2d" x="857.226562"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="900.488281"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="946.777344"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="1010.351562"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="1036.962891"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1088.828125"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="1145.566406"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1183.75"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="1213.339844"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="1275.832031"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="1331.105469"/>
+     <use xlink:href="#MicrosoftYaHei-68" x="1368.361328"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1429.933594"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="1459.523438"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="1514.796875"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="1566.662109"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="1630.236328"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="1656.847656"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="1720.8125"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1767.101562"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="1796.691406"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1851.964844"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="1881.554688"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="1975.255859"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="2030.529297"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="2092.150391"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="2156.115234"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="2211.388672"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="2247.769531"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="2311.34375"/>
+     <use xlink:href="#MicrosoftYaHei-79" x="2353.902344"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2406.832031"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2436.421875"/>
+     <use xlink:href="#MicrosoftYaHei-78" x="2493.160156"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="2543.84375"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2580.224609"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="2636.962891"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="2674.896484"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="2736.517578"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="2791.791016"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2818.402344"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="2847.992188"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="2884.800781"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="2948.375"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3009.996094"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3046.376953"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3103.115234"/>
+     <use xlink:href="#MicrosoftYaHei-41" x="3132.705078"/>
+     <use xlink:href="#MicrosoftYaHei-50" x="3203.066406"/>
+     <use xlink:href="#MicrosoftYaHei-49" x="3264.248047"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3293.642578"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="3323.232422"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3349.84375"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3411.464844"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3441.054688"/>
+     <use xlink:href="#MicrosoftYaHei-68" x="3478.310547"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3539.882812"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3596.621094"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="3626.210938"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="3676.357422"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="3737.978516"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="3776.162109"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3812.970703"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3869.708984"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3931.330078"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3968.585938"/>
+     <use xlink:href="#MicrosoftYaHei-44" x="3998.175781"/>
+     <use xlink:href="#MicrosoftYaHei-45" x="4074.347656"/>
+     <use xlink:href="#MicrosoftYaHei-4d" x="4129.328125"/>
+     <use xlink:href="#MicrosoftYaHei-4f" x="4227.033203"/>
+     <use xlink:href="#MicrosoftYaHei-5f" x="4308.527344"/>
+     <use xlink:href="#MicrosoftYaHei-4f" x="4353.351562"/>
+     <use xlink:href="#MicrosoftYaHei-4e" x="4434.845703"/>
+     <use xlink:href="#MicrosoftYaHei-4c" x="4516.144531"/>
+     <use xlink:href="#MicrosoftYaHei-59" x="4560.712891"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="4621.064453"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="4650.654297"/>
+     <use xlink:href="#MicrosoftYaHei-78" x="4707.392578"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="4758.076172"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="4821.943359"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="4878.681641"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="4916.865234"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="4943.476562"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="5037.177734"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="5093.916016"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="5155.537109"/>
+     <use xlink:href="#MicrosoftYaHei-2e" x="5192.792969"/>
+    </g>
+   </g>
+   <g id="text_4">
+    <!-- • The same task produces service gaps, supported causes, budget options, independent verification, and trace evidence. -->
+    <g style="fill: #111827" transform="translate(51.838884 219.258) scale(0.12 -0.12)">
+     <defs>
+      <path id="MicrosoftYaHei-2c" d="M 1109 778 
+L 575 -888 
+L 131 -888 
+L 519 778 
+L 1109 778 
+z
+" transform="scale(0.015625)"/>
+     </defs>
+     <use xlink:href="#MicrosoftYaHei-2022"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="43.945312"/>
+     <use xlink:href="#MicrosoftYaHei-54" x="73.535156"/>
+     <use xlink:href="#MicrosoftYaHei-68" x="130.859375"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="192.431641"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="249.169922"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="278.759766"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="325.048828"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="380.322266"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="474.023438"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="530.761719"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="560.351562"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="597.607422"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="652.880859"/>
+     <use xlink:href="#MicrosoftYaHei-6b" x="699.169922"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="753.613281"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="783.203125"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="847.070312"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="883.878906"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="947.453125"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="1011.417969"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="1073.039062"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1123.185547"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="1179.923828"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1226.212891"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="1255.802734"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1302.091797"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="1358.830078"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="1401.388672"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="1453.878906"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="1480.490234"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1530.636719"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1587.375"/>
+     <use xlink:href="#MicrosoftYaHei-67" x="1616.964844"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="1680.929688"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="1736.203125"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="1800.070312"/>
+     <use xlink:href="#MicrosoftYaHei-2c" x="1846.359375"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1870.431641"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="1900.021484"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="1946.310547"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="2007.931641"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="2071.798828"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="2135.666016"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="2199.240234"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="2240.548828"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2276.929688"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="2333.667969"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2397.632812"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="2427.222656"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="2477.369141"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="2532.642578"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="2594.263672"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2640.552734"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="2697.291016"/>
+     <use xlink:href="#MicrosoftYaHei-2c" x="2743.580078"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2767.652344"/>
+     <use xlink:href="#MicrosoftYaHei-62" x="2797.242188"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="2861.109375"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="2922.730469"/>
+     <use xlink:href="#MicrosoftYaHei-67" x="2986.695312"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3050.660156"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3107.398438"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3144.654297"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="3174.244141"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="3237.818359"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3301.685547"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="3338.941406"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="3365.552734"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3429.126953"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="3490.748047"/>
+     <use xlink:href="#MicrosoftYaHei-2c" x="3537.037109"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3561.109375"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="3590.699219"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3617.310547"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="3678.931641"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3742.896484"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="3799.634766"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3863.501953"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3920.240234"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="3981.861328"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="4045.826172"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="4102.564453"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="4164.185547"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="4201.441406"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="4231.03125"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="4282.896484"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="4339.634766"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="4377.818359"/>
+     <use xlink:href="#MicrosoftYaHei-66" x="4404.429688"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="4439.097656"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="4465.708984"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="4515.855469"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="4571.128906"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="4608.384766"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="4634.996094"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="4698.570312"/>
+     <use xlink:href="#MicrosoftYaHei-2c" x="4760.191406"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="4784.263672"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="4813.853516"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="4869.126953"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="4930.748047"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="4994.712891"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="5024.302734"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="5061.558594"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="5099.742188"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="5155.015625"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="5205.162109"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="5261.900391"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="5291.490234"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="5348.228516"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="5400.71875"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="5427.330078"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="5491.294922"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="5548.033203"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="5609.654297"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="5659.800781"/>
+     <use xlink:href="#MicrosoftYaHei-2e" x="5716.539062"/>
+    </g>
+   </g>
+   <g id="text_5">
+    <!-- • Commercial map/GIS products provide important functions, but their prices and workflow boundaries must be declared per plan/API. -->
+    <g style="fill: #111827" transform="translate(51.838884 269.154) scale(0.12 -0.12)">
+     <defs>
+      <path id="MicrosoftYaHei-43" d="M 3938 200 
+Q 3403 -81 2597 -81 
+Q 1556 -81 934 580 
+Q 313 1241 313 2328 
+Q 313 3497 1013 4209 
+Q 1713 4922 2791 4922 
+Q 3484 4922 3938 4725 
+L 3938 4072 
+Q 3419 4359 2797 4359 
+Q 1988 4359 1478 3820 
+Q 969 3281 969 2366 
+Q 969 1497 1444 986 
+Q 1919 475 2688 475 
+Q 3406 475 3938 800 
+L 3938 200 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-47" d="M 4284 331 
+Q 3559 -81 2647 -81 
+Q 1597 -81 955 583 
+Q 313 1247 313 2356 
+Q 313 3478 1022 4200 
+Q 1731 4922 2841 4922 
+Q 3625 4922 4169 4672 
+L 4169 3997 
+Q 3588 4363 2784 4363 
+Q 1994 4363 1481 3822 
+Q 969 3281 969 2397 
+Q 969 1488 1441 981 
+Q 1913 475 2716 475 
+Q 3269 475 3656 688 
+L 3656 1997 
+L 2606 1997 
+L 2606 2550 
+L 4284 2550 
+L 4284 331 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-53" d="M 400 909 
+Q 622 716 994 591 
+Q 1366 466 1700 466 
+Q 2719 466 2719 1191 
+Q 2719 1394 2609 1556 
+Q 2500 1719 2309 1844 
+Q 2119 1969 1594 2228 
+Q 866 2591 634 2902 
+Q 403 3213 403 3613 
+Q 403 4216 887 4569 
+Q 1372 4922 2109 4922 
+Q 2831 4922 3169 4747 
+L 3169 4066 
+Q 2731 4369 2063 4369 
+Q 1619 4369 1339 4183 
+Q 1059 3997 1059 3666 
+Q 1059 3372 1253 3187 
+Q 1447 3003 2094 2684 
+Q 2806 2344 3090 2003 
+Q 3375 1663 3375 1238 
+Q 3375 600 2912 259 
+Q 2450 -81 1628 -81 
+Q 1341 -81 958 -1 
+Q 575 78 400 197 
+L 400 909 
+z
+" transform="scale(0.015625)"/>
+     </defs>
+     <use xlink:href="#MicrosoftYaHei-2022"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="43.945312"/>
+     <use xlink:href="#MicrosoftYaHei-43" x="73.535156"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="140.429688"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="204.003906"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="297.705078"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="391.40625"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="448.144531"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="484.953125"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="535.099609"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="561.710938"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="616.984375"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="643.595703"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="673.185547"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="766.886719"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="822.160156"/>
+     <use xlink:href="#MicrosoftYaHei-2f" x="886.027344"/>
+     <use xlink:href="#MicrosoftYaHei-47" x="928.751953"/>
+     <use xlink:href="#MicrosoftYaHei-49" x="1003.117188"/>
+     <use xlink:href="#MicrosoftYaHei-53" x="1032.511719"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1090.226562"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="1119.816406"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="1183.683594"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="1220.492188"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="1284.066406"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="1348.03125"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="1409.652344"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="1459.798828"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="1497.054688"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1543.34375"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="1572.933594"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="1636.800781"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="1673.609375"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="1737.183594"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="1789.673828"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="1816.285156"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1880.25"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1936.988281"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="1966.578125"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="1993.189453"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="2086.890625"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="2150.757812"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="2214.332031"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="2255.640625"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="2292.896484"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="2348.169922"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="2409.791016"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2447.046875"/>
+     <use xlink:href="#MicrosoftYaHei-66" x="2476.636719"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="2511.304688"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="2572.925781"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="2634.546875"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="2684.693359"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="2721.949219"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="2748.560547"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="2812.134766"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="2873.755859"/>
+     <use xlink:href="#MicrosoftYaHei-2c" x="2920.044922"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2944.117188"/>
+     <use xlink:href="#MicrosoftYaHei-62" x="2973.707031"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="3037.574219"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3099.195312"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3136.451172"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3166.041016"/>
+     <use xlink:href="#MicrosoftYaHei-68" x="3203.296875"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3264.869141"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="3321.607422"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="3348.21875"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3386.402344"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="3415.992188"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="3479.859375"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="3518.042969"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="3544.654297"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3594.800781"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="3651.539062"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3697.828125"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="3727.417969"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3782.691406"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="3844.3125"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3908.277344"/>
+     <use xlink:href="#MicrosoftYaHei-77" x="3937.867188"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="4016.572266"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="4080.146484"/>
+     <use xlink:href="#MicrosoftYaHei-6b" x="4118.330078"/>
+     <use xlink:href="#MicrosoftYaHei-66" x="4172.773438"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="4207.441406"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="4234.052734"/>
+     <use xlink:href="#MicrosoftYaHei-77" x="4297.626953"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="4376.582031"/>
+     <use xlink:href="#MicrosoftYaHei-62" x="4406.171875"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="4470.039062"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="4533.613281"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="4595.234375"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="4656.855469"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="4720.820312"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="4776.09375"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="4814.277344"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="4840.888672"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="4897.626953"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="4943.916016"/>
+     <use xlink:href="#MicrosoftYaHei-6d" x="4973.505859"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="5067.207031"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="5128.828125"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="5175.117188"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="5212.373047"/>
+     <use xlink:href="#MicrosoftYaHei-62" x="5241.962891"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="5305.830078"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="5362.568359"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="5392.158203"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="5456.123047"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="5512.861328"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="5563.007812"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="5589.619141"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="5644.892578"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="5681.701172"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="5738.439453"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="5802.404297"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="5831.994141"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="5895.861328"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="5952.599609"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="5990.783203"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="6020.373047"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="6084.240234"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="6110.851562"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="6166.125"/>
+     <use xlink:href="#MicrosoftYaHei-2f" x="6227.746094"/>
+     <use xlink:href="#MicrosoftYaHei-41" x="6270.470703"/>
+     <use xlink:href="#MicrosoftYaHei-50" x="6340.832031"/>
+     <use xlink:href="#MicrosoftYaHei-49" x="6402.013672"/>
+     <use xlink:href="#MicrosoftYaHei-2e" x="6431.408203"/>
+    </g>
+   </g>
+   <g id="text_6">
+    <!-- • Historical local Agent evidence is reported separately; no current LLM score is fabricated. -->
+    <g style="fill: #111827" transform="translate(51.838884 319.05) scale(0.12 -0.12)">
+     <defs>
+      <path id="MicrosoftYaHei-48" d="M 4325 0 
+L 3700 0 
+L 3700 2181 
+L 1250 2181 
+L 1250 0 
+L 625 0 
+L 625 4841 
+L 1250 4841 
+L 1250 2738 
+L 3700 2738 
+L 3700 4841 
+L 4325 4841 
+L 4325 0 
+z
+" transform="scale(0.015625)"/>
+      <path id="MicrosoftYaHei-3b" d="M 378 3134 
+Q 378 3300 497 3414 
+Q 616 3528 784 3528 
+Q 950 3528 1070 3412 
+Q 1191 3297 1191 3134 
+Q 1191 2969 1075 2853 
+Q 959 2738 784 2738 
+Q 606 2738 492 2856 
+Q 378 2975 378 3134 
+z
+M 1109 778 
+L 575 -888 
+L 131 -888 
+L 519 778 
+L 1109 778 
+z
+" transform="scale(0.015625)"/>
+     </defs>
+     <use xlink:href="#MicrosoftYaHei-2022"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="43.945312"/>
+     <use xlink:href="#MicrosoftYaHei-48" x="73.535156"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="150.878906"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="177.490234"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="223.779297"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="260.160156"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="323.734375"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="361.917969"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="388.529297"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="438.675781"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="493.949219"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="520.560547"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="550.150391"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="576.761719"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="640.335938"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="690.482422"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="745.755859"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="772.367188"/>
+     <use xlink:href="#MicrosoftYaHei-41" x="801.957031"/>
+     <use xlink:href="#MicrosoftYaHei-67" x="872.318359"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="936.283203"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="993.021484"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="1054.642578"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1091.898438"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1121.488281"/>
+     <use xlink:href="#MicrosoftYaHei-76" x="1178.226562"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="1230.716797"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="1257.328125"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1321.292969"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="1378.03125"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="1439.652344"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1489.798828"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1546.537109"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="1576.126953"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="1602.738281"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="1649.027344"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="1678.617188"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1715.425781"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="1772.164062"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="1836.03125"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="1899.605469"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="1940.914062"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="1977.294922"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="2034.033203"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2097.998047"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="2127.587891"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2173.876953"/>
+     <use xlink:href="#MicrosoftYaHei-70" x="2230.615234"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="2293.107422"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="2348.380859"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="2386.564453"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="2441.837891"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="2478.21875"/>
+     <use xlink:href="#MicrosoftYaHei-6c" x="2534.957031"/>
+     <use xlink:href="#MicrosoftYaHei-79" x="2561.568359"/>
+     <use xlink:href="#MicrosoftYaHei-3b" x="2614.498047"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2638.570312"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="2668.160156"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="2729.78125"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="2793.355469"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="2822.945312"/>
+     <use xlink:href="#MicrosoftYaHei-75" x="2873.091797"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="2934.712891"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="2972.896484"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3009.705078"/>
+     <use xlink:href="#MicrosoftYaHei-6e" x="3066.443359"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="3128.064453"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3165.320312"/>
+     <use xlink:href="#MicrosoftYaHei-4c" x="3194.910156"/>
+     <use xlink:href="#MicrosoftYaHei-4c" x="3246.228516"/>
+     <use xlink:href="#MicrosoftYaHei-4d" x="3297.546875"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3395.251953"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="3424.841797"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="3471.130859"/>
+     <use xlink:href="#MicrosoftYaHei-6f" x="3521.277344"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="3584.851562"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="3621.660156"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3678.398438"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="3707.988281"/>
+     <use xlink:href="#MicrosoftYaHei-73" x="3734.599609"/>
+     <use xlink:href="#MicrosoftYaHei-20" x="3780.888672"/>
+     <use xlink:href="#MicrosoftYaHei-66" x="3810.478516"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="3845.146484"/>
+     <use xlink:href="#MicrosoftYaHei-62" x="3900.419922"/>
+     <use xlink:href="#MicrosoftYaHei-72" x="3964.287109"/>
+     <use xlink:href="#MicrosoftYaHei-69" x="4002.470703"/>
+     <use xlink:href="#MicrosoftYaHei-63" x="4029.082031"/>
+     <use xlink:href="#MicrosoftYaHei-61" x="4079.228516"/>
+     <use xlink:href="#MicrosoftYaHei-74" x="4134.501953"/>
+     <use xlink:href="#MicrosoftYaHei-65" x="4170.882812"/>
+     <use xlink:href="#MicrosoftYaHei-64" x="4227.621094"/>
+     <use xlink:href="#MicrosoftYaHei-2e" x="4291.585938"/>
+    </g>
+   </g>
+  </g>
+ </g>
+</svg>

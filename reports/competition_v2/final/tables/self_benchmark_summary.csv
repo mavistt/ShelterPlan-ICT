@@ -1,0 +1,5 @@
+﻿metric,numerator,denominator,percent,source,status
+40-case verified task success,40,40,100.0,docs/module_b/BENCHMARK_EVALUATION.md,historical committed result
+40-case feasibility,40,40,100.0,docs/module_b/BENCHMARK_EVALUATION.md,historical committed result
+40-case safe rejection,8,8,100.0,docs/module_b/BENCHMARK_EVALUATION.md,historical committed result
+Stage3 scored B pass,6,6,100.0,reports/stage3_pilot/stage3_pilot_report.md,historical scored cases; two unscorable

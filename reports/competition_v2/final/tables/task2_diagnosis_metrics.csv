@@ -1,0 +1,4 @@
+﻿method,cases,correct,missed,wrong_attribution,accuracy,macro_f1,class_metrics
+Coverage-only,20,0,20,0,0.0,0.0,"{""NO_LEGAL_CONNECTION"": {""tp"": 0, ""fp"": 0, ""fn"": 10, ""precision"": 0.0, ""recall"": 0.0, ""f1"": 0.0}, ""CAPACITY_COMPETITION_OR_INSUFFICIENCY"": {""tp"": 0, ""fp"": 0, ""fn"": 10, ""precision"": 0.0, ""recall"": 0.0, ""f1"": 0.0}}"
+Simple rule,20,20,0,0,1.0,1.0,"{""NO_LEGAL_CONNECTION"": {""tp"": 10, ""fp"": 0, ""fn"": 0, ""precision"": 1.0, ""recall"": 1.0, ""f1"": 1.0}, ""CAPACITY_COMPETITION_OR_INSUFFICIENCY"": {""tp"": 10, ""fp"": 0, ""fn"": 0, ""precision"": 1.0, ""recall"": 1.0, ""f1"": 1.0}}"
+ShelterPlan diagnosis,20,20,0,0,1.0,1.0,"{""NO_LEGAL_CONNECTION"": {""tp"": 10, ""fp"": 0, ""fn"": 0, ""precision"": 1.0, ""recall"": 1.0, ""f1"": 1.0}, ""CAPACITY_COMPETITION_OR_INSUFFICIENCY"": {""tp"": 10, ""fp"": 0, ""fn"": 0, ""precision"": 1.0, ""recall"": 1.0, ""f1"": 1.0}}"

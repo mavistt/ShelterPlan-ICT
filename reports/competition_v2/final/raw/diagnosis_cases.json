@@ -1,0 +1,205 @@
+{
+  "cases": [
+    {
+      "case_id": "diag-00",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-01",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-02",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-03",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-04",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-05",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-06",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-07",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-08",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-09",
+      "ground_truth": "NO_LEGAL_CONNECTION",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "NO_LEGAL_CONNECTION",
+      "shelterplan_prediction": "NO_LEGAL_CONNECTION",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-10",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-11",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-12",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-13",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-14",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-15",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-16",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-17",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-18",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    },
+    {
+      "case_id": "diag-19",
+      "ground_truth": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "coverage_only_prediction": "UNCLASSIFIED",
+      "simple_rule_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "shelterplan_prediction": "CAPACITY_COMPETITION_OR_INSUFFICIENCY",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO",
+      "data_status": "SYNTHETIC_FIXTURE"
+    }
+  ],
+  "independent_gt": "20 fixed synthetic cases; 10 per supported category"
+}

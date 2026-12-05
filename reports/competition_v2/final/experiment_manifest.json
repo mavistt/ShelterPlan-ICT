@@ -1,0 +1,24 @@
+{
+  "generated_at_local": "2026-12-05 13:21:00",
+  "git_head": "7e1d110a13b24ed53e5ec15c53c638479e14a121",
+  "fresh_real_runs": 5,
+  "data_version": "zhongshan_pilot_v0.1",
+  "data_status": "DEMO_ONLY",
+  "region_id": "shiqi",
+  "source_manifest_hash": "4b4b58e246c7b98ac9a76069420557500dd325df422f8e6a43285d17b57c02e4",
+  "historical_40_case_reused": true,
+  "synthetic_diagnosis_cases": 20,
+  "raw_real_run_ids": [
+    "0fc7ee7c-9127-4cf5-924a-cf248b431fc6",
+    "40f9822e-e49c-4807-a152-7ffb4eb97ed2",
+    "0ca143a8-98a0-48d3-af30-8484a0dc2040",
+    "d82d451a-0ce1-4802-a934-7fd291ea80c3",
+    "5658e06a-d435-4e63-b8c1-146bff35674f"
+  ],
+  "limitations": [
+    "DEMO_ONLY",
+    "no current formal three-arm LLM Agent comparison",
+    "commercial products not run on benchmark",
+    "abstract recovery units are not RMB"
+  ]
+}

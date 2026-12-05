@@ -1,0 +1,8 @@
+﻿option,scope,cost_evidence,benchmark_status,source_url
+ShelterPlan,"service assessment, supported cause diagnosis, recovery options, verifier, trace",local/open-data path; monetary coefficient not established,actual current DEMO_ONLY run,repo:docs/module_b/REAL_DATA_EXPERIMENTS.md
+Google Maps Platform,Routes / Route Matrix / Maps APIs,pay-as-you-go SKU; Route Matrix billed per element; official list shows free cap and tiered pricing,not run on this benchmark,https://developers.google.com/maps/billing-and-pricing/pricing
+Amap Open Platform,route planning and LBS web APIs,official route API docs and upgrade/quota page; no normalized product quote used,not run on this benchmark,https://lbs.amap.com/api/webservice/guide/api/newroute
+ArcGIS Online,GIS analysis/mapping subscription and credits,official paid subscription/credits model; exact plan not selected,not run on this benchmark,https://www.esri.com/en-us/arcgis/products/arcgis-online/buy
+FEMA RAPT,resilience mapping and analysis reference,official material describes a free geographic tool,functional reference; not run,https://www.fema.gov/sites/default/files/documents/fema_local-elected-officials-guide_2022.pdf
+Excel / manual script,analyst-defined calculation,"human time, error and rework not measured",reference method only,unknown
+Generic LLM / Agent,depends on model/provider/tooling,provider/model price not fixed in current run,historical local-model evidence only,docs/module_c/HARNESS_V1_REPORT.md

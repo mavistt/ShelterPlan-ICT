@@ -1,0 +1,30 @@
+{
+  "runs": [
+    {
+      "source": "outputs\\module_b\\competition_v2\\runs\\real_data_experiment_0fc7ee7c-9127-4cf5-924a-cf248b431fc6.json",
+      "artifact": "reports\\competition_v2\\final\\raw\\real_data_runs\\real_data_experiment_0fc7ee7c-9127-4cf5-924a-cf248b431fc6.json",
+      "run_id": "0fc7ee7c-9127-4cf5-924a-cf248b431fc6"
+    },
+    {
+      "source": "outputs\\module_b\\competition_v2\\runs\\real_data_experiment_40f9822e-e49c-4807-a152-7ffb4eb97ed2.json",
+      "artifact": "reports\\competition_v2\\final\\raw\\real_data_runs\\real_data_experiment_40f9822e-e49c-4807-a152-7ffb4eb97ed2.json",
+      "run_id": "40f9822e-e49c-4807-a152-7ffb4eb97ed2"
+    },
+    {
+      "source": "outputs\\module_b\\competition_v2\\runs\\real_data_experiment_0ca143a8-98a0-48d3-af30-8484a0dc2040.json",
+      "artifact": "reports\\competition_v2\\final\\raw\\real_data_runs\\real_data_experiment_0ca143a8-98a0-48d3-af30-8484a0dc2040.json",
+      "run_id": "0ca143a8-98a0-48d3-af30-8484a0dc2040"
+    },
+    {
+      "source": "outputs\\module_b\\competition_v2\\runs\\real_data_experiment_d82d451a-0ce1-4802-a934-7fd291ea80c3.json",
+      "artifact": "reports\\competition_v2\\final\\raw\\real_data_runs\\real_data_experiment_d82d451a-0ce1-4802-a934-7fd291ea80c3.json",
+      "run_id": "d82d451a-0ce1-4802-a934-7fd291ea80c3"
+    },
+    {
+      "source": "outputs\\module_b\\competition_v2\\runs\\real_data_experiment_5658e06a-d435-4e63-b8c1-146bff35674f.json",
+      "artifact": "reports\\competition_v2\\final\\raw\\real_data_runs\\real_data_experiment_5658e06a-d435-4e63-b8c1-146bff35674f.json",
+      "run_id": "5658e06a-d435-4e63-b8c1-146bff35674f"
+    }
+  ],
+  "count": 5
+}

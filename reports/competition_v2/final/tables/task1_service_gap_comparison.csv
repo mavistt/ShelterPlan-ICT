@@ -1,0 +1,5 @@
+﻿method,population_equivalent_served,scenario_demand_served,coverage_rate,unserved_demand,capacity_overflow,method_class,source_note
+Network reachable / no capacity,215542.2686367212,43108.45372734424,0.3911634140405058,67097.286840408,38894.56248344183,reference,same legal OD edges; capacity ignored
+Nearest shelter / no capacity,215542.2686367212,43108.45372734424,0.3911634140405058,67097.286840408,38894.56248344183,reference,nearest legal shelter; capacity ignored
+Nearest + capacity greedy,30780.515134650293,6156.103026930059,0.05586009399524349,104049.6375408222,0.0,reference,reference implementation; nearest legal assignment with remaining capacity
+ShelterPlan service assessment,32280.515134645277,6456.103026929056,0.05858227523964575,103749.6375408232,0.0,shelterplan,real B assignment solver + independent verifier
