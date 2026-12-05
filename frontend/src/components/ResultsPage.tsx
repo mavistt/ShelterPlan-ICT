@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactECharts from 'echarts-for-react'
 import { ArrowLeft, ArrowUpRight, Box, Clock, ShieldCheck } from 'lucide-react'
-import type { RegionMetadata, ResultLayer, ShelterRecord, TurnEnvelope } from '../api/types'
+import type {
+  GreenfieldSummary,
+  ProposedShelterSite,
+  RegionMetadata,
+  ResultLayer,
+  ShelterRecord,
+  TurnEnvelope,
+} from '../api/types'
 import {
   DEFAULT_DEMAND_RATIO,
   DEFAULT_WALK_MIN,
@@ -13,6 +20,7 @@ import {
   formatConditions,
   intFmt,
   isAssessTurn,
+  isGreenfieldTurn,
   isRecoveryTurn,
   isStressTurn,
   latestTurn,
@@ -25,6 +33,7 @@ import {
 import {
   DiagnosticVisualDashboard,
   ExpansionLeapChart,
+  GreenfieldPlanDashboard,
   RegionalBaselineDashboard,
   ShelterSystemStructureChart,
   StrategyMechanismChart,
@@ -804,12 +813,14 @@ function RecoveryResults({
   layers,
   conditionsLabel,
   onOpenEvidence,
+  headerExtra,
 }: {
   turn: TurnEnvelope
   shelters: ShelterRecord[]
   layers?: ResultLayer[]
   conditionsLabel: string
   onOpenEvidence: ResultsPageProps['onOpenEvidence']
+  headerExtra?: ReactNode
 }) {
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
   const setPage = useWorkspace((s) => s.setPage)
@@ -1127,7 +1138,7 @@ function RecoveryResults({
           <div className="rp-pill-bar">
             <div className="rp-pills-left">
               {damagedNames.length > 0 && (
-                <span className="rp-pill tone-damage" title={damagedNames.join('、')}>
+                <span className={`rp-pill tone-damage ${headerExtra ? 'is-compact' : ''}`} title={damagedNames.join('、')}>
                   <i aria-hidden="true" />
                   <span className="rp-pill-ellipsis">{damagedPillText}</span>
                 </span>
@@ -1135,9 +1146,12 @@ function RecoveryResults({
               {budget !== null && <span className="rp-pill num">预算 {budget} 单位</span>}
               <span className="rp-pill">{conditionsLabel}</span>
             </div>
-            <button type="button" className="rp-back-btn" onClick={() => setPage('plan')}>
-              <ArrowLeft size={13} /> 返回沙盘
-            </button>
+            <div className="rp-pill-bar-right">
+              {headerExtra}
+              <button type="button" className="rp-back-btn" onClick={() => setPage('plan')}>
+                <ArrowLeft size={13} /> 返回沙盘
+              </button>
+            </div>
           </div>
 
           <div className="rp-hero-main">
@@ -1361,6 +1375,24 @@ function MinimalRegionFallback({ onGoPlan }: { onGoPlan: () => void }) {
   )
 }
 
+function extractProposedSitesFromLayers(layers: ResultLayer[] | undefined): ProposedShelterSite[] {
+  if (!layers?.length) return []
+  const layer = layers.find((l) => l.layer_id === 'proposed_shelters')
+  if (!layer) return []
+  const raw = Array.isArray(layer.sites) && layer.sites.length > 0
+    ? layer.sites
+    : Array.isArray(layer.rows)
+      ? (layer.rows as unknown[])
+      : []
+  return raw.filter((item): item is ProposedShelterSite => Boolean(
+    item
+    && typeof item === 'object'
+    && typeof (item as ProposedShelterSite).site_id === 'string'
+    && typeof (item as ProposedShelterSite).lon === 'number'
+    && typeof (item as ProposedShelterSite).lat === 'number',
+  ))
+}
+
 export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickStartRecovery }: ResultsPageProps) {
   const messages = useWorkspace((s) => s.messages)
   const walkMin = useWorkspace((s) => s.walkMin ?? DEFAULT_WALK_MIN)
@@ -1369,34 +1401,152 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
   const setPage = useWorkspace((s) => s.setPage)
   const flyTo = useWorkspace((s) => s.flyTo)
 
-  const recoveryTurn = latestTurn(messages, isRecoveryTurn)
+  const { recoveryTurn, recoveryIdx, greenfieldTurn, greenfieldIdx } = useMemo(() => {
+    let rec: TurnEnvelope | null = null
+    let recIdx = -1
+    let gf: TurnEnvelope | null = null
+    let gfIdx = -1
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const turn = messages[i].turn
+      if (!turn) continue
+      if (recIdx === -1 && isRecoveryTurn(turn)) {
+        rec = turn
+        recIdx = i
+      }
+      if (gfIdx === -1 && isGreenfieldTurn(turn) && turn.greenfield) {
+        gf = turn
+        gfIdx = i
+      }
+      if (recIdx !== -1 && gfIdx !== -1) break
+    }
+    return { recoveryTurn: rec, recoveryIdx: recIdx, greenfieldTurn: gf, greenfieldIdx: gfIdx }
+  }, [messages])
+
   const diagTurn = latestTurn(messages, (t) => isAssessTurn(t) || isStressTurn(t))
-  const activeTurn = recoveryTurn ?? diagTurn
+
+  const [briefingPref, setBriefingPref] = useState<'auto' | 'greenfield' | 'recovery'>('auto')
+  const latestCapstoneKey = `${recoveryTurn?.turn_id ?? ''}|${greenfieldTurn?.turn_id ?? ''}`
+  useEffect(() => {
+    setBriefingPref('auto')
+  }, [latestCapstoneKey])
+
+  const hasBothBriefings = Boolean(recoveryTurn && greenfieldTurn?.greenfield)
+  const defaultBriefing: 'greenfield' | 'recovery' | null = greenfieldIdx > recoveryIdx
+    ? 'greenfield'
+    : recoveryIdx >= 0
+      ? 'recovery'
+      : greenfieldIdx >= 0
+        ? 'greenfield'
+        : null
+
+  const activeBriefing: 'greenfield' | 'recovery' | null =
+    briefingPref === 'greenfield' && greenfieldTurn?.greenfield
+      ? 'greenfield'
+      : briefingPref === 'recovery' && recoveryTurn
+        ? 'recovery'
+        : defaultBriefing
+
+  const activeTurn = activeBriefing === 'greenfield'
+    ? greenfieldTurn
+    : activeBriefing === 'recovery'
+      ? recoveryTurn
+      : diagTurn
 
   const parsedCond = parsePromptConditions(activeTurn?.user_text)
-  const effectiveWalk = parsedCond.walkMin ?? recoveryPlan?.walkMin ?? walkMin
-  const effectiveRatio = parsedCond.demandRatio ?? recoveryPlan?.demandRatio ?? demandRatio
+  const effectiveWalk = parsedCond.walkMin ?? (activeBriefing === 'recovery' ? recoveryPlan?.walkMin : undefined) ?? walkMin
+  const effectiveRatio = parsedCond.demandRatio ?? (activeBriefing === 'recovery' ? recoveryPlan?.demandRatio : undefined) ?? demandRatio
   const conditionsLabel = formatConditions(effectiveWalk, effectiveRatio)
+
+  const effectiveGreenfield = useMemo<GreenfieldSummary | null>(() => {
+    const gf = greenfieldTurn?.greenfield
+    if (!gf) return null
+    const layerSites = extractProposedSitesFromLayers(layers)
+    if (layerSites.length > (gf.proposed_sites?.length ?? 0)) {
+      return { ...gf, proposed_sites: layerSites }
+    }
+    return gf
+  }, [greenfieldTurn?.greenfield, layers])
+
+  const greenfieldRegion = useMemo<RegionMetadata>(() => {
+    if (region) return region
+    return {
+      region_id: greenfieldTurn?.region_id ?? 'shiqi',
+      town: '当前区域',
+      role: 'primary',
+      data_version: greenfieldTurn?.data_version ?? '',
+      release_status: 'PASS_DEMO',
+      data_status: 'DEMO_ONLY',
+      demand_nodes: 0,
+      shelters: shelters.length,
+      od_rows: 0,
+      reachable_pairs: 0,
+      population_estimate: 0,
+      coverage: {},
+      quality: { real_pilot_accepted: false, verdict: 'DEMO_ONLY', unresolved_shelters: 0, blockers: [] },
+      layers: [],
+    }
+  }, [greenfieldTurn?.data_version, greenfieldTurn?.region_id, region, shelters.length])
 
   const goPlan = useCallback(() => setPage('plan'), [setPage])
   const locateShelter = useCallback((s: ShelterRecord) => {
     setPage('plan')
     flyTo(s.lon, s.lat, s.shelter_id, 14.5)
   }, [flyTo, setPage])
+  const locateProposedSite = useCallback((site: ProposedShelterSite) => {
+    setPage('plan')
+    flyTo(site.lon, site.lat, site.site_id, 14.8, { pitch: 52, bearing: -18, duration: 950 })
+  }, [flyTo, setPage])
 
   const canQuickStart = region?.enabled !== false ? onQuickStartRecovery : undefined
+
+  const briefingSwitch = hasBothBriefings ? (
+    <div className="rp-briefing-switch" role="tablist" aria-label="切换规划简报">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeBriefing === 'greenfield'}
+        className={activeBriefing === 'greenfield' ? 'is-active tone-cyan' : ''}
+        onClick={() => setBriefingPref('greenfield')}
+      >
+        <i aria-hidden="true" />
+        选址新建简报
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeBriefing === 'recovery'}
+        className={activeBriefing === 'recovery' ? 'is-active tone-pine' : ''}
+        onClick={() => setBriefingPref('recovery')}
+      >
+        <i aria-hidden="true" />
+        灾后恢复简报
+      </button>
+    </div>
+  ) : null
 
   return (
     <main className="dx-results rp-briefing" aria-label="方案效果">
       <div className="rp-sheet">
         <div className="rp-bento">
-          {recoveryTurn ? (
+          {activeBriefing === 'greenfield' && greenfieldTurn && effectiveGreenfield ? (
+            <GreenfieldPlanDashboard
+              region={greenfieldRegion}
+              turn={greenfieldTurn}
+              greenfield={effectiveGreenfield}
+              conditionsLabel={conditionsLabel}
+              onOpenEvidence={(rid) => onOpenEvidence(rid)}
+              onGoPlan={goPlan}
+              onLocateSite={locateProposedSite}
+              headerExtra={briefingSwitch}
+            />
+          ) : activeBriefing === 'recovery' && recoveryTurn ? (
             <RecoveryResults
               turn={recoveryTurn}
               shelters={shelters}
               layers={layers}
               conditionsLabel={conditionsLabel}
               onOpenEvidence={onOpenEvidence}
+              headerExtra={briefingSwitch}
             />
           ) : diagTurn ? (
             <DiagnosticVisualDashboard
@@ -1427,7 +1577,7 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
 
         {/* Row 3: Offline Evaluation Glass Strip with Crisp Dual-Track Micro-Bar Visuals */}
         <footer
-          className={`rp-card rp-eval-strip ${recoveryTurn ? 'is-recovery-mode' : 'is-flush-mode'}`}
+          className={`rp-card rp-eval-strip ${activeBriefing === 'recovery' ? 'is-recovery-mode' : 'is-flush-mode'}`}
           aria-label="AI 助手可靠性离线测试"
         >
           <div className="rp-eval-left">

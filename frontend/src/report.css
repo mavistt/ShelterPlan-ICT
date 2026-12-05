@@ -94,12 +94,79 @@
   gap: 10px;
 }
 
-.rp-pills-left {
+.rp-pills-left,
+.rp-hero-pills {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
   min-width: 0;
+}
+
+.rp-pill-bar-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* Segmented briefing toggle when both 选址新建 & 灾后恢复 exist in session */
+.rp-briefing-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 2px;
+  border-radius: var(--dx-radius-pill, 999px);
+  background: rgba(15, 23, 42, 0.065);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  flex: none;
+}
+
+.rp-briefing-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--dx-radius-pill, 999px);
+  background: transparent;
+  color: var(--dx-ink-3, #5A6474);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.16s var(--dx-ease), color 0.16s var(--dx-ease), box-shadow 0.16s var(--dx-ease);
+}
+
+.rp-briefing-switch button:hover {
+  color: var(--dx-ink, #111827);
+}
+
+.rp-briefing-switch button i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
+  flex: none;
+}
+
+.rp-briefing-switch button.is-active {
+  background: #FFFFFF;
+  color: var(--dx-ink, #111827);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 0.5px rgba(15, 23, 42, 0.06);
+}
+
+.rp-briefing-switch button.is-active.tone-cyan i {
+  background: #0284C7;
+  opacity: 1;
+}
+
+.rp-briefing-switch button.is-active.tone-pine i {
+  background: var(--dx-pine, #0E7A65);
+  opacity: 1;
 }
 
 .rp-pill {
@@ -120,6 +187,10 @@
   background: var(--dx-vermilion-soft, rgba(217, 71, 43, 0.10));
   color: var(--dx-vermilion, #D9472B);
   max-width: 280px;
+}
+
+.rp-pill.tone-damage.is-compact {
+  max-width: 196px;
 }
 
 .rp-pill-ellipsis {
