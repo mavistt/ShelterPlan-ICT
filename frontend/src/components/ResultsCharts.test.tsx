@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type {
   GreenfieldSummary,
   RegionMetadata,
@@ -7,6 +8,7 @@ import type {
   ShelterRecord,
   TurnEnvelope,
 } from '../api/types'
+import { useWorkspace } from '../state/workspace'
 import {
   compactLabel,
   compactSiteLabel,
@@ -17,6 +19,7 @@ import {
   ShelterSystemStructureChart,
   StrategyMechanismChart,
 } from './ResultsCharts'
+import { ResultsPage } from './ResultsPage'
 
 type CapturedChartProps = {
   option: Record<string, unknown>
@@ -206,6 +209,15 @@ describe('ResultsCharts visualization suite', () => {
   afterEach(() => {
     cleanup()
     capturedCharts.length = 0
+    vi.unstubAllGlobals()
+    useWorkspace.setState({
+      sessionId: null,
+      messages: [],
+      resultsStage: 'auto',
+      historyStack: [],
+      recoveryPlan: null,
+      stressedShelterIds: [],
+    })
   })
 
   it('sanitizes shelter names and never leaks raw zs_ identifiers in compactLabel', () => {
@@ -276,9 +288,10 @@ describe('ResultsCharts visualization suite', () => {
     expect(screen.queryByRole('button', { name: /一键运行灾后恢复演示/ })).not.toBeInTheDocument()
   })
 
-  it('renders DiagnosticVisualDashboard with coverage ring, real 4-bucket utilization breakdown, and evidence action', () => {
+  it('renders DiagnosticVisualDashboard with coverage ring, real 4-bucket utilization breakdown, headerExtra, rollback, and evidence action', () => {
     const onOpenEvidence = vi.fn()
     const onLocateShelter = vi.fn()
+    const onRollbackStage = vi.fn()
     const turn: TurnEnvelope = {
       turn_id: 't-stress',
       session_id: 's-1',
@@ -313,14 +326,20 @@ describe('ResultsCharts visualization suite', () => {
         conditionsLabel="15 分钟步行 · 20% 需求"
         onOpenEvidence={onOpenEvidence}
         onLocateShelter={onLocateShelter}
+        onRollbackStage={onRollbackStage}
+        headerExtra={<span data-testid="diag-switcher">阶段切换</span>}
       />,
     )
 
     expect(screen.getByText('受灾模拟结果')).toBeInTheDocument()
+    expect(screen.getByTestId('diag-switcher')).toBeInTheDocument()
     expect(screen.getByText('7,158')).toBeInTheDocument()
     expect(screen.getByText('避难需求覆盖与缺口构成')).toBeInTheDocument()
     expect(screen.getByText('全区避难场所负荷分布')).toBeInTheDocument()
     expect(capturedCharts).toHaveLength(2)
+
+    fireEvent.click(screen.getByRole('button', { name: /撤回本阶段/ }))
+    expect(onRollbackStage).toHaveBeenCalledTimes(1)
 
     fireEvent.click(screen.getByRole('button', { name: /校验明细/ }))
     expect(onOpenEvidence).toHaveBeenCalledWith('res-stress-1')
@@ -565,6 +584,7 @@ describe('ResultsCharts visualization suite', () => {
     const onOpenEvidence = vi.fn()
     const onGoPlan = vi.fn()
     const onLocateSite = vi.fn()
+    const onRollbackStage = vi.fn()
 
     const greenfield: GreenfieldSummary = {
       facility_mode: 'hybrid',
@@ -652,11 +672,13 @@ describe('ResultsCharts visualization suite', () => {
         onOpenEvidence={onOpenEvidence}
         onGoPlan={onGoPlan}
         onLocateSite={onLocateSite}
+        onRollbackStage={onRollbackStage}
         headerExtra={<span data-testid="briefing-switcher">选址新建简报</span>}
       />,
     )
 
-    expect(screen.getByText('全域选址新建规划 · 虚拟未建')).toBeInTheDocument()
+    expect(screen.getByText('全域选址新建规划')).toBeInTheDocument()
+    expect(screen.queryByText(/虚拟未建/)).not.toBeInTheDocument()
     expect(screen.getByText('智能混合 · 省资源')).toBeInTheDocument()
     expect(screen.getByTestId('briefing-switcher')).toBeInTheDocument()
     expect(screen.getByText('+96,500 人')).toBeInTheDocument()
@@ -686,6 +708,9 @@ describe('ResultsCharts visualization suite', () => {
     fireEvent.click(screen.getByTestId('mock-echart-2'))
     expect(onLocateSite).toHaveBeenCalledWith(expect.objectContaining({ site_id: 'gf_temp_02' }))
 
+    fireEvent.click(screen.getByRole('button', { name: /撤回本阶段/ }))
+    expect(onRollbackStage).toHaveBeenCalledTimes(1)
+
     fireEvent.click(screen.getByRole('button', { name: /返回沙盘/ }))
     expect(onGoPlan).toHaveBeenCalledTimes(1)
 
@@ -707,6 +732,7 @@ describe('ResultsCharts visualization suite', () => {
         onOpenEvidence={onOpenEvidence}
         onGoPlan={onGoPlan}
         onLocateSite={onLocateSite}
+        onRollbackStage={onRollbackStage}
         headerExtra={<span data-testid="briefing-switcher">选址新建简报</span>}
       />,
     )
@@ -771,5 +797,184 @@ describe('ResultsCharts visualization suite', () => {
     expect(screen.getByText('仅临时避难所')).toBeInTheDocument()
     expect(screen.getByText('当前方案未新增拟建虚拟避难所。')).toBeInTheDocument()
     expect(capturedCharts).toHaveLength(2)
+  })
+
+  it('prevents sticky capstone hijack in ResultsPage, isolates per-turn layers, switches all 4 stages, and rolls back cleanly', async () => {
+    const requestedLayerUrls: string[] = []
+    const rollbackPayloads: Array<{ url: string; keep_turn_ids: string[] }> = []
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/rollback') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { keep_turn_ids: string[] }
+        rollbackPayloads.push({ url, keep_turn_ids: body.keep_turn_ids })
+        return new Response(JSON.stringify({ session_id: 's-r9', turns: [] }), { status: 200 })
+      }
+      if (url.includes('/v1/results/')) {
+        requestedLayerUrls.push(url)
+        if (url.includes('res-assess')) {
+          return new Response(JSON.stringify({
+            result_id: 'res-assess',
+            variant: 'auto',
+            layers: [{
+              layer_id: 'shelter_utilization',
+              variant: 'auto',
+              kind: 'table',
+              rows: [{ shelter_id: 'zs_hub_1', load_persons: 4200, utilization: 0.525, capacity_persons: 8000 }],
+            }],
+          }), { status: 200 })
+        }
+        if (url.includes('res-damage')) {
+          return new Response(JSON.stringify({
+            result_id: 'res-damage',
+            variant: 'auto',
+            layers: [{
+              layer_id: 'shelter_utilization_damaged',
+              variant: 'auto',
+              kind: 'table',
+              rows: [{ shelter_id: 'zs_hub_1', load_persons: 0, utilization: 0, capacity_persons: 0, status: 'disabled' }],
+            }],
+          }), { status: 200 })
+        }
+        if (url.includes('res-gf')) {
+          return new Response(JSON.stringify({
+            result_id: 'res-gf',
+            variant: 'auto',
+            layers: [{
+              layer_id: 'proposed_shelters',
+              variant: 'auto',
+              kind: 'sites',
+              sites: [{
+                site_id: 'gf_perm_01',
+                name: '烟墩社区·拟建永久所01',
+                facility_type: 'permanent',
+                lon: 113.381,
+                lat: 22.521,
+                capacity_persons: 5000,
+                served_persons: 4920,
+                utilization: 0.984,
+                cost_units: 5,
+                covered_nodes: 312,
+                catchment_radius_m: 726,
+                nearest_community: '烟墩社区',
+              }],
+            }],
+          }), { status: 200 })
+        }
+        return new Response(JSON.stringify({ result_id: 'res-other', variant: 'auto', layers: [] }), { status: 200 })
+      }
+      return new Response(JSON.stringify({}), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const gfSummary: GreenfieldSummary = {
+      facility_mode: 'hybrid',
+      target_coverage_ratio: 0.9,
+      achieved_target: true,
+      max_reachable_coverage_ratio: 0.997,
+      baseline_served_demand: 11958,
+      final_served_demand: 112422,
+      added_served_demand: 100464,
+      total_demand: 120343,
+      baseline_coverage_ratio: 0.0994,
+      final_coverage_ratio: 0.9342,
+      weighted_walk_time_min: 8.7,
+      walk_catchment_m: 726,
+      existing_active_count: 25,
+      existing_served_demand: 11958,
+      existing_total_capacity: 24675,
+      total_new_sites: 1,
+      permanent_count: 1,
+      temporary_count: 0,
+      permanent_unit_capacity: 5000,
+      temporary_unit_capacity: 1800,
+      permanent_unit_cost: 5,
+      temporary_unit_cost: 2,
+      new_total_capacity: 5000,
+      new_served_demand: 4920,
+      new_capacity_utilization: 0.984,
+      total_cost_units: 5,
+      all_permanent_cost_units: 5,
+      cost_saved_units: 0,
+      cost_saved_ratio: 0,
+      proposed_sites: [],
+      pareto_curve: [],
+    }
+
+    const gfTurn: TurnEnvelope = {
+      turn_id: 't-gf',
+      session_id: 's-r9',
+      status: 'SUCCEEDED',
+      task_type: 'greenfield_plan',
+      result_id: 'res-gf',
+      user_text: '请对石岐街道执行新建避难所选址规划，需求比例为0.2，步行时间为15分钟。',
+      greenfield: gfSummary,
+    }
+    const assessTurn: TurnEnvelope = {
+      turn_id: 't-assess',
+      session_id: 's-r9',
+      status: 'SUCCEEDED',
+      task_type: 'assess',
+      result_id: 'res-assess',
+      user_text: '评估石岐街道当前避难服务覆盖情况，需求比例为0.2，步行时间为15分钟。',
+      metrics: {
+        served_demand: 11958,
+        total_demand: 120343,
+        coverage_ratio: 0.0994,
+        weighted_walk_time_min: 9.2,
+      },
+    }
+
+    useWorkspace.setState({
+      sessionId: 's-r9',
+      resultsStage: 'auto',
+      messages: [
+        { id: 't-gf-user', role: 'user', text: gfTurn.user_text!, createdAt: '2026-12-05T00:00:00Z' },
+        { id: 't-gf', role: 'assistant', text: '', createdAt: '2026-12-05T00:00:01Z', turn: gfTurn },
+        { id: 't-assess-user', role: 'user', text: assessTurn.user_text!, createdAt: '2026-12-05T00:01:00Z' },
+        { id: 't-assess', role: 'assistant', text: '', createdAt: '2026-12-05T00:01:01Z', turn: assessTurn },
+      ],
+    })
+
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ResultsPage
+          region={sampleRegion}
+          shelters={sampleShelters}
+          onOpenEvidence={vi.fn()}
+        />
+      </QueryClientProvider>,
+    )
+
+    // Latest stage is 现状评估 (idx 3 > idx 1) -> MUST render 现状评估, NOT hijacked by older 选址新建
+    expect(screen.getByRole('heading', { name: '现状评估' })).toBeInTheDocument()
+    expect(screen.getByText('11,958')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '现状评估' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('tab', { name: '选址新建' })).toHaveAttribute('aria-selected', 'false')
+
+    await waitFor(() => expect(requestedLayerUrls.some((u) => u.includes('res-assess'))).toBe(true))
+    expect(requestedLayerUrls.some((u) => u.includes('res-gf'))).toBe(false)
+
+    // Switch to 选址新建 via switcher -> fetches res-gf layers & renders GreenfieldPlanDashboard without 虚拟未建
+    fireEvent.click(screen.getByRole('tab', { name: '选址新建' }))
+    expect(await screen.findByText('全域选址新建规划')).toBeInTheDocument()
+    expect(screen.queryByText(/虚拟未建/)).not.toBeInTheDocument()
+    await waitFor(() => expect(requestedLayerUrls.some((u) => u.includes('res-gf'))).toBe(true))
+
+    // Switch back to 现状评估 and click 撤回本阶段 -> removes t-assess, keeps t-gf, reverts smoothly to 选址新建
+    fireEvent.click(screen.getByRole('tab', { name: '现状评估' }))
+    expect(screen.getByRole('heading', { name: '现状评估' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /撤回本阶段/ }))
+
+    expect(await screen.findByText('全域选址新建规划')).toBeInTheDocument()
+    await waitFor(() => expect(rollbackPayloads).toHaveLength(1))
+    expect(rollbackPayloads[0].keep_turn_ids).toEqual(['t-gf'])
+
+    // Click 撤回本阶段 again on 选址新建 -> reverts smoothly to RegionalBaselineDashboard
+    fireEvent.click(screen.getByRole('button', { name: /撤回本阶段/ }))
+    expect(await screen.findByRole('heading', { name: /石岐街道\s*应急避难空间基线/ })).toBeInTheDocument()
+    await waitFor(() => expect(rollbackPayloads).toHaveLength(2))
+    expect(rollbackPayloads[1].keep_turn_ids).toEqual([])
   })
 })

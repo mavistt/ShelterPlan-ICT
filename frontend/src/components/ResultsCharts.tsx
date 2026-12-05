@@ -9,6 +9,7 @@ import {
   Play,
   ShieldCheck,
   TrendingUp,
+  Undo2,
 } from 'lucide-react'
 import type {
   AssignmentRow,
@@ -86,6 +87,8 @@ export type DiagnosticVisualDashboardProps = {
   onStartRecovery?: () => void
   onGoPlan?: () => void
   onLocateShelter?: (s: ShelterRecord) => void
+  headerExtra?: ReactNode
+  onRollbackStage?: () => void
 }
 
 export type StrategyOptionCost = {
@@ -153,6 +156,7 @@ export type GreenfieldPlanDashboardProps = {
   onGoPlan?: () => void
   onLocateSite?: (site: ProposedShelterSite) => void
   headerExtra?: ReactNode
+  onRollbackStage?: () => void
 }
 
 /* ==================== Formatting & Label Helpers ==================== */
@@ -1063,6 +1067,8 @@ export function DiagnosticVisualDashboard({
   onStartRecovery,
   onGoPlan,
   onLocateShelter,
+  headerExtra,
+  onRollbackStage,
 }: DiagnosticVisualDashboardProps) {
   const served = num(turn.metrics?.served_demand) ?? 0
   const total = num(turn.metrics?.total_demand)
@@ -1320,9 +1326,20 @@ export function DiagnosticVisualDashboard({
               {isStress ? '受灾模拟已完成' : '现状评估已完成'}
             </span>
             <span className="rp-pill">{conditionsLabel}</span>
+            {headerExtra}
           </div>
 
           <div className="vz-hero-actions">
+            {onRollbackStage && (
+              <button
+                type="button"
+                className="rp-rollback-btn"
+                onClick={onRollbackStage}
+                title={isStress ? '撤回受灾模拟阶段结果' : '撤回现状评估阶段结果'}
+              >
+                <Undo2 size={12.5} aria-hidden="true" /> 撤回本阶段
+              </button>
+            )}
             {onGoPlan && (
               <button type="button" className="rp-back-btn" onClick={onGoPlan}>
                 <ArrowLeft size={13} /> 返回沙盘
@@ -2746,6 +2763,7 @@ export function GreenfieldPlanDashboard({
   onGoPlan,
   onLocateSite,
   headerExtra,
+  onRollbackStage,
 }: GreenfieldPlanDashboardProps) {
   const baseCovPct = Number((greenfield.baseline_coverage_ratio * 100).toFixed(1))
   const finalCovPct = Number((greenfield.final_coverage_ratio * 100).toFixed(1))
@@ -3252,7 +3270,7 @@ export function GreenfieldPlanDashboard({
           const idx = typeof list[0]?.dataIndex === 'number' ? list[0].dataIndex : -1
           const site = topSitesRev[idx]
           if (!site) return ''
-          const typeZh = site.facility_type === 'permanent' ? '拟建永久避难所（虚拟未建）' : '拟建临时避难所（虚拟未建）'
+          const typeZh = site.facility_type === 'permanent' ? '拟建永久避难所' : '拟建临时避难所'
           const commLine = site.nearest_community ? `<div>临近片区：${escapeHtml(site.nearest_community)}</div>` : ''
           return (
             `<div style="font-weight:700;margin-bottom:4px;color:${INK}">${escapeHtml(site.name)}</div>`
@@ -3359,7 +3377,7 @@ export function GreenfieldPlanDashboard({
         <div className="vz-hero-top">
           <div className="rp-hero-pills">
             <span className="rp-pill vz-pill-cyan">
-              <Compass size={12} /> 全域选址新建规划 · 虚拟未建
+              <Compass size={12} /> 全域选址新建规划
             </span>
             <span className={`rp-pill ${modeBadge.className}`}>{modeBadge.label}</span>
             <span className="rp-pill">{conditionsLabel}</span>
@@ -3367,6 +3385,16 @@ export function GreenfieldPlanDashboard({
           </div>
 
           <div className="vz-hero-actions">
+            {onRollbackStage && (
+              <button
+                type="button"
+                className="rp-rollback-btn"
+                onClick={onRollbackStage}
+                title="撤回选址新建阶段结果"
+              >
+                <Undo2 size={12.5} aria-hidden="true" /> 撤回本阶段
+              </button>
+            )}
             {onGoPlan && (
               <button type="button" className="rp-back-btn" onClick={onGoPlan}>
                 <ArrowLeft size={13} /> 返回沙盘

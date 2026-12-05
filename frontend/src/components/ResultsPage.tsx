@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import ReactECharts from 'echarts-for-react'
-import { ArrowLeft, ArrowUpRight, Box, Clock, ShieldCheck } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, Box, Clock, ShieldCheck, Undo2 } from 'lucide-react'
+import { api } from '../api/client'
 import type {
   GreenfieldSummary,
   ProposedShelterSite,
@@ -12,18 +14,16 @@ import type {
 import {
   DEFAULT_DEMAND_RATIO,
   DEFAULT_WALK_MIN,
+  turnStage,
   useWorkspace,
   type CandidatePolicy,
+  type PlanningStage,
   type RecoveryCandidate,
 } from '../state/workspace'
 import {
   formatConditions,
   intFmt,
-  isAssessTurn,
-  isGreenfieldTurn,
   isRecoveryTurn,
-  isStressTurn,
-  latestTurn,
   num,
   parseOptionTier,
   parseOptionTierNum,
@@ -814,6 +814,8 @@ function RecoveryResults({
   conditionsLabel,
   onOpenEvidence,
   headerExtra,
+  compactPillsLevel = 0,
+  onRollbackStage,
 }: {
   turn: TurnEnvelope
   shelters: ShelterRecord[]
@@ -821,6 +823,8 @@ function RecoveryResults({
   conditionsLabel: string
   onOpenEvidence: ResultsPageProps['onOpenEvidence']
   headerExtra?: ReactNode
+  compactPillsLevel?: 0 | 1 | 2
+  onRollbackStage?: () => void
 }) {
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
   const setPage = useWorkspace((s) => s.setPage)
@@ -923,20 +927,26 @@ function RecoveryResults({
   )
   const damagedPillText = useMemo(() => {
     if (!damagedNames.length) return ''
-    if (headerExtra) {
+    if (compactPillsLevel >= 2) {
+      if (damagedNames.length === 1) return `${compactShelterLabel(damagedNames[0], 4)} 停用`
+      return `${damagedNames.length} 处停用`
+    }
+    if (compactPillsLevel === 1 || headerExtra) {
       const shortLead = compactShelterLabel(damagedNames[0], 5)
       return damagedNames.length === 1 ? `${shortLead} 停用` : `${shortLead} 等 ${damagedNames.length} 处停用`
     }
     const lead = compactDamageHeroName(damagedNames[0])
     if (damagedNames.length === 1) return `${lead} 受灾停用`
     return `${lead} 等 ${damagedNames.length} 处受灾停用`
-  }, [damagedNames, headerExtra])
+  }, [compactPillsLevel, damagedNames, headerExtra])
 
   const pillConditionsText = useMemo(
-    () => (headerExtra
-      ? conditionsLabel.replace(/\s*分钟步行\s*·\s*/, '分 · ').replace(/\s*需求$/, '')
-      : conditionsLabel),
-    [conditionsLabel, headerExtra],
+    () => (compactPillsLevel >= 2
+      ? conditionsLabel.replace(/\s*分钟步行\s*·\s*/, '分·').replace(/\s*需求$/, '')
+      : compactPillsLevel === 1 || headerExtra
+        ? conditionsLabel.replace(/\s*分钟步行\s*·\s*/, '分 · ').replace(/\s*需求$/, '')
+        : conditionsLabel),
+    [compactPillsLevel, conditionsLabel, headerExtra],
   )
 
   const totalCost = num(comp.recovered?.total_cost_units)
@@ -1149,16 +1159,30 @@ function RecoveryResults({
           <div className="rp-pill-bar">
             <div className="rp-pills-left">
               {damagedNames.length > 0 && (
-                <span className={`rp-pill tone-damage ${headerExtra ? 'is-compact' : ''}`} title={damagedNames.join('、')}>
+                <span className={`rp-pill tone-damage ${compactPillsLevel >= 1 || headerExtra ? 'is-compact' : ''}`} title={damagedNames.join('、')}>
                   <i aria-hidden="true" />
                   <span className="rp-pill-ellipsis">{damagedPillText}</span>
                 </span>
               )}
-              {budget !== null && <span className="rp-pill num">预算 {budget} 单位</span>}
-              <span className="rp-pill">{pillConditionsText}</span>
+              {budget !== null && (
+                <span className="rp-pill num" title={`预算 ${budget} 单位`}>
+                  {compactPillsLevel >= 2 ? `预算 ${budget}` : `预算 ${budget} 单位`}
+                </span>
+              )}
+              <span className="rp-pill" title={conditionsLabel}>{pillConditionsText}</span>
             </div>
             <div className="rp-pill-bar-right">
               {headerExtra}
+              {onRollbackStage && (
+                <button
+                  type="button"
+                  className="rp-rollback-btn"
+                  onClick={onRollbackStage}
+                  title="撤回灾后恢复阶段结果"
+                >
+                  <Undo2 size={12} aria-hidden="true" /> 撤回本阶段
+                </button>
+              )}
               <button type="button" className="rp-back-btn" onClick={() => setPage('plan')}>
                 <ArrowLeft size={13} /> 返回沙盘
               </button>
@@ -1404,87 +1428,96 @@ function extractProposedSitesFromLayers(layers: ResultLayer[] | undefined): Prop
   ))
 }
 
+const STAGE_ORDER: readonly PlanningStage[] = ['assess', 'damage', 'recover', 'greenfield'] as const
+
+const STAGE_META: Record<PlanningStage, { label: string; toneClass: string }> = {
+  assess: { label: '现状评估', toneClass: 'tone-blue' },
+  damage: { label: '受灾模拟', toneClass: 'tone-damage' },
+  recover: { label: '灾后恢复', toneClass: 'tone-pine' },
+  greenfield: { label: '选址新建', toneClass: 'tone-vperm' },
+}
+
+type StageEntry = {
+  turn: TurnEnvelope
+  idx: number
+}
+
 export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickStartRecovery }: ResultsPageProps) {
   const messages = useWorkspace((s) => s.messages)
+  const sessionId = useWorkspace((s) => s.sessionId)
+  const resultsStage = useWorkspace((s) => s.resultsStage)
+  const setResultsStage = useWorkspace((s) => s.setResultsStage)
+  const rollbackStage = useWorkspace((s) => s.rollbackStage)
   const walkMin = useWorkspace((s) => s.walkMin ?? DEFAULT_WALK_MIN)
   const demandRatio = useWorkspace((s) => s.demandRatio ?? DEFAULT_DEMAND_RATIO)
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
   const setPage = useWorkspace((s) => s.setPage)
   const flyTo = useWorkspace((s) => s.flyTo)
 
-  const { recoveryTurn, recoveryIdx, greenfieldTurn, greenfieldIdx } = useMemo(() => {
-    let rec: TurnEnvelope | null = null
-    let recIdx = -1
-    let gf: TurnEnvelope | null = null
-    let gfIdx = -1
+  const { stageEntries, availableStages, latestStage } = useMemo(() => {
+    const entries: Partial<Record<PlanningStage, StageEntry>> = {}
     for (let i = messages.length - 1; i >= 0; i -= 1) {
       const turn = messages[i].turn
       if (!turn) continue
-      if (recIdx === -1 && isRecoveryTurn(turn)) {
-        rec = turn
-        recIdx = i
+      const stage = turnStage(turn)
+      if (!stage) continue
+      if (stage === 'greenfield' && !turn.greenfield) continue
+      if (!entries[stage]) {
+        entries[stage] = { turn, idx: i }
       }
-      if (gfIdx === -1 && isGreenfieldTurn(turn) && turn.greenfield) {
-        gf = turn
-        gfIdx = i
-      }
-      if (recIdx !== -1 && gfIdx !== -1) break
     }
-    return { recoveryTurn: rec, recoveryIdx: recIdx, greenfieldTurn: gf, greenfieldIdx: gfIdx }
+    const available = STAGE_ORDER.filter((st) => Boolean(entries[st]))
+    let latest: PlanningStage | null = null
+    let maxIdx = -1
+    for (const st of available) {
+      const entry = entries[st]!
+      if (entry.idx > maxIdx) {
+        maxIdx = entry.idx
+        latest = st
+      }
+    }
+    return { stageEntries: entries, availableStages: available, latestStage: latest }
   }, [messages])
 
-  const diagTurn = latestTurn(messages, (t) => isAssessTurn(t) || isStressTurn(t))
+  const activeStage: PlanningStage | null =
+    resultsStage !== 'auto' && stageEntries[resultsStage]
+      ? resultsStage
+      : latestStage
 
-  const [briefingPref, setBriefingPref] = useState<'auto' | 'greenfield' | 'recovery'>('auto')
-  const latestCapstoneKey = `${recoveryTurn?.turn_id ?? ''}|${greenfieldTurn?.turn_id ?? ''}`
-  useEffect(() => {
-    setBriefingPref('auto')
-  }, [latestCapstoneKey])
+  const activeTurn = activeStage ? (stageEntries[activeStage]?.turn ?? null) : null
+  const activeResultId = activeTurn?.result_id ?? null
 
-  const hasBothBriefings = Boolean(recoveryTurn && greenfieldTurn?.greenfield)
-  const defaultBriefing: 'greenfield' | 'recovery' | null = greenfieldIdx > recoveryIdx
-    ? 'greenfield'
-    : recoveryIdx >= 0
-      ? 'recovery'
-      : greenfieldIdx >= 0
-        ? 'greenfield'
-        : null
-
-  const activeBriefing: 'greenfield' | 'recovery' | null =
-    briefingPref === 'greenfield' && greenfieldTurn?.greenfield
-      ? 'greenfield'
-      : briefingPref === 'recovery' && recoveryTurn
-        ? 'recovery'
-        : defaultBriefing
-
-  const activeTurn = activeBriefing === 'greenfield'
-    ? greenfieldTurn
-    : activeBriefing === 'recovery'
-      ? recoveryTurn
-      : diagTurn
+  const activeStageLayersQuery = useQuery({
+    queryKey: ['result-layers', sessionId, activeResultId],
+    queryFn: () => api.resultLayers(sessionId!, activeResultId!),
+    enabled: Boolean(sessionId && activeResultId),
+    retry: false,
+  })
+  const activeStageLayers = activeStageLayersQuery.data?.layers ?? (!sessionId ? layers : undefined)
 
   const parsedCond = parsePromptConditions(activeTurn?.user_text)
-  const effectiveWalk = parsedCond.walkMin ?? (activeBriefing === 'recovery' ? recoveryPlan?.walkMin : undefined) ?? walkMin
-  const effectiveRatio = parsedCond.demandRatio ?? (activeBriefing === 'recovery' ? recoveryPlan?.demandRatio : undefined) ?? demandRatio
+  const effectiveWalk = parsedCond.walkMin ?? (activeStage === 'recover' ? recoveryPlan?.walkMin : undefined) ?? walkMin
+  const effectiveRatio = parsedCond.demandRatio ?? (activeStage === 'recover' ? recoveryPlan?.demandRatio : undefined) ?? demandRatio
   const conditionsLabel = formatConditions(effectiveWalk, effectiveRatio)
 
   const effectiveGreenfield = useMemo<GreenfieldSummary | null>(() => {
-    const gf = greenfieldTurn?.greenfield
+    if (activeStage !== 'greenfield') return null
+    const gf = activeTurn?.greenfield
     if (!gf) return null
-    const layerSites = extractProposedSitesFromLayers(layers)
+    const layerSites = extractProposedSitesFromLayers(activeStageLayers)
     if (layerSites.length > (gf.proposed_sites?.length ?? 0)) {
       return { ...gf, proposed_sites: layerSites }
     }
     return gf
-  }, [greenfieldTurn?.greenfield, layers])
+  }, [activeStage, activeStageLayers, activeTurn?.greenfield])
 
   const greenfieldRegion = useMemo<RegionMetadata>(() => {
     if (region) return region
     return {
-      region_id: greenfieldTurn?.region_id ?? 'shiqi',
+      region_id: activeTurn?.region_id ?? 'shiqi',
       town: '当前区域',
       role: 'primary',
-      data_version: greenfieldTurn?.data_version ?? '',
+      data_version: activeTurn?.data_version ?? '',
       release_status: 'PASS_DEMO',
       data_status: 'DEMO_ONLY',
       demand_nodes: 0,
@@ -1496,7 +1529,7 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
       quality: { real_pilot_accepted: false, verdict: 'DEMO_ONLY', unresolved_shelters: 0, blockers: [] },
       layers: [],
     }
-  }, [greenfieldTurn?.data_version, greenfieldTurn?.region_id, region, shelters.length])
+  }, [activeTurn?.data_version, activeTurn?.region_id, region, shelters.length])
 
   const goPlan = useCallback(() => setPage('plan'), [setPage])
   const locateShelter = useCallback((s: ShelterRecord) => {
@@ -1508,68 +1541,85 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
     flyTo(site.lon, site.lat, site.site_id, 14.8, { pitch: 52, bearing: -18, duration: 950 })
   }, [flyTo, setPage])
 
+  const handleRollbackActiveStage = useCallback(() => {
+    if (!activeStage) return
+    const { survivingTurnIds } = rollbackStage(activeStage)
+    if (sessionId) {
+      void api.rollbackSession(sessionId, survivingTurnIds)
+    }
+  }, [activeStage, rollbackStage, sessionId])
+
   const canQuickStart = region?.enabled !== false ? onQuickStartRecovery : undefined
 
-  const briefingSwitch = hasBothBriefings ? (
-    <div className="rp-briefing-switch" role="tablist" aria-label="切换规划简报">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeBriefing === 'greenfield'}
-        className={activeBriefing === 'greenfield' ? 'is-active tone-cyan' : ''}
-        onClick={() => setBriefingPref('greenfield')}
-      >
-        <i aria-hidden="true" />
-        选址新建简报
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeBriefing === 'recovery'}
-        className={activeBriefing === 'recovery' ? 'is-active tone-pine' : ''}
-        onClick={() => setBriefingPref('recovery')}
-      >
-        <i aria-hidden="true" />
-        灾后恢复简报
-      </button>
+  const briefingSwitch = availableStages.length >= 2 ? (
+    <div
+      className={`rp-briefing-switch ${availableStages.length >= 3 ? 'is-dense' : ''}`}
+      role="tablist"
+      aria-label="切换规划阶段简报"
+    >
+      {availableStages.map((stage) => {
+        const meta = STAGE_META[stage]
+        const isActive = activeStage === stage
+        return (
+          <button
+            key={stage}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            className={isActive ? `is-active ${meta.toneClass}` : ''}
+            onClick={() => setResultsStage(stage)}
+          >
+            <i aria-hidden="true" />
+            {meta.label}
+          </button>
+        )
+      })}
     </div>
   ) : null
+
+  const isRecoveryView = activeStage === 'recover' && Boolean(activeTurn && isRecoveryTurn(activeTurn))
+  const recoveryCompactLevel: 0 | 1 | 2 = availableStages.length >= 3 ? 2 : availableStages.length === 2 ? 1 : 0
 
   return (
     <main className="dx-results rp-briefing" aria-label="方案效果">
       <div className="rp-sheet">
         <div className="rp-bento">
-          {activeBriefing === 'greenfield' && greenfieldTurn && effectiveGreenfield ? (
+          {activeStage === 'greenfield' && activeTurn && effectiveGreenfield ? (
             <GreenfieldPlanDashboard
               region={greenfieldRegion}
-              turn={greenfieldTurn}
+              turn={activeTurn}
               greenfield={effectiveGreenfield}
               conditionsLabel={conditionsLabel}
               onOpenEvidence={(rid) => onOpenEvidence(rid)}
               onGoPlan={goPlan}
               onLocateSite={locateProposedSite}
               headerExtra={briefingSwitch}
+              onRollbackStage={handleRollbackActiveStage}
             />
-          ) : activeBriefing === 'recovery' && recoveryTurn ? (
+          ) : isRecoveryView && activeTurn ? (
             <RecoveryResults
-              turn={recoveryTurn}
+              turn={activeTurn}
               shelters={shelters}
-              layers={layers}
+              layers={activeStageLayers}
               conditionsLabel={conditionsLabel}
               onOpenEvidence={onOpenEvidence}
               headerExtra={briefingSwitch}
+              compactPillsLevel={recoveryCompactLevel}
+              onRollbackStage={handleRollbackActiveStage}
             />
-          ) : diagTurn ? (
+          ) : activeTurn ? (
             <DiagnosticVisualDashboard
-              turn={diagTurn}
-              isStress={isStressTurn(diagTurn)}
+              turn={activeTurn}
+              isStress={activeStage === 'damage'}
               shelters={shelters}
-              layers={layers}
+              layers={activeStageLayers}
               conditionsLabel={conditionsLabel}
               onOpenEvidence={onOpenEvidence}
               onStartRecovery={canQuickStart}
               onGoPlan={goPlan}
               onLocateShelter={locateShelter}
+              headerExtra={briefingSwitch}
+              onRollbackStage={handleRollbackActiveStage}
             />
           ) : region ? (
             <RegionalBaselineDashboard
@@ -1588,7 +1638,7 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
 
         {/* Row 3: Offline Evaluation Glass Strip with Crisp Dual-Track Micro-Bar Visuals */}
         <footer
-          className={`rp-card rp-eval-strip ${activeBriefing === 'recovery' ? 'is-recovery-mode' : 'is-flush-mode'}`}
+          className={`rp-card rp-eval-strip ${isRecoveryView ? 'is-recovery-mode' : 'is-flush-mode'}`}
           aria-label="AI 助手可靠性离线测试"
         >
           <div className="rp-eval-left">
