@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, LoaderCircle, MapPin, Play, Square } from 'lucide-react'
 import { api, ApiError, C_FINAL_STATUSES } from './api/client'
-import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from './api/types'
+import type { AssignmentRow, ProposedShelterSite, RegionMetadata, ShelterRecord, TurnEnvelope } from './api/types'
 import { MapView } from './components/MapView'
 import { PlanPanel } from './components/PlanPanel'
 import { ResultsPage } from './components/ResultsPage'
@@ -12,7 +12,7 @@ import { DemoDirectorBar, useDemoDirector } from './components/DemoDirector'
 import { useWorkspace, type WorkspaceMessage } from './state/workspace'
 import {
   BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt,
-  intFmt, isAssessTurn, isOptimizeOrInterveneTurn, isRecoveryTurn, isStressTurn,
+  intFmt, isAssessTurn, isGreenfieldTurn, isOptimizeOrInterveneTurn, isRecoveryTurn, isStressTurn,
   latestTurn, num, pickCandidates, pickMostLoadedShelter, stripOptionPrefix,
 } from './utils/plan'
 
@@ -85,7 +85,7 @@ function useAnimatedNumber(target: number | null, duration = 620): number | null
     let frame = 0
     const start = performance.now()
     const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / duration)
+      const t = Math.max(0, Math.min(1, (now - start) / duration))
       const eased = 1 - Math.pow(1 - t, 3)
       const val = from + (target - from) * eased
       prevRef.current = val
@@ -451,10 +451,14 @@ export default function App() {
 
   const assessTurn = latestTurn(messages, isAssessTurn)
   const recoveryTurn = latestTurn(messages, isRecoveryTurn)
-  const lastCoreTurn = latestTurn(messages, (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t))
+  const greenfieldTurn = latestTurn(messages, isGreenfieldTurn)
+  const lastCoreTurn = latestTurn(
+    messages,
+    (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t) || isGreenfieldTurn(t),
+  )
   const lastSpatialTurn = latestTurn(
     messages,
-    (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t) || isOptimizeOrInterveneTurn(t),
+    (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t) || isOptimizeOrInterveneTurn(t) || isGreenfieldTurn(t),
   )
 
   const isFollowUpInterveneOnRecovery = Boolean(
@@ -472,8 +476,13 @@ export default function App() {
       || isFollowUpInterveneOnRecovery
     ),
   )
+  const isLatestGreenfield = Boolean(
+    greenfieldTurn
+    && lastSpatialTurn?.turn_id === greenfieldTurn.turn_id,
+  )
   const isLatestIntervene = Boolean(
     !isLatestRecovery
+    && !isLatestGreenfield
     && lastSpatialTurn
     && isOptimizeOrInterveneTurn(lastSpatialTurn),
   )
@@ -490,15 +499,53 @@ export default function App() {
     enabled: Boolean(sessionId && recoveryTurn?.result_id),
     retry: false,
   })
+  const greenfieldLayersQuery = useQuery({
+    queryKey: ['result-layers', sessionId, greenfieldTurn?.result_id],
+    queryFn: () => api.resultLayers(sessionId!, greenfieldTurn!.result_id!),
+    enabled: Boolean(sessionId && greenfieldTurn?.result_id),
+    retry: false,
+  })
 
-  const effectiveLayers = (isLatestRecovery ? recoveryLayersQuery.data?.layers : undefined)
-    ?? resultLayersQuery.data?.layers
+  const effectiveLayers = (
+    isLatestRecovery
+      ? recoveryLayersQuery.data?.layers
+      : isLatestGreenfield
+        ? greenfieldLayersQuery.data?.layers
+        : undefined
+  ) ?? resultLayersQuery.data?.layers
+
+  const resultsLayers = useMemo(() => {
+    const primary = (isLatestGreenfield ? greenfieldLayersQuery.data?.layers : recoveryLayersQuery.data?.layers)
+      ?? recoveryLayersQuery.data?.layers
+      ?? greenfieldLayersQuery.data?.layers
+      ?? resultLayersQuery.data?.layers
+    const secondary = isLatestGreenfield
+      ? recoveryLayersQuery.data?.layers
+      : greenfieldLayersQuery.data?.layers
+    if (!primary?.length) return secondary ?? resultLayersQuery.data?.layers
+    if (!secondary?.length) return primary
+    const seen = new Set(primary.map((l) => l.layer_id))
+    const extra = secondary.filter((l) => !seen.has(l.layer_id))
+    return extra.length ? [...primary, ...extra] : primary
+  }, [greenfieldLayersQuery.data?.layers, isLatestGreenfield, recoveryLayersQuery.data?.layers, resultLayersQuery.data?.layers])
 
   const layerMap = useMemo(() => {
     const m: Record<string, NonNullable<typeof resultLayersQuery.data>['layers'][number]> = {}
     for (const l of effectiveLayers ?? []) m[l.layer_id] = l
     return m
   }, [effectiveLayers])
+
+  const proposedShelters = useMemo<ProposedShelterSite[]>(() => {
+    if (!isLatestGreenfield) return []
+    const proposedLayer = layerMap.proposed_shelters
+    if (Array.isArray(proposedLayer?.sites) && proposedLayer.sites.length > 0) {
+      return proposedLayer.sites
+    }
+    if (Array.isArray(proposedLayer?.rows) && proposedLayer.rows.length > 0) {
+      return proposedLayer.rows as unknown as ProposedShelterSite[]
+    }
+    return greenfieldTurn?.greenfield?.proposed_sites ?? []
+  }, [greenfieldTurn, isLatestGreenfield, layerMap])
 
   const hasThreeState = Boolean(
     layerMap.shelter_utilization_baseline?.rows?.length
@@ -579,6 +626,21 @@ export default function App() {
       }
     }
 
+    if (isLatestGreenfield && greenfieldTurn?.greenfield) {
+      const gf = greenfieldTurn.greenfield
+      return {
+        coverage: num(gf.final_coverage_ratio),
+        served: num(gf.final_served_demand),
+        total: num(gf.total_demand),
+        delta: num(gf.added_served_demand),
+        deltaTone: 'recovery',
+        deltaLabel: '选址新增',
+        deltaSub: `永久 ${gf.permanent_count} · 临时 ${gf.temporary_count}`,
+        stageLabel: '规划后',
+        walkMin,
+      }
+    }
+
     if (isLatestIntervene && lastSpatialTurn) {
       const optServed = num(lastSpatialTurn.metrics?.optimized_served_demand)
       const baseServed = num(lastSpatialTurn.metrics?.served_demand)
@@ -643,7 +705,7 @@ export default function App() {
       stageLabel: '现状',
       walkMin,
     }
-  }, [assessTurn, hasThreeState, isLatestIntervene, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView, walkMin])
+  }, [assessTurn, greenfieldTurn, hasThreeState, isLatestGreenfield, isLatestIntervene, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView, walkMin])
 
   const regionOptions = useMemo(() => {
     const all = localRegions.data?.regions ?? []
@@ -655,7 +717,7 @@ export default function App() {
 
   const online = health.data?.status === 'ok'
   const ready = Boolean(online && sessionId && region?.enabled !== false)
-  const hasResults = Boolean(recoveryTurn)
+  const hasResults = Boolean(recoveryTurn || greenfieldTurn)
 
   const director = useDemoDirector({
     region,
@@ -831,6 +893,7 @@ export default function App() {
             onActiveLayersChange={setActiveLayers}
             resultRows={resultRows}
             expandedShelterIds={expandedShelterIds}
+            proposedShelters={proposedShelters}
           />
         </div>
 
@@ -877,7 +940,7 @@ export default function App() {
           <ResultsPage
             region={region}
             shelters={shelters}
-            layers={(recoveryTurn ? recoveryLayersQuery.data?.layers : undefined) ?? resultLayersQuery.data?.layers}
+            layers={resultsLayers}
             onOpenEvidence={(rid) => {
               setEvidenceResultId(rid)
               setEvidenceOpen(true)

@@ -5,7 +5,8 @@ import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { useWorkspace } from './state/workspace'
 import {
-  buildDiagnoseReliefPrompt, buildRecoveryPrompt, isOptimizeOrInterveneTurn,
+  buildDiagnoseReliefPrompt, buildGreenfieldPrompt, buildRecoveryPrompt,
+  isGreenfieldTurn, isOptimizeOrInterveneTurn,
   parseOptionTier, pickCandidates, stripOptionPrefix,
 } from './utils/plan'
 
@@ -14,12 +15,18 @@ vi.mock('./components/MapView', () => ({
     region,
     shelters,
     expandedShelterIds,
+    proposedShelters,
   }: {
     region: { town: string }
     shelters: Array<{ name: string }>
     expandedShelterIds?: string[]
+    proposedShelters?: Array<{ site_id: string }>
   }) => (
-    <div data-testid="map-view" data-expanded={(expandedShelterIds ?? []).join(',')}>
+    <div
+      data-testid="map-view"
+      data-expanded={(expandedShelterIds ?? []).join(',')}
+      data-proposed={(proposedShelters ?? []).map((s) => s.site_id).join(',')}
+    >
       真实底图与热力图 · {region.town} · {shelters.length} 处场所
     </div>
   ),
@@ -148,6 +155,8 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       walkMin: 15,
       demandRatio: 0.2,
       budgetId: 'high',
+      targetCoverage: 0.90,
+      facilityMode: 'hybrid',
       is3D: true,
       mapCamera: null,
       agentOpen: false,
@@ -173,6 +182,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(screen.getByRole('tab', { name: '现状评估' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '受灾模拟' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: '恢复规划' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '选址新建' })).toBeInTheDocument()
     // Top-right 3 floating KPI glass cards render cleanly with '—' before any run
     expect(screen.getByLabelText('关键规划指标')).toBeInTheDocument()
     expect(screen.getByText('覆盖率')).toBeInTheDocument()
@@ -734,5 +744,184 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(screen.getByText('扩容后 · 15分钟')).toBeInTheDocument()
     expect(screen.getByText('+2,540')).toBeInTheDocument()
     expect(screen.getByText('14,498')).toBeInTheDocument()
+  })
+
+  it('runs greenfield siting from the 选址新建 tab, syncs KPI cards and proposedShelters, and clears them on newer assess', async () => {
+    expect(buildGreenfieldPrompt('石岐街道', 0.90, 'hybrid', 15, 0.2)).toBe(
+      '请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。',
+    )
+    expect(buildGreenfieldPrompt('石岐街道', 0.85, 'permanent', 20, 0.25)).toBe(
+      '请对石岐街道执行新建避难所选址规划，目标覆盖率为85%，建制模式为永久避难所，需求比例为0.25，步行时间为20分钟，在达标前提下尽量节省建设资源。',
+    )
+    expect(isGreenfieldTurn({
+      turn_id: 't-gf',
+      session_id: 's',
+      status: 'SUCCEEDED',
+      task_type: 'greenfield_plan',
+    })).toBe(true)
+    expect(isGreenfieldTurn({
+      turn_id: 't-assess',
+      session_id: 's',
+      status: 'SUCCEEDED',
+      task_type: 'assess',
+    })).toBe(false)
+
+    const proposedSites = [
+      {
+        site_id: 'NEW_PERM_01',
+        name: '莲塘北新建永久避难所',
+        facility_type: 'permanent' as const,
+        lon: 113.381,
+        lat: 22.541,
+        capacity_persons: 5000,
+        served_persons: 4650,
+        utilization: 0.93,
+        cost_units: 5,
+        covered_nodes: 210,
+        catchment_radius_m: 1200,
+        nearest_community: '莲塘社区',
+      },
+      {
+        site_id: 'NEW_TEMP_02',
+        name: '康华路应急临时避难所',
+        facility_type: 'temporary' as const,
+        lon: 113.394,
+        lat: 22.552,
+        capacity_persons: 1800,
+        served_persons: 1620,
+        utilization: 0.90,
+        cost_units: 2,
+        covered_nodes: 86,
+        catchment_radius_m: 1200,
+        nearest_community: '康华社区',
+      },
+    ]
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/c/v1/sessions/session-test/reset' && init?.method === 'POST') {
+        return new Response(JSON.stringify({ session_id: 'session-test', region_id: 'shiqi', data_version: regionMetadata.data_version, data_status: 'DEMO_ONLY' }), { status: 200 })
+      }
+      if (url === '/api/c/v1/sessions/session-test/turns' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { text: string }
+        return new Response(JSON.stringify({
+          turn_id: 't-gf-1',
+          session_id: 'session-test',
+          status: 'SUCCEEDED',
+          task_type: 'greenfield_plan',
+          result_id: 'res-gf-1',
+          user_text: body.text,
+          greenfield: {
+            facility_mode: 'permanent',
+            target_coverage_ratio: 0.85,
+            achieved_target: true,
+            max_reachable_coverage_ratio: 0.97,
+            baseline_served_demand: 64000,
+            final_served_demand: 103600,
+            added_served_demand: 39600,
+            total_demand: 120343,
+            baseline_coverage_ratio: 0.532,
+            final_coverage_ratio: 0.861,
+            weighted_walk_time_min: 11.4,
+            walk_catchment_m: 1600,
+            existing_active_count: 25,
+            existing_served_demand: 64000,
+            existing_total_capacity: 75000,
+            total_new_sites: 5,
+            permanent_count: 4,
+            temporary_count: 1,
+            permanent_unit_capacity: 5000,
+            temporary_unit_capacity: 1800,
+            permanent_unit_cost: 5,
+            temporary_unit_cost: 2,
+            new_total_capacity: 21800,
+            new_served_demand: 19838,
+            new_capacity_utilization: 0.91,
+            total_cost_units: 22,
+            all_permanent_cost_units: 25,
+            cost_saved_units: 3,
+            cost_saved_ratio: 0.12,
+            proposed_sites: proposedSites,
+            pareto_curve: [],
+          },
+        }), { status: 200 })
+      }
+      if (url.startsWith('/api/c/v1/results/res-gf-1/layers')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-gf-1',
+          variant: 'auto',
+          layers: [
+            { layer_id: 'shelter_utilization', variant: 'auto', kind: 'table', rows: [] },
+            { layer_id: 'proposed_shelters', variant: 'auto', kind: 'sites', sites: proposedSites },
+          ],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp()
+
+    fireEvent.click(await screen.findByRole('tab', { name: '选址新建' }))
+    fireEvent.click(screen.getByRole('radio', { name: /85%/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /永久避难所/ }))
+    fireEvent.click(screen.getByRole('radio', { name: /20 分钟/ }))
+    fireEvent.change(screen.getByRole('slider', { name: '需求比例' }), { target: { value: '25' } })
+
+    const runBtn = screen.getByRole('button', { name: '一键规划新建选址' })
+    await waitFor(() => expect(runBtn).not.toBeDisabled())
+    fireEvent.click(runBtn)
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      '/api/c/v1/sessions/session-test/turns',
+      expect.objectContaining({
+        method: 'POST',
+        body: expect.stringContaining('请对石岐街道执行新建避难所选址规划，目标覆盖率为85%，建制模式为永久避难所，需求比例为0.25，步行时间为20分钟，在达标前提下尽量节省建设资源。'),
+      }),
+    ))
+
+    expect(await screen.findByText('53.2% → 86.1%')).toBeInTheDocument()
+    expect(screen.getByText('选址新增')).toBeInTheDocument()
+    expect(screen.getByText('永久 4 · 临时 1')).toBeInTheDocument()
+    expect(screen.getByText('规划后 · 20分钟')).toBeInTheDocument()
+    expect(await screen.findByText('+39,600', undefined, { timeout: 2500 })).toBeInTheDocument()
+    expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed', 'NEW_PERM_01,NEW_TEMP_02')
+    expect(screen.getByRole('button', { name: /查看效果/ })).toBeInTheDocument()
+    // Top bar ② 效果 tab gains green dot when greenfieldTurn exists
+    expect(screen.getByRole('tab', { name: '② 效果' }).querySelector('.dx-tab-dot')).not.toBeNull()
+
+    // Non-spatial explain_result preserves proposedShelters on MapView
+    useWorkspace.getState().addMessage({
+      id: 't-explain-gf',
+      role: 'assistant',
+      text: '',
+      createdAt: '2026-12-05T00:02:00Z',
+      turn: {
+        turn_id: 't-explain-gf',
+        session_id: 'session-test',
+        status: 'SUCCEEDED',
+        task_type: 'explain_result',
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed', 'NEW_PERM_01,NEW_TEMP_02'))
+
+    // A newer spatial assess turn clears proposedShelters cleanly
+    useWorkspace.getState().addMessage({
+      id: 't-assess-after-gf',
+      role: 'assistant',
+      text: '',
+      createdAt: '2026-12-05T00:03:00Z',
+      turn: {
+        turn_id: 't-assess-after-gf',
+        session_id: 'session-test',
+        status: 'SUCCEEDED',
+        task_type: 'assess',
+        metrics: { served_demand: 11958, total_demand: 120343, coverage_ratio: 0.099 },
+      },
+    })
+    await waitFor(() => expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed', ''))
   })
 })
