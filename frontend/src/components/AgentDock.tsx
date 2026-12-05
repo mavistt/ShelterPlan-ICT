@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { QueryClientContext } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -12,7 +12,6 @@ import {
   MapPin,
   Minus,
   RotateCcw,
-  Sparkles,
   Square,
   X,
 } from 'lucide-react'
@@ -285,9 +284,73 @@ function ThinkingIndicator({ startedAt, prompt }: { startedAt: number; prompt?: 
   )
 }
 
+function humanizeSemanticSummary(text: string): string {
+  return text.replace(/(需求(?:比例|率)?\s*(?:为|是)?\s*)(0\.\d+)/g, (_m, prefix: string, dec: string) => {
+    const val = Number(dec)
+    if (!Number.isFinite(val) || val <= 0 || val > 1) return _m
+    const pct = Math.round(val * 1000) / 10
+    return `${prefix}${Number.isInteger(pct) ? pct : pct.toFixed(1)}%`
+  })
+}
+
+/** Canonical ShelterPlan architectural reticle emblem shared 1:1 with TopBar and favicon.svg. */
+function ShelterPlanAgentMark({
+  size,
+  busy = false,
+  offline = false,
+}: {
+  size: number
+  busy?: boolean
+  offline?: boolean
+}) {
+  const gradId = useId()
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 28 28"
+      fill="none"
+      className="ad-brand-svg"
+      data-brand-mark="shelterplan-reticle"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="14" y1="0" x2="14" y2="28" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor={offline ? '#64748B' : '#1E293B'} />
+          <stop offset="100%" stopColor={offline ? '#475569' : '#0F172A'} />
+        </linearGradient>
+      </defs>
+      <rect width="28" height="28" rx="7.5" fill={`url(#${gradId})`} />
+      <rect x="0.5" y="0.5" width="27" height="27" rx="7" stroke="#FFFFFF" strokeOpacity="0.14" strokeWidth="1" />
+      <path d="M14 6.5V21.5M6.5 14H21.5" stroke="#FFFFFF" strokeWidth="1.4" strokeOpacity="0.38" strokeLinecap="round" />
+      <circle cx="14" cy="14" r="3.4" fill="#FFFFFF" />
+      {busy && (
+        <circle
+          className="ad-beacon-pulse"
+          cx="19.6"
+          cy="8.4"
+          r="3.5"
+          stroke="#2F6BFF"
+          strokeWidth="1.25"
+          fill="none"
+        />
+      )}
+      <circle
+        cx="19.6"
+        cy="8.4"
+        r="2.35"
+        fill={offline ? '#94A3B8' : '#2F6BFF'}
+        stroke="#111827"
+        strokeWidth="0.9"
+      />
+    </svg>
+  )
+}
+
 function SemanticParseBlock({ info }: { info: SemanticParseInfo }) {
   const modeLabel = SEMANTIC_MODE_LABELS[info.mode] ?? info.mode
   const argChips = formatSemanticArgs(info.arguments ?? {})
+  const summaryText = info.summary_zh ? humanizeSemanticSummary(info.summary_zh) : ''
   return (
     <div className="ad-semantic-box">
       <div className="ad-semantic-head">
@@ -298,7 +361,7 @@ function SemanticParseBlock({ info }: { info: SemanticParseInfo }) {
       </div>
       <div className="ad-semantic-tool">
         <code>{info.tool_name}</code>
-        {info.summary_zh && <span>{info.summary_zh}</span>}
+        {summaryText && <span>{summaryText}</span>}
       </div>
       {argChips.length > 0 && (
         <div className="ad-semantic-args">
@@ -1387,25 +1450,26 @@ export function AgentDock({
           aria-expanded={false}
           onClick={openDock}
         >
-          <span className="ad-launcher-orb" aria-hidden="true">
-            <span className="ad-orb-aura" />
-            <span className="ad-orb-icon">
-              {isBusy ? <LoaderCircle size={15} className="spin" /> : <Sparkles size={15} />}
-            </span>
-            {(hasUnread || !ready) && (
-              <span className={`ad-status-dot ${!ready ? 'is-off' : 'is-unread'}`} />
-            )}
+          <span className="ad-launcher-mark" aria-hidden="true">
+            <ShelterPlanAgentMark size={30} busy={isBusy} offline={!ready} />
+            {hasUnread && ready && <span className="ad-status-dot is-unread" />}
           </span>
           <span className="ad-launcher-copy">
             <strong>ShelterPlan 智能体</strong>
             <small className={isBusy || hasUnread ? 'is-accent' : ''}>
-              {isBusy
-                ? '正在求解计算…'
-                : hasUnread
-                  ? '有新分析结果'
-                  : ready
-                    ? 'AI 推演 · 结果溯源'
-                    : '等待服务连接'}
+              <i
+                className={`ad-launcher-dot ${!ready ? 'is-off' : isBusy || hasUnread ? 'is-active' : 'is-ready'}`}
+                aria-hidden="true"
+              />
+              <span>
+                {isBusy
+                  ? '正在求解计算…'
+                  : hasUnread
+                    ? '有新分析结果'
+                    : ready
+                      ? 'AI 推演 · 结果溯源'
+                      : '等待服务连接'}
+              </span>
             </small>
           </span>
           <kbd className="ad-kbd" aria-hidden="true">⌘K</kbd>
@@ -1415,10 +1479,7 @@ export function AgentDock({
           <header className="ad-head">
             <div className="ad-head-brand">
               <span className="ad-head-mark" aria-hidden="true">
-                <span className="ad-orb-aura" />
-                <span className="ad-orb-icon">
-                  {isBusy ? <LoaderCircle size={13} className="spin" /> : <Sparkles size={13} />}
-                </span>
+                <ShelterPlanAgentMark size={26} busy={isBusy} offline={!ready} />
               </span>
               <div className="ad-head-copy">
                 <strong>ShelterPlan 智能体</strong>
@@ -1471,7 +1532,7 @@ export function AgentDock({
             {messages.length === 0 ? (
               <div className="ad-empty">
                 <div className="ad-empty-mark" aria-hidden="true">
-                  <Sparkles size={18} />
+                  <ShelterPlanAgentMark size={38} offline={!ready} />
                 </div>
                 <h3>规划问答与结果解读</h3>
                 <p>

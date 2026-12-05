@@ -666,7 +666,7 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
         mode: 'llm_tool_call',
         tool_name: 'plan_new_shelters',
         arguments: { target_coverage_ratio: 0.9, facility_mode: 'hybrid', max_walk_time_min: 15 },
-        summary_zh: '按90%覆盖目标生成临时+永久混合选址',
+        summary_zh: '选址新建规划 · 目标覆盖 90% · 建制 智能混合 · 步行 15 分钟 · 需求比例 0.2',
       },
       greenfield: {
         facility_mode: 'hybrid',
@@ -759,12 +759,14 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(dialog.textContent).toContain('省 28%')
     expect(dialog.textContent).toContain('查看选址简报')
 
-    // Expanding tool-step drawer exposes semantic tool-call decomposition trace
+    // Expanding tool-step drawer exposes semantic tool-call decomposition trace with humanized demand ratio
     const toolChip = screen.getByRole('button', { name: /调用 新建选址规划 · 920ms/ })
     fireEvent.click(toolChip)
     expect(screen.getByText('语义拆解 → 工具调用')).toBeInTheDocument()
     expect(screen.getByText('plan_new_shelters')).toBeInTheDocument()
     expect(screen.getByText('模型原生工具调用')).toBeInTheDocument()
+    expect(dialog.textContent).toContain('需求比例 20%')
+    expect(dialog.textContent).not.toContain('需求比例 0.2')
 
     // Clicking virtual permanent shelter chip flies directly to its coordinates & site_id
     fireEvent.click(screen.getByRole('button', { name: '定位到 烟墩社区·拟建永久所01' }))
@@ -794,5 +796,33 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(expSummary.headline).not.toContain('已服务 11,958 人')
     expect(expSummary.bullets.join('\n')).not.toContain('预算 未设置')
     expect(expSummary.bullets.join('\n')).not.toContain('停用场所 0 个')
+  })
+
+  it('uses canonical ShelterPlan architectural reticle emblem with zero spinning orb across launcher, header, and empty state', () => {
+    const onRun = vi.fn().mockResolvedValue(null)
+    useWorkspace.setState({ agentOpen: false, messages: [] })
+    const { container } = render(
+      <AgentDock
+        region={region}
+        shelters={shelters}
+        ready
+        submitting={false}
+        localError={null}
+        onRun={onRun}
+      />,
+    )
+
+    // Collapsed launcher renders 30x30 canonical reticle mark and zero legacy spinning orb
+    const collapsedMarks = container.querySelectorAll('svg[data-brand-mark="shelterplan-reticle"]')
+    expect(collapsedMarks).toHaveLength(1)
+    expect(collapsedMarks[0].getAttribute('width')).toBe('30')
+    expect(container.querySelector('.ad-orb-aura')).toBeNull()
+
+    // Open dock -> renders 26x26 header mark + 38x38 empty-state mark, zero legacy spinning orb
+    fireEvent.click(screen.getByRole('button', { name: '打开 ShelterPlan 智能体' }))
+    const openMarks = container.querySelectorAll('svg[data-brand-mark="shelterplan-reticle"]')
+    expect(openMarks).toHaveLength(2)
+    expect(Array.from(openMarks).map((el) => el.getAttribute('width'))).toEqual(['26', '38'])
+    expect(container.querySelector('.ad-orb-aura')).toBeNull()
   })
 })
