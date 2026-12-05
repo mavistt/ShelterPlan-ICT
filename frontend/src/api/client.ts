@@ -52,6 +52,16 @@ export const api = {
   }),
   getSession: (sessionId: string) => request<SessionEnvelope>(`${C_BASE}/v1/sessions/${encodeURIComponent(sessionId)}`),
   resetSession: (sessionId: string) => request<SessionEnvelope>(`${C_BASE}/v1/sessions/${encodeURIComponent(sessionId)}/reset`, { method: 'POST' }),
+  rollbackSession: async (sessionId: string, keepTurnIds: string[]): Promise<void> => {
+    try {
+      await request<SessionEnvelope>(`${C_BASE}/v1/sessions/${encodeURIComponent(sessionId)}/rollback`, {
+        method: 'POST',
+        body: JSON.stringify({ keep_turn_ids: keepTurnIds }),
+      })
+    } catch {
+      // Never block local UI rollback if backend session sync fails transiently.
+    }
+  },
   submitTurn: (sessionId: string, text: string, clientTurnId: string) => request<TurnEnvelope>(
     `${C_BASE}/v1/sessions/${encodeURIComponent(sessionId)}/turns`,
     { method: 'POST', body: JSON.stringify({ text, client_turn_id: clientTurnId }) },

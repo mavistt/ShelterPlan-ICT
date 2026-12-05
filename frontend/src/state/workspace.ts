@@ -13,8 +13,32 @@ export type WorkspaceMessage = {
 
 export type AppPage = 'plan' | 'results'
 export type PlanTab = 'assess' | 'damage' | 'recover' | 'greenfield'
+export type PlanningStage = 'assess' | 'damage' | 'recover' | 'greenfield'
 export type BudgetId = 'low' | 'mid' | 'high' | 'max'
 export type WalkMin = 10 | 15 | 20 | 30
+
+export function turnStage(turn?: TurnEnvelope | null): PlanningStage | null {
+  if (!turn || turn.status !== 'SUCCEEDED') return null
+  if (turn.task_type === 'greenfield_plan') return 'greenfield'
+  if (
+    turn.task_type === 'disaster_recovery'
+    || Boolean(turn.composite?.comparison)
+    || turn.task_type === 'optimize'
+    || turn.task_type === 'optimize_budget'
+    || (
+      turn.task_type === 'diagnose_intervene'
+      && typeof turn.metrics?.optimized_served_demand === 'number'
+      && Number.isFinite(turn.metrics.optimized_served_demand)
+    )
+  ) {
+    return 'recover'
+  }
+  if (turn.task_type === 'stress_test' || turn.intent === 'stress_test') return 'damage'
+  if (turn.task_type === 'assess' || turn.intent === 'assess' || turn.task_type === 'diagnose_intervene') {
+    return 'assess'
+  }
+  return null
+}
 
 export const WALK_MIN_OPTIONS: readonly WalkMin[] = [10, 15, 20, 30] as const
 export const DEFAULT_WALK_MIN: WalkMin = 15
@@ -66,6 +90,25 @@ export type MapCameraTarget = {
   seq: number
 }
 
+export type StageSnapshot = {
+  id: string
+  label: string
+  stage: PlanningStage | null
+  messages: WorkspaceMessage[]
+  activeTurnId: string | null
+  activeStatus: CStatus | null
+  activeResultId: string | null
+  planTab: PlanTab
+  resultsStage: 'auto' | PlanningStage
+  stressedShelterIds: string[]
+  recoveryPlan: RecoveryPlan | null
+  walkMin: number
+  demandRatio: number
+  budgetId: BudgetId
+  targetCoverage: number
+  facilityMode: FacilityMode
+}
+
 export type WorkspaceState = {
   regionId: string
   sessionId: string | null
@@ -82,6 +125,8 @@ export type WorkspaceState = {
   targetCoverage: number
   facilityMode: FacilityMode
   planTab: PlanTab
+  resultsStage: 'auto' | PlanningStage
+  historyStack: StageSnapshot[]
   // Round 3 3D camera & floating Agent Dock state
   is3D: boolean
   mapCamera: MapCameraTarget | null
@@ -116,6 +161,11 @@ export type WorkspaceState = {
   setTargetCoverage: (targetCoverage: number) => void
   setFacilityMode: (facilityMode: FacilityMode) => void
   setPlanTab: (planTab: PlanTab) => void
+  setResultsStage: (stage: 'auto' | PlanningStage) => void
+  pushStageSnapshot: (label: string, stage?: PlanningStage | null) => string
+  discardStageSnapshot: (snapshotId: string) => void
+  undoLastStage: () => { restoredLabel: string; survivingTurnIds: string[] } | null
+  rollbackStage: (stage: PlanningStage) => { removedCount: number; survivingTurnIds: string[] }
   setIs3D: (is3D: boolean) => void
   toggleIs3D: () => void
   toggle3D: () => void
@@ -150,7 +200,31 @@ const initialRegion = typeof window !== 'undefined' ? sessionStorage.getItem('sp
 const initialIntro = typeof window !== 'undefined' ? sessionStorage.getItem('sp-intro-dismissed') !== '1' : true
 const initialTianditu = typeof window !== 'undefined' ? localStorage.getItem('sp-tianditu-token') ?? '' : ''
 
-export const useWorkspace = create<WorkspaceState>((set) => ({
+const MAX_HISTORY_SNAPSHOTS = 15
+
+function extractSurvivingTurnIds(messages: WorkspaceMessage[]): string[] {
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const m of messages) {
+    const tid = m.turn?.turn_id
+    if (tid && !seen.has(tid)) {
+      seen.add(tid)
+      ids.push(tid)
+    }
+  }
+  return ids
+}
+
+function cloneRecoveryPlan(plan: RecoveryPlan | null): RecoveryPlan | null {
+  if (!plan) return null
+  return {
+    ...plan,
+    damagedIds: [...plan.damagedIds],
+    candidates: plan.candidates.map((c) => ({ ...c })),
+  }
+}
+
+export const useWorkspace = create<WorkspaceState>((set, get) => ({
   regionId: initialRegion,
   sessionId: null,
   sessionBusy: false,
@@ -165,6 +239,8 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   targetCoverage: DEFAULT_TARGET_COVERAGE,
   facilityMode: DEFAULT_FACILITY_MODE,
   planTab: 'assess',
+  resultsStage: 'auto',
+  historyStack: [],
   is3D: true,
   mapCamera: null,
   agentOpen: false,
@@ -199,6 +275,8 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
       candidatesExpanded: false,
       page: 'plan',
       planTab: 'assess',
+      resultsStage: 'auto',
+      historyStack: [],
     })
   },
   setSession: (sessionId) => set({ sessionId, sessionError: null }),
@@ -214,21 +292,33 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
       activeTurnId: lastTurn?.turn?.turn_id ?? null,
       activeStatus: lastTurn?.turn?.status ?? null,
       activeResultId: lastSucceeded?.turn?.result_id ?? null,
+      resultsStage: 'auto',
+      historyStack: [],
     })
   },
   addMessage: (message) => set((state) => ({ messages: [...state.messages, message] })),
   updateTurn: (turn) => set((state) => {
     const keepResult = turn.task_type === 'explain_result' || turn.intent === 'explain_result'
+    const succeededSpatial = !keepResult && turn.status === 'SUCCEEDED'
     return {
       messages: state.messages.map((message) => message.id === turn.turn_id ? { ...message, turn } : message),
       activeStatus: turn.status,
-      activeResultId: !keepResult && turn.status === 'SUCCEEDED'
+      activeResultId: succeededSpatial
         ? turn.result_id ?? state.activeResultId
         : state.activeResultId,
+      resultsStage: succeededSpatial ? 'auto' : state.resultsStage,
     }
   }),
   setActive: (activeTurnId, activeStatus) => set({ activeTurnId, activeStatus }),
-  clearSessionMessages: () => set({ messages: [], activeTurnId: null, activeStatus: null, activeResultId: null, recoveryPlan: null }),
+  clearSessionMessages: () => set({
+    messages: [],
+    activeTurnId: null,
+    activeStatus: null,
+    activeResultId: null,
+    recoveryPlan: null,
+    resultsStage: 'auto',
+    historyStack: [],
+  }),
   setWalkMin: (walkMin) => set({ walkMin }),
   setDemandRatio: (demandRatio) => set({
     demandRatio: Math.round(Math.min(0.4, Math.max(0.1, demandRatio)) * 100) / 100,
@@ -239,6 +329,143 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   }),
   setFacilityMode: (facilityMode) => set({ facilityMode }),
   setPlanTab: (planTab) => set({ planTab }),
+  setResultsStage: (resultsStage) => set({ resultsStage }),
+  pushStageSnapshot: (label, stage = null) => {
+    const state = get()
+    const id = `snap-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    const snapshot: StageSnapshot = {
+      id,
+      label,
+      stage,
+      messages: [...state.messages],
+      activeTurnId: state.activeTurnId,
+      activeStatus: state.activeStatus,
+      activeResultId: state.activeResultId,
+      planTab: state.planTab,
+      resultsStage: state.resultsStage,
+      stressedShelterIds: [...state.stressedShelterIds],
+      recoveryPlan: cloneRecoveryPlan(state.recoveryPlan),
+      walkMin: state.walkMin,
+      demandRatio: state.demandRatio,
+      budgetId: state.budgetId,
+      targetCoverage: state.targetCoverage,
+      facilityMode: state.facilityMode,
+    }
+    set({
+      historyStack: [...state.historyStack, snapshot].slice(-MAX_HISTORY_SNAPSHOTS),
+    })
+    return id
+  },
+  discardStageSnapshot: (snapshotId) => set((state) => ({
+    historyStack: state.historyStack.filter((s) => s.id !== snapshotId),
+  })),
+  undoLastStage: () => {
+    const state = get()
+    if (!state.historyStack.length) return null
+    const top = state.historyStack[state.historyStack.length - 1]
+    const rest = state.historyStack.slice(0, -1)
+    set({
+      messages: [...top.messages],
+      activeTurnId: top.activeTurnId,
+      activeStatus: top.activeStatus,
+      activeResultId: top.activeResultId,
+      planTab: top.planTab,
+      resultsStage: top.resultsStage,
+      stressedShelterIds: [...top.stressedShelterIds],
+      recoveryPlan: cloneRecoveryPlan(top.recoveryPlan),
+      walkMin: top.walkMin,
+      demandRatio: top.demandRatio,
+      budgetId: top.budgetId,
+      targetCoverage: top.targetCoverage,
+      facilityMode: top.facilityMode,
+      selectedShelterId: null,
+      historyStack: rest,
+    })
+    return {
+      restoredLabel: top.label,
+      survivingTurnIds: extractSurvivingTurnIds(top.messages),
+    }
+  },
+  rollbackStage: (stage) => {
+    const state = get()
+    const removedTurnIds = new Set<string>()
+    const removedMsgIds = new Set<string>()
+    let lastNonExplainRemoved = false
+
+    for (let i = 0; i < state.messages.length; i += 1) {
+      const msg = state.messages[i]
+      if (!msg.turn) continue
+      const t = msg.turn
+      const isExplain = t.task_type === 'explain_result' || t.intent === 'explain_result'
+      let shouldRemove = false
+
+      if (isExplain) {
+        shouldRemove = lastNonExplainRemoved
+      } else {
+        const st = turnStage(t)
+        if (st === stage) {
+          shouldRemove = true
+        } else if (
+          stage === 'damage'
+          && st === 'recover'
+          && (
+            t.task_type === 'disaster_recovery'
+            || Boolean(t.composite?.comparison)
+            || /停用场所/.test(t.user_text ?? '')
+          )
+        ) {
+          shouldRemove = true
+        }
+        lastNonExplainRemoved = shouldRemove
+      }
+
+      if (shouldRemove) {
+        removedTurnIds.add(t.turn_id)
+        removedMsgIds.add(msg.id)
+        removedMsgIds.add(`${t.turn_id}-user`)
+        const prev = state.messages[i - 1]
+        if (prev && prev.role === 'user' && !prev.turn) {
+          removedMsgIds.add(prev.id)
+        }
+      }
+    }
+
+    const survivingMessages = state.messages.filter((m) => !removedMsgIds.has(m.id))
+    const survivingTurnIds = extractSurvivingTurnIds(survivingMessages)
+    const lastSpatialMsg = [...survivingMessages].reverse().find((m) => turnStage(m.turn) !== null)
+    const lastTurnMsg = [...survivingMessages].reverse().find((m) => Boolean(m.turn))
+    const lastSpatialStage = turnStage(lastSpatialMsg?.turn)
+
+    const nextPlanTab: PlanTab = state.planTab === stage && lastSpatialStage
+      ? lastSpatialStage
+      : state.planTab
+
+    // Prune undo snapshots that still contain removed turns or duplicate the new surviving state.
+    const survivingKey = survivingTurnIds.join(',')
+    const prunedStack = state.historyStack.filter((snap) => {
+      const snapIds = extractSurvivingTurnIds(snap.messages)
+      if (snapIds.some((id) => removedTurnIds.has(id))) return false
+      return snapIds.join(',') !== survivingKey
+    })
+
+    set({
+      messages: survivingMessages,
+      activeTurnId: lastTurnMsg?.turn?.turn_id ?? null,
+      activeStatus: lastTurnMsg?.turn?.status ?? null,
+      activeResultId: lastSpatialMsg?.turn?.result_id ?? null,
+      resultsStage: 'auto',
+      selectedShelterId: null,
+      planTab: nextPlanTab,
+      stressedShelterIds: stage === 'damage' ? [] : state.stressedShelterIds,
+      recoveryPlan: stage === 'damage' || stage === 'recover' ? null : state.recoveryPlan,
+      historyStack: prunedStack,
+    })
+
+    return {
+      removedCount: removedTurnIds.size,
+      survivingTurnIds,
+    }
+  },
   setIs3D: (is3D) => set({ is3D }),
   toggleIs3D: () => set((state) => ({ is3D: !state.is3D })),
   toggle3D: () => set((state) => ({ is3D: !state.is3D })),

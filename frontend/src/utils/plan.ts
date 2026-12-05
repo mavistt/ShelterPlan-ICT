@@ -315,7 +315,7 @@ export function buildAssessPrompt(
   walkMin: number = DEFAULT_WALK_MIN,
   demandRatio: number = DEFAULT_DEMAND_RATIO,
 ): string {
-  return `评估${town}当前避难服务覆盖情况，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟。`
+  return `评估${town}当前避难服务覆盖情况（全部现状场所正常开放），需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟。`
 }
 
 export function buildStressPrompt(
