@@ -13,8 +13,10 @@ import {
   Minus,
   RotateCcw,
   Square,
+  Undo2,
   X,
 } from 'lucide-react'
+import { api } from '../api/client'
 import type {
   AssignmentRow,
   GreenfieldSummary,
@@ -25,7 +27,7 @@ import type {
   ShelterRecord,
   TurnEnvelope,
 } from '../api/types'
-import { useWorkspace, type WorkspaceMessage } from '../state/workspace'
+import { turnStage, useWorkspace, type PlanningStage, type WorkspaceMessage } from '../state/workspace'
 import { resolveNaturalLanguageCommand } from '../utils/nlIntent'
 import {
   buildExecutiveSummary,
@@ -43,7 +45,7 @@ export type AgentDockProps = {
   submitting: boolean
   demoRunning?: boolean
   localError: string | null
-  onRun: (prompt: string, options?: { fresh?: boolean; displayText?: string }) => Promise<TurnEnvelope | null>
+  onRun: (prompt: string, options?: { fresh?: boolean; displayText?: string; snapshotId?: string }) => Promise<TurnEnvelope | null>
   onCancel?: () => void
   onResetSession?: () => void
   onOpenEvidence?: (resultId?: string) => void
@@ -103,6 +105,13 @@ const STAGE_LABELS: Record<string, string> = {
   recovery: '恢复优化',
   compare: '三态对比',
   verify: '约束核验',
+}
+
+const PLANNING_STAGE_ZH: Record<PlanningStage, string> = {
+  assess: '现状评估',
+  damage: '受灾模拟',
+  recover: '恢复规划',
+  greenfield: '选址新建',
 }
 
 const intFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
@@ -728,7 +737,7 @@ function AssistantBubble({
   onShowOnMap: (shelters: ShelterRecord[]) => void
   onFocusShelter: (shelter: ShelterRecord) => void
   onFocusProposedSite: (site: ProposedShelterSite) => void
-  onOpenResults: () => void
+  onOpenResults: (stage: PlanningStage | 'auto') => void
   onOpenEvidence?: (resultId?: string) => void
 }) {
   const turn = message.turn
@@ -816,6 +825,9 @@ function AssistantBubble({
       .slice(0, 4)
   }, [greenfield])
 
+  const effectiveTurn = turn.task_type === 'explain_result' && prevSubstantiveTurn ? prevSubstantiveTurn : turn
+  const effectiveStage = turnStage(effectiveTurn)
+
   const showMapAction = status === 'SUCCEEDED' && (
     relatedShelters.length > 0
     || Boolean(greenfield)
@@ -888,7 +900,7 @@ function AssistantBubble({
                     <button
                       type="button"
                       className="ad-map-btn results greenfield"
-                      onClick={onOpenResults}
+                      onClick={() => onOpenResults('greenfield')}
                     >
                       <span>查看选址简报</span>
                       <ArrowRight size={12} />
@@ -930,7 +942,7 @@ function AssistantBubble({
                       <button
                         type="button"
                         className="ad-map-btn results"
-                        onClick={onOpenResults}
+                        onClick={() => onOpenResults('recover')}
                       >
                         <span>查看效果简报</span>
                         <ArrowRight size={12} />
@@ -968,16 +980,34 @@ function AssistantBubble({
                 </div>
               ) : (
                 <div className={`ad-map-actions ${recoveryComp && actionTargets.some((t) => t.tierLabel) ? 'is-multi' : ''}`}>
-                  {recoveryComp && (
+                  {recoveryComp || effectiveStage === 'recover' ? (
                     <button
                       type="button"
                       className="ad-map-btn results"
-                      onClick={onOpenResults}
+                      onClick={() => onOpenResults('recover')}
                     >
                       <span>查看效果简报</span>
                       <ArrowRight size={12} />
                     </button>
-                  )}
+                  ) : effectiveStage === 'assess' ? (
+                    <button
+                      type="button"
+                      className="ad-map-btn results assess"
+                      onClick={() => onOpenResults('assess')}
+                    >
+                      <span>查看评估效果</span>
+                      <ArrowRight size={12} />
+                    </button>
+                  ) : effectiveStage === 'damage' ? (
+                    <button
+                      type="button"
+                      className="ad-map-btn results damage"
+                      onClick={() => onOpenResults('damage')}
+                    >
+                      <span>查看受灾效果</span>
+                      <ArrowRight size={12} />
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     className="ad-map-btn primary"
@@ -1045,6 +1075,11 @@ export function AgentDock({
   const setTargetCoverage = useWorkspace((s) => s.setTargetCoverage)
   const setFacilityMode = useWorkspace((s) => s.setFacilityMode)
   const setPlanTab = useWorkspace((s) => s.setPlanTab)
+  const setResultsStage = useWorkspace((s) => s.setResultsStage)
+  const pushStageSnapshot = useWorkspace((s) => s.pushStageSnapshot)
+  const undoLastStage = useWorkspace((s) => s.undoLastStage)
+  const rollbackStage = useWorkspace((s) => s.rollbackStage)
+  const setSelectedShelterId = useWorkspace((s) => s.setSelectedShelterId)
   const setStressedShelterIds = useWorkspace((s) => s.setStressedShelterIds)
   const setRecoveryPlan = useWorkspace((s) => s.setRecoveryPlan)
   const flyTo = useWorkspace((s) => s.flyTo)
@@ -1054,6 +1089,7 @@ export function AgentDock({
   const [draft, setDraft] = useState('')
   const [hasUnread, setHasUnread] = useState(false)
   const [dismissedError, setDismissedError] = useState<string | null>(null)
+  const [rollbackNotice, setRollbackNotice] = useState<string | null>(null)
   const [scrollEdge, setScrollEdge] = useState({ top: false, bottom: false })
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -1186,6 +1222,13 @@ export function AgentDock({
     if (localError !== dismissedError) setDismissedError(null)
   }, [localError, dismissedError])
 
+  // Auto-dismiss transient rollback confirmation notice
+  useEffect(() => {
+    if (!rollbackNotice) return undefined
+    const timer = window.setTimeout(() => setRollbackNotice(null), 4800)
+    return () => window.clearTimeout(timer)
+  }, [rollbackNotice])
+
   const followUpChips = useMemo<Array<{ label: string; prompt: string; featured: boolean; nlRoute?: boolean }>>(() => {
     const justExplained = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'explain_result'
     const justDiagnosed = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'diagnose_intervene'
@@ -1258,6 +1301,7 @@ export function AgentDock({
     const text = (promptText ?? draft).trim()
     if (!text || inputDisabled) return
     if (!promptText) setDraft('')
+    setRollbackNotice(null)
 
     if (opts?.passthrough) {
       void onRun(text)
@@ -1279,7 +1323,45 @@ export function AgentDock({
       lastRecoveryBudget: lastSpatialContext.lastRecoveryBudget,
     })
 
+    const capturePreSnapshot = () => {
+      const ws = useWorkspace.getState()
+      const prevSpatial = [...ws.messages].reverse().find((m) => turnStage(m.turn) !== null)?.turn
+      const prevStage = turnStage(prevSpatial)
+      const prevLabel = prevStage ? PLANNING_STAGE_ZH[prevStage] : '初始沙盘'
+      return pushStageSnapshot(prevLabel, prevStage)
+    }
+
+    if (cmd.kind === 'undo_step') {
+      const res = undoLastStage()
+      if (res) {
+        if (sessionId) void api.rollbackSession(sessionId, res.survivingTurnIds)
+        setRollbackNotice(`已回退至「${res.restoredLabel}」状态`)
+      } else {
+        setRollbackNotice('当前已处于初始状态，暂无可回退的上一步。')
+      }
+      return
+    }
+
+    if (cmd.kind === 'rollback_stage') {
+      const res = rollbackStage(cmd.stage)
+      const label = PLANNING_STAGE_ZH[cmd.stage]
+      if (res.removedCount > 0) {
+        if (sessionId) void api.rollbackSession(sessionId, res.survivingTurnIds)
+        setRollbackNotice(`已撤回「${label}」规划结果，沙盘与效果页已同步更新。`)
+      } else {
+        setRollbackNotice(`当前会话中暂无可撤回的「${label}」结果。`)
+      }
+      return
+    }
+
+    if (cmd.kind === 'reset_all') {
+      onResetSession?.()
+      setRollbackNotice('已重置全部规划，回到初始沙盘状态。')
+      return
+    }
+
     if (cmd.kind === 'greenfield') {
+      const snapshotId = capturePreSnapshot()
       setPage('plan')
       setPlanTab('greenfield')
       setTargetCoverage(cmd.targetCoverage)
@@ -1287,22 +1369,24 @@ export function AgentDock({
       setWalkMin(cmd.walkMin)
       setDemandRatio(cmd.demandRatio)
       flyToOverview({ duration: 900 })
-      void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })
+      void onRun(cmd.prompt, { displayText: cmd.displayText, snapshotId })
       return
     }
 
     if (cmd.kind === 'diagnose_relief') {
+      const snapshotId = capturePreSnapshot()
       setWalkMin(cmd.walkMin)
       setDemandRatio(cmd.demandRatio)
       setBudgetId(cmd.budgetId)
       if (useWorkspace.getState().page === 'plan' && !cmd.preserveSession) {
         flyToOverview({ duration: 900 })
       }
-      void onRun(cmd.prompt, { fresh: !cmd.preserveSession, displayText: cmd.displayText })
+      void onRun(cmd.prompt, { displayText: cmd.displayText, snapshotId })
       return
     }
 
     if (cmd.kind === 'recover') {
+      const snapshotId = capturePreSnapshot()
       setPage('plan')
       setPlanTab('recover')
       setWalkMin(cmd.walkMin)
@@ -1328,11 +1412,12 @@ export function AgentDock({
         const target = cmd.damagedShelters[0]
         flyTo(target.lon, target.lat, undefined, 14.1, { pitch: 52, bearing: -18, duration: 950 })
       }
-      void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })
+      void onRun(cmd.prompt, { displayText: cmd.displayText, snapshotId })
       return
     }
 
     if (cmd.kind === 'damage') {
+      const snapshotId = capturePreSnapshot()
       setPage('plan')
       setPlanTab('damage')
       setWalkMin(cmd.walkMin)
@@ -1350,17 +1435,20 @@ export function AgentDock({
         const target = cmd.damagedShelters[0]
         flyTo(target.lon, target.lat, undefined, 14.5, { pitch: 54, bearing: -24, duration: 950 })
       }
-      void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })
+      void onRun(cmd.prompt, { displayText: cmd.displayText, snapshotId })
       return
     }
 
     if (cmd.kind === 'assess') {
+      const snapshotId = capturePreSnapshot()
       setPage('plan')
       setPlanTab('assess')
       setWalkMin(cmd.walkMin)
       setDemandRatio(cmd.demandRatio)
+      setStressedShelterIds([])
+      setSelectedShelterId(null)
       flyToOverview({ duration: 900 })
-      void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })
+      void onRun(cmd.prompt, { displayText: cmd.displayText, snapshotId })
       return
     }
 
@@ -1570,7 +1658,10 @@ export function AgentDock({
                     onShowOnMap={handleShowOnMap}
                     onFocusShelter={handleFocusShelter}
                     onFocusProposedSite={handleFocusProposedSite}
-                    onOpenResults={() => setPage('results')}
+                    onOpenResults={(stage) => {
+                      setResultsStage(stage)
+                      setPage('results')
+                    }}
                     onOpenEvidence={onOpenEvidence}
                   />
                 ),
@@ -1593,6 +1684,19 @@ export function AgentDock({
           </div>
 
           <footer className="ad-footer">
+            {rollbackNotice && (
+              <div className="ad-rollback-notice" role="status" aria-live="polite">
+                <Undo2 size={12} />
+                <span>{rollbackNotice}</span>
+                <button
+                  type="button"
+                  aria-label="关闭回退提示"
+                  onClick={() => setRollbackNotice(null)}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            )}
             {messages.length > 0 && (
               <div className="ad-chips" aria-label="推荐追问">
                 {followUpChips.map((chip) => (

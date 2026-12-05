@@ -1,5 +1,5 @@
 import type { AssignmentRow, FacilityMode, ShelterRecord } from '../api/types'
-import { WALK_MIN_OPTIONS, type BudgetId, type RecoveryCandidate } from '../state/workspace'
+import { WALK_MIN_OPTIONS, type BudgetId, type PlanningStage, type RecoveryCandidate } from '../state/workspace'
 import {
   BUDGET_PRESETS,
   buildAssessPrompt,
@@ -14,6 +14,19 @@ import {
 } from './plan'
 
 export type ResolvedNlCommand =
+  | {
+      kind: 'undo_step'
+      displayText: string
+    }
+  | {
+      kind: 'rollback_stage'
+      stage: PlanningStage
+      displayText: string
+    }
+  | {
+      kind: 'reset_all'
+      displayText: string
+    }
   | {
       kind: 'greenfield'
       prompt: string
@@ -72,6 +85,9 @@ export type ResolvedNlCommand =
 const EXPLAIN_RE = /解释|说明一下|解读|刚才的结果|上次(?:那个)?结果|上一条结果|结果怎么样|为什么(?:覆盖|结果|这样)|什么意思/
 const DIAGNOSE_RE = /诊断|瓶颈|缺口原因|未服务.*(?:原因|节点)|为什么.*没(?:覆盖|服务)/
 const COMPARE_OR_SENS_RE = /对比|比较|差异|vs\.?|敏感性|(?:对比|比较|不同|各)\s*档位|不同预算|分别(?:按|用)/i
+const STEP_UNDO_RE = /^(?:请|帮我)?(?:回退|回退上一步|回退一步|撤销上一步|撤销一步|撤回上一步|返回上一步|退回上一步|撤回上一轮|回退上一轮|回到上一步|回到上一状态|上一步)[。！!？?]*$/
+const RESET_ALL_RE = /(?:重置全部|全部重置|清空所有规划|清空全部规划|重置所有规划|全部清空|重置规划|重新开始全部)/
+const WITHDRAW_VERB_RE = /(?:撤回|撤销|取消|回退|去掉|清除|清空|移除|删掉|删除)/
 const UNDO_OR_CANCEL_RE = /^(?:算了|取消|停止|撤销|回退|还原)|撤销(?:上一步|上一轮|停用|预算)/
 const BYPASS_OR_AMBIGUOUS_RE = /随便定|无限大|别问参数|直接给我最终结果|不要执行任务|你看着办|帮我弄一下那个|就按刚才说的来|这个地方不太行/
 
@@ -524,7 +540,33 @@ export function resolveNaturalLanguageCommand(input: {
   lastRecoveryBudget?: number | null
 }): ResolvedNlCommand {
   const raw = input.text.trim()
-  if (!raw || !input.shelters.length) {
+  if (!raw) {
+    return { kind: 'passthrough', prompt: raw, displayText: raw }
+  }
+
+  // Round 9: Natural-language step undo, targeted stage withdraw, and full reset
+  if (STEP_UNDO_RE.test(raw)) {
+    return { kind: 'undo_step', displayText: raw }
+  }
+  if (WITHDRAW_VERB_RE.test(raw) || /恢复停用(?:场所|避难所)?/.test(raw)) {
+    if (/(?:选址|新建|虚拟|拟建)/.test(raw)) {
+      return { kind: 'rollback_stage', stage: 'greenfield', displayText: raw }
+    }
+    if (/(?:恢复方案|恢复规划|灾后恢复|扩容|恢复(?!停用))/.test(raw)) {
+      return { kind: 'rollback_stage', stage: 'recover', displayText: raw }
+    }
+    if (/(?:受灾|压测|压力测试|停用模拟|停用场所|停用避难所|停用)/.test(raw) || /恢复停用(?:场所|避难所)?/.test(raw)) {
+      return { kind: 'rollback_stage', stage: 'damage', displayText: raw }
+    }
+    if (/(?:现状评估|评估结果|评估)/.test(raw)) {
+      return { kind: 'rollback_stage', stage: 'assess', displayText: raw }
+    }
+  }
+  if (RESET_ALL_RE.test(raw)) {
+    return { kind: 'reset_all', displayText: raw }
+  }
+
+  if (!input.shelters.length) {
     return { kind: 'passthrough', prompt: raw, displayText: raw }
   }
 

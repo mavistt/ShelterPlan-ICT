@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { AgentDock } from './AgentDock'
 import { buildExecutiveSummary, humanizeText } from './AgentCopilot'
 import { matchSheltersInText, resolveNaturalLanguageCommand } from '../utils/nlIntent'
+import { api } from '../api/client'
 import { useWorkspace } from '../state/workspace'
 import type { RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 
@@ -124,6 +125,9 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
       agentOpen: false,
       page: 'plan',
       planTab: 'assess',
+      resultsStage: 'auto',
+      historyStack: [],
+      sessionId: null,
       walkMin: 15,
       demandRatio: 0.2,
       budgetId: 'mid',
@@ -282,7 +286,7 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(useWorkspace.getState().recoveryPlan?.damagedIds).toEqual(['zs_a0d74bfdf1'])
     expect(onRun).toHaveBeenCalledWith(
       expect.stringContaining('停用场所 zs_a0d74bfdf1'),
-      expect.objectContaining({ fresh: true, displayText: '孙中山纪念堂受损了，给个解决方案' }),
+      expect.objectContaining({ displayText: '孙中山纪念堂受损了，给个解决方案' }),
     )
 
     // Ctrl+K closes dock cleanly
@@ -598,7 +602,7 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     fireEvent.click(reliefChip)
     expect(onRun).toHaveBeenCalledWith(
       expect.stringContaining('瓶颈原因并给出扩容干预方案'),
-      expect.objectContaining({ fresh: true, displayText: '当前情况如何缓解' }),
+      expect.objectContaining({ displayText: '当前情况如何缓解' }),
     )
   })
 
@@ -824,5 +828,170 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     expect(openMarks).toHaveLength(2)
     expect(Array.from(openMarks).map((el) => el.getAttribute('width'))).toEqual(['26', '38'])
     expect(container.querySelector('.ad-orb-aura')).toBeNull()
+  })
+
+  it('handles natural-language step undo, targeted stage withdraw, reset all, and stage-locked 查看效果 routing', () => {
+    const baseCtx = {
+      town: '石岐街道',
+      shelters,
+      resultRows: [],
+      walkMin: 15,
+      demandRatio: 0.2,
+      budgetId: 'high' as const,
+      selectedShelterId: null,
+      stressedShelterIds: [] as string[],
+    }
+
+    // 1. NL intent parsing for undo, targeted stage rollback, and full reset
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '回退上一步' }).kind).toBe('undo_step')
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '撤销上一步' }).kind).toBe('undo_step')
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '返回上一步' }).kind).toBe('undo_step')
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '回退' }).kind).toBe('undo_step')
+
+    const rbGf = resolveNaturalLanguageCommand({ ...baseCtx, text: '撤回选址规划' })
+    expect(rbGf).toMatchObject({ kind: 'rollback_stage', stage: 'greenfield' })
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '去掉新建避难所' })).toMatchObject({ kind: 'rollback_stage', stage: 'greenfield' })
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '取消扩容' })).toMatchObject({ kind: 'rollback_stage', stage: 'recover' })
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '恢复停用场所' })).toMatchObject({ kind: 'rollback_stage', stage: 'damage' })
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '清空现状评估' })).toMatchObject({ kind: 'rollback_stage', stage: 'assess' })
+    expect(resolveNaturalLanguageCommand({ ...baseCtx, text: '重置全部' }).kind).toBe('reset_all')
+
+    // 2. Stage-locked 「查看评估效果 →」 & 「查看受灾效果 →」 + NL 「撤回选址」 + 「回退上一步」
+    const rollbackSpy = vi.spyOn(api, 'rollbackSession').mockResolvedValue()
+    const onRun = vi.fn().mockResolvedValue(null)
+    const onReset = vi.fn()
+
+    const assessTurn: TurnEnvelope = {
+      turn_id: 't-assess-1',
+      session_id: 's-r9',
+      status: 'SUCCEEDED',
+      task_type: 'assess',
+      result_id: 'r-assess-1',
+      metrics: { coverage_ratio: 0.0994, served_demand: 11958, total_demand: 120343, weighted_walk_time_min: 8.5 },
+      message: '【关键指标】已服务 11,958 人，覆盖率 9.9%。',
+    }
+    const stressTurn: TurnEnvelope = {
+      turn_id: 't-stress-1',
+      session_id: 's-r9',
+      status: 'SUCCEEDED',
+      task_type: 'stress_test',
+      result_id: 'r-stress-1',
+      metrics: { coverage_ratio: 0.0595, served_demand: 7158, total_demand: 120343, weighted_walk_time_min: 7.6 },
+      message: '【关键指标】停用 zs_a0d74bfdf1 后覆盖率降至 6.0%。',
+    }
+    const gfTurn: TurnEnvelope = {
+      turn_id: 't-gf-r9',
+      session_id: 's-r9',
+      status: 'SUCCEEDED',
+      task_type: 'greenfield_plan',
+      result_id: 'r-gf-r9',
+      greenfield: {
+        facility_mode: 'hybrid',
+        target_coverage_ratio: 0.9,
+        achieved_target: true,
+        max_reachable_coverage_ratio: 0.997,
+        baseline_served_demand: 11958,
+        final_served_demand: 112422,
+        added_served_demand: 100464,
+        total_demand: 120343,
+        baseline_coverage_ratio: 0.0994,
+        final_coverage_ratio: 0.934,
+        weighted_walk_time_min: 8.7,
+        walk_catchment_m: 727,
+        existing_active_count: 25,
+        existing_served_demand: 11958,
+        existing_total_capacity: 24675,
+        total_new_sites: 47,
+        permanent_count: 6,
+        temporary_count: 41,
+        permanent_unit_capacity: 5000,
+        temporary_unit_capacity: 1800,
+        permanent_unit_cost: 5,
+        temporary_unit_cost: 2,
+        new_total_capacity: 103800,
+        new_served_demand: 100464,
+        new_capacity_utilization: 0.968,
+        total_cost_units: 112,
+        all_permanent_cost_units: 170,
+        cost_saved_units: 58,
+        cost_saved_ratio: 0.341,
+        proposed_sites: [],
+        pareto_curve: [],
+      },
+      message: '【选址规划】完成。',
+    }
+
+    useWorkspace.setState({
+      sessionId: 's-r9',
+      agentOpen: true,
+      planTab: 'assess',
+      messages: [
+        { id: 't-assess-1-user', role: 'user', text: '现状评估', createdAt: '2026-12-05T08:00:00Z' },
+        { id: 't-assess-1', role: 'assistant', text: '', createdAt: '2026-12-05T08:00:01Z', turn: assessTurn },
+      ],
+      activeTurnId: 't-assess-1',
+      activeStatus: 'SUCCEEDED',
+      activeResultId: 'r-assess-1',
+    })
+    // Push snapshot before stress + greenfield so undoLastStage can restore
+    useWorkspace.getState().pushStageSnapshot('现状评估', 'assess')
+    useWorkspace.setState({
+      planTab: 'greenfield',
+      messages: [
+        ...useWorkspace.getState().messages,
+        { id: 't-stress-1-user', role: 'user', text: '停用纪念堂', createdAt: '2026-12-05T08:01:00Z' },
+        { id: 't-stress-1', role: 'assistant', text: '', createdAt: '2026-12-05T08:01:01Z', turn: stressTurn },
+        { id: 't-gf-r9-user', role: 'user', text: '一键选址', createdAt: '2026-12-05T08:02:00Z' },
+        { id: 't-gf-r9', role: 'assistant', text: '', createdAt: '2026-12-05T08:02:01Z', turn: gfTurn },
+      ],
+      activeTurnId: 't-gf-r9',
+      activeResultId: 'r-gf-r9',
+    })
+
+    render(
+      <AgentDock
+        region={region}
+        shelters={shelters}
+        ready
+        submitting={false}
+        localError={null}
+        onRun={onRun}
+        onResetSession={onReset}
+      />,
+    )
+
+    // Clicking stage-specific CTA on assess bubble locks resultsStage to 'assess'
+    fireEvent.click(screen.getByRole('button', { name: /查看评估效果/ }))
+    expect(useWorkspace.getState().resultsStage).toBe('assess')
+    expect(useWorkspace.getState().page).toBe('results')
+
+    // Clicking stage-specific CTA on damage bubble locks resultsStage to 'damage'
+    fireEvent.click(screen.getByRole('button', { name: /查看受灾效果/ }))
+    expect(useWorkspace.getState().resultsStage).toBe('damage')
+
+    // Clicking 「查看选址简报」 locks resultsStage to 'greenfield'
+    fireEvent.click(screen.getByRole('button', { name: /查看选址简报/ }))
+    expect(useWorkspace.getState().resultsStage).toBe('greenfield')
+
+    // Natural-language 「撤回选址」 removes greenfield turn & syncs backend rollbackSession without calling onRun
+    const textarea = screen.getByLabelText('向 ShelterPlan 智能体提问')
+    fireEvent.change(textarea, { target: { value: '撤回选址' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送问题' }))
+    expect(onRun).not.toHaveBeenCalled()
+    expect(useWorkspace.getState().messages.some((m) => m.turn?.turn_id === 't-gf-r9')).toBe(false)
+    expect(rollbackSpy).toHaveBeenCalledWith('s-r9', ['t-assess-1', 't-stress-1'])
+    expect(screen.getByRole('status').textContent).toContain('已撤回「选址新建」')
+
+    // Natural-language 「回退上一步」 restores pre-stress snapshot & syncs backend rollbackSession
+    fireEvent.change(textarea, { target: { value: '回退上一步' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送问题' }))
+    expect(useWorkspace.getState().messages.map((m) => m.turn?.turn_id).filter(Boolean)).toEqual(['t-assess-1'])
+    expect(rollbackSpy).toHaveBeenLastCalledWith('s-r9', ['t-assess-1'])
+    expect(screen.getByRole('status').textContent).toContain('已回退至「现状评估」状态')
+
+    // Natural-language 「重置全部」 triggers onResetSession
+    fireEvent.change(textarea, { target: { value: '重置全部' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送问题' }))
+    expect(onReset).toHaveBeenCalledTimes(1)
   })
 })
