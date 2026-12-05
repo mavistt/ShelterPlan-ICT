@@ -84,10 +84,10 @@ function useAnimatedNumber(target: number | null, duration = 620): number | null
     }
     let frame = 0
     const start = performance.now()
-    const tick = (now: number) => {
-      const t = Math.max(0, Math.min(1, (now - start) / duration))
+    const tick = () => {
+      const t = Math.max(0, Math.min(1, (performance.now() - start) / duration))
       const eased = 1 - Math.pow(1 - t, 3)
-      const val = from + (target - from) * eased
+      const val = t >= 1 ? target : from + (target - from) * eased
       prevRef.current = val
       setDisplay(val)
       if (t < 1) frame = window.requestAnimationFrame(tick)
