@@ -328,6 +328,9 @@ export function humanizeText(text: string, shelterById: Map<string, ShelterRecor
     return code
   })
 
+  out = out.replace(/virt_perm_(\d+)/gi, '拟建永久点 $1')
+  out = out.replace(/virt_temp_(\d+)/gi, '拟建临时点 $1')
+
   // Translate inline Python dicts such as {'NO_LEGAL_CONNECTION': 5293, 'CAPACITY_COMPETITION_OR_INSUFFICIENCY': 1497}
   out = out.replace(/\{([^{}]+)\}/g, (match, inner: string) => {
     if (!/NO_LEGAL_CONNECTION|CAPACITY_COMPETITION_OR_INSUFFICIENCY|UNREACHABLE|CAPACITY/i.test(inner)) {
@@ -599,15 +602,15 @@ export function buildExecutiveSummary(
         : '永久+临时智能混合'
     const headline = `选址新建规划完成：全区覆盖率由 **${basePct}%** 跃升至 **${finalPct}%**，新增安置 **+${intFmt.format(Math.round(gf.added_served_demand))} 人**（共服务 **${intFmt.format(Math.round(gf.final_served_demand))} 人**）。`
     const savedClause = gf.cost_saved_units > 0
-      ? `，较纯永久方案节省 **${gf.cost_saved_units} 单位（${savedPct}%）**`
+      ? `，较纯永久省 **${gf.cost_saved_units} 单位（${savedPct}%）**`
       : ''
     const walkClause = typeof gf.weighted_walk_time_min === 'number'
-      ? `，规划后平均步行 **${gf.weighted_walk_time_min.toFixed(1)} 分钟**`
+      ? `，均步行 **${gf.weighted_walk_time_min.toFixed(1)} 分钟**`
       : ''
     const bullets: string[] = [
-      `**拟建配置（${modeLabel}）**：保留现状 ${gf.existing_active_count} 处场所，拟新建 **${gf.total_new_sites} 处**（永久 **${gf.permanent_count}** 处 · 临时 **${gf.temporary_count}** 处），总建设成本 **${gf.total_cost_units} 单位**${savedClause}。`,
-      `**资源集约效率**：新建总容量 ${intFmt.format(Math.round(gf.new_total_capacity))} 人，实际承接 ${intFmt.format(Math.round(gf.new_served_demand))} 人，平均负荷率 **${utilPct}%**，避免冗余浪费。`,
-      `**路网可达边界**：当前步行条件下路网可达上限 **${maxReachPct}%**（单点覆盖半径约 ${intFmt.format(Math.round(gf.walk_catchment_m))} 米${walkClause}）。`,
+      `**拟建配置（${modeLabel}）**：新建 **${gf.total_new_sites} 处**（永久 **${gf.permanent_count}** · 临时 **${gf.temporary_count}**），成本 **${gf.total_cost_units} 单位**${savedClause}。`,
+      `**资源集约效率**：新建容量 ${intFmt.format(Math.round(gf.new_total_capacity))} 人，实际承接 ${intFmt.format(Math.round(gf.new_served_demand))} 人，负荷率 **${utilPct}%**。`,
+      `**路网可达边界**：当前步行可达上限 **${maxReachPct}%**，单点半径约 ${intFmt.format(Math.round(gf.walk_catchment_m))} 米${walkClause}。`,
     ]
     return { headline, bullets, bottleneck: null, selectedShelters: matchedShelters, hasLog: true }
   }
@@ -795,7 +798,7 @@ export function buildExecutiveSummary(
       }
     }
 
-    const priorityTags = ['灾后恢复解释', '优化方案解释', '压力测试解释', '关键指标', '诊断证据']
+    const priorityTags = ['选址新建解释', '灾后恢复解释', '优化方案解释', '压力测试解释', '关键指标', '诊断证据']
     let primaryIdx = -1
     for (const pTag of priorityTags) {
       primaryIdx = tagged.findIndex((item) => item.tag === pTag)
@@ -805,6 +808,7 @@ export function buildExecutiveSummary(
 
     const primary = primaryIdx >= 0 ? tagged[primaryIdx] : null
     const isRecoveryExplain = primary?.tag === '灾后恢复解释'
+    const isGreenfieldExplain = primary?.tag === '选址新建解释'
     const selectedOptCount = extractSelectedOptions(turn, rawText, shelterById).length
     const compactMultiSiteBody = (tag: string, body: string): string => {
       if (selectedOptCount < 3) return body
@@ -826,10 +830,12 @@ export function buildExecutiveSummary(
       ? `${Number.isInteger(Number(rawWalk.toFixed(1))) ? Number(rawWalk.toFixed(1)) : rawWalk.toFixed(1)} 分钟`
       : null
     const rawHeadline = primary?.body ?? humanizeText(rawText, shelterById)
+    const cleanHeadlineBase = rawHeadline.replace(/(\d+)\.0\s*单位/g, '$1 单位')
     const headline = cleanWalkStr
-      ? rawHeadline.replace(/加权步行时间\s*\d+(?:\.\d+)?\s*分钟/, `加权步行时间 ${cleanWalkStr}`)
-      : rawHeadline
+      ? cleanHeadlineBase.replace(/加权步行时间\s*\d+(?:\.\d+)?\s*分钟/, `加权步行时间 ${cleanWalkStr}`)
+      : cleanHeadlineBase
     const displayTag: Record<string, string> = {
+      选址新建解释: '选址新建',
       受灾停用明细: '停用场所',
       恢复方案明细: '推荐扩容',
       阶段与对照证据: '算法对照',
@@ -842,21 +848,26 @@ export function buildExecutiveSummary(
       .filter((item, idx) => {
         if (idx === primaryIdx) return false
         if (item.tag === '参数') return false
-        // For disaster_recovery explanations, the raw 关键指标 line echoes only the damaged state;
-        // the baseline->damaged->recovered numbers are already in the headline & 3-state strip.
-        if (isRecoveryExplain && item.tag === '关键指标') return false
+        // For disaster_recovery / greenfield explanations, the raw 关键指标 line echoes only pre-plan/damaged baseline;
+        // the before->after leap is already in the headline & KPI strip.
+        if ((isRecoveryExplain || isGreenfieldExplain) && item.tag === '关键指标') return false
         return true
       })
       .map((item) => {
         const label = displayTag[item.tag] ?? item.tag
-        const textBody = compactMultiSiteBody(item.tag, item.body)
+        const textBody = compactMultiSiteBody(item.tag, item.body).replace(/(\d+)\.0\s*单位/g, '$1 单位')
         return label ? `**${label}**：${textBody}` : textBody
       })
       .slice(0, 4)
 
     const paramItem = tagged.find((item) => item.tag === '参数')
     if (paramItem && bullets.length < 4) {
-      bullets.push(`**分析条件**：${paramItem.body}`)
+      const cleanParamParts = paramItem.body
+        .split(/[；;。]/)
+        .map((p) => p.trim())
+        .filter((p) => p && !/^预算\s*未设置$/.test(p) && !/^停用场所\s*0\s*个$/.test(p))
+      const cleanParamText = cleanParamParts.length ? cleanParamParts.join(' · ') : paramItem.body
+      bullets.push(`**分析条件**：${cleanParamText}`)
     }
     return {
       headline,

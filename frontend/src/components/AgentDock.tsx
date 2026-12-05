@@ -83,7 +83,7 @@ function formatSemanticArgs(args: Record<string, unknown>): string[] {
     } else if (key === 'facility_mode' && typeof val === 'string') {
       chips.push(`建制 ${modeMap[val] ?? val}`)
     } else if (key === 'max_walk_time_min' && typeof val === 'number') {
-      chips.push(`步行 ${Number.isInteger(val) ? val : val.toFixed(1)}分`)
+      chips.push(`步行 ${Number.isInteger(val) ? val : val.toFixed(1)} 分钟`)
     } else if (key === 'population_demand_ratio' && typeof val === 'number') {
       chips.push(`需求 ${Math.round(val <= 1 ? val * 100 : val)}%`)
     } else if (key === 'budget_units' && typeof val === 'number') {
@@ -326,7 +326,7 @@ function ToolStepsChip({
   const passedChecks = checks.filter((c) => c.passed).length
   const isRunning = turn.status === 'RUNNING'
 
-  if (!turn.task_type && !stages.length && !runDur && !isRunning) return null
+  if (!turn.task_type && !stages.length && !runDur && !isRunning && !turn.semantic_parse) return null
 
   const summaryLabel = isRunning
     ? `正在调用 ${taskLabel}…`
@@ -630,9 +630,23 @@ function MiniGreenfieldStrip({ gf }: { gf: GreenfieldSummary }) {
 }
 
 function compactProposedLabel(name: string): string {
-  const clean = name.replace(/拟建(?:永久|临时)所?/g, '').replace(/·+/g, '·').replace(/^·|·$/g, '').trim()
-  const base = clean || name
-  return base.length > 7 ? `${base.slice(0, 7)}…` : base
+  const clean = name.replace(/拟建(?:永久|临时)所?/g, '').trim()
+  const idxMatch = clean.match(/^(.*?)(?:·(\d+))$/)
+  let base = (idxMatch ? idxMatch[1] : clean)
+    .replace(/片区$/g, '')
+    .replace(/社区$/g, '')
+    .replace(/华侨中学初中部/g, '华侨初中')
+    .replace(/华侨中学高中部/g, '华侨高中')
+    .replace(/^(.{3,})小学$/, '$1')
+    .replace(/^石岐(?=中心小学|第一城)/, '')
+    .replace(/·+/g, '·')
+    .replace(/^·|·$/g, '')
+    .trim()
+  const suffix = idxMatch ? `·${idxMatch[2]}` : ''
+  if (!base) base = clean || name
+  const maxBase = suffix ? 5 : 7
+  if (base.length > maxBase) base = `${base.slice(0, maxBase)}…`
+  return `${base}${suffix}`
 }
 
 function AssistantBubble({
@@ -721,7 +735,17 @@ function AssistantBubble({
     return null
   }, [prevSubstantiveTurn, rawText, turn.composite, turn.task_type])
 
-  const greenfield = turn.task_type === 'greenfield_plan' && turn.greenfield ? turn.greenfield : null
+  const greenfield = useMemo(() => {
+    if (turn.task_type === 'greenfield_plan' && turn.greenfield) return turn.greenfield
+    if (
+      turn.task_type === 'explain_result'
+      && prevSubstantiveTurn?.task_type === 'greenfield_plan'
+      && prevSubstantiveTurn.greenfield
+    ) {
+      return prevSubstantiveTurn.greenfield
+    }
+    return null
+  }, [prevSubstantiveTurn, turn.greenfield, turn.task_type])
   const topProposedSites = useMemo(() => {
     if (!greenfield?.proposed_sites?.length) return []
     return [...greenfield.proposed_sites]
@@ -1103,6 +1127,7 @@ export function AgentDock({
     const justExplained = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'explain_result'
     const justDiagnosed = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'diagnose_intervene'
     const justGreenfield = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'greenfield_plan'
+    const justTempGreenfield = justGreenfield && latestAssistantTurn?.greenfield?.facility_mode === 'temporary'
     const afterAssessOrStress = lastSpatialContext.lastSpatialTask === 'assess' || lastSpatialContext.lastSpatialTask === 'stress_test'
     const greenfieldChip = {
       label: '一键选址规划（90%覆盖）',
@@ -1125,7 +1150,11 @@ export function AgentDock({
         ...(afterAssessOrStress
           ? [{ label: '当前情况如何缓解', prompt: '当前情况如何缓解', featured: true, nlRoute: true }]
           : justGreenfield
-            ? [{ label: '10分钟85%临时选址', prompt: '10分钟步行达到85%覆盖率需要新建几处临时避难所', featured: false, nlRoute: true }]
+            ? [
+                justTempGreenfield
+                  ? { label: '切换混合建制（90%）', prompt: '一键规划临时和永久避难所，让覆盖率达到90%且不浪费资源', featured: false, nlRoute: true }
+                  : { label: '10分钟85%临时选址', prompt: '10分钟步行达到85%覆盖率需要新建几处临时避难所', featured: false, nlRoute: true },
+              ]
             : justDiagnosed
               ? [{ ...greenfieldChip, featured: true }]
               : [{ label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: false }]),
@@ -1148,7 +1177,7 @@ export function AgentDock({
         featured: false,
       },
     ]
-  }, [demandRatio, hasSubstantiveResult, lastSpatialContext.lastSpatialTask, latestAssistantTurn?.status, latestAssistantTurn?.task_type, region.town, walkMin])
+  }, [demandRatio, hasSubstantiveResult, lastSpatialContext.lastSpatialTask, latestAssistantTurn?.greenfield?.facility_mode, latestAssistantTurn?.status, latestAssistantTurn?.task_type, region.town, walkMin])
 
   const getCachedResultRows = useCallback((): AssignmentRow[] => {
     if (!queryClient || !sessionId || !activeResultId) return []

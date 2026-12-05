@@ -774,5 +774,25 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
     // Clicking 「查看选址简报」 switches to ResultsPage
     fireEvent.click(screen.getByRole('button', { name: /查看选址简报/ }))
     expect(useWorkspace.getState().page).toBe('results')
+
+    // Follow-up explain_result after greenfield_plan prioritizes 选址新建解释 as headline and strips noisy empty params
+    const explainGfTurn: TurnEnvelope = {
+      turn_id: 't-gf-exp',
+      session_id: 's1',
+      status: 'SUCCEEDED',
+      task_type: 'explain_result',
+      intent: 'explain_result',
+      message: [
+        '【关键指标】已服务 11,958 人 / 总需求 120,343 人，覆盖率 9.9%；加权步行时间 8.5 分钟。',
+        '【选址新建解释】目标覆盖率 90.0%，规划后覆盖率由 9.9% 提升至 93.4%；共拟建 47 处（永久 6、临时 41），总成本 112.0 单位，较全永久方案节省 58.0 单位。',
+        '【参数】需求比例 20%；步行阈值 15 分钟；预算 未设置。停用场所 0 个',
+      ].join('\n'),
+    }
+    const expSummary = buildExecutiveSummary(explainGfTurn, explainGfTurn.message!, new Map(shelters.map((s) => [s.shelter_id, s])))
+    expect(expSummary.headline).toContain('93.4%')
+    expect(expSummary.headline).toContain('112 单位')
+    expect(expSummary.headline).not.toContain('已服务 11,958 人')
+    expect(expSummary.bullets.join('\n')).not.toContain('预算 未设置')
+    expect(expSummary.bullets.join('\n')).not.toContain('停用场所 0 个')
   })
 })
