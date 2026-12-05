@@ -16,7 +16,16 @@ import {
   Square,
   X,
 } from 'lucide-react'
-import type { AssignmentRow, RegionMetadata, ResultLayers, ShelterRecord, TurnEnvelope } from '../api/types'
+import type {
+  AssignmentRow,
+  GreenfieldSummary,
+  ProposedShelterSite,
+  RegionMetadata,
+  ResultLayers,
+  SemanticParseInfo,
+  ShelterRecord,
+  TurnEnvelope,
+} from '../api/types'
 import { useWorkspace, type WorkspaceMessage } from '../state/workspace'
 import { resolveNaturalLanguageCommand } from '../utils/nlIntent'
 import {
@@ -45,12 +54,47 @@ const TOOL_LABELS: Record<string, string> = {
   assess: '覆盖评估',
   stress_test: '受灾模拟',
   disaster_recovery: '灾后恢复规划',
+  greenfield_plan: '新建选址规划',
   optimize: '预算扩容优化',
   optimize_budget: '预算扩容优化',
   diagnose_intervene: '缺口瓶颈诊断',
   compare: '多方案对比',
   sensitivity: '敏感性分析',
   explain_result: '结果解释',
+}
+
+const SEMANTIC_MODE_LABELS: Record<string, string> = {
+  llm_tool_call: '模型原生工具调用',
+  llm_json: '模型语义解析',
+  semantic_rules: '语义规则引擎',
+}
+
+function formatSemanticArgs(args: Record<string, unknown>): string[] {
+  const chips: string[] = []
+  const modeMap: Record<string, string> = {
+    hybrid: '智能混合',
+    temporary: '仅临时',
+    permanent: '仅永久',
+  }
+  for (const [key, val] of Object.entries(args)) {
+    if (val === null || val === undefined || val === '') continue
+    if (key === 'target_coverage_ratio' && typeof val === 'number') {
+      chips.push(`目标覆盖 ${Math.round(val <= 1 ? val * 100 : val)}%`)
+    } else if (key === 'facility_mode' && typeof val === 'string') {
+      chips.push(`建制 ${modeMap[val] ?? val}`)
+    } else if (key === 'max_walk_time_min' && typeof val === 'number') {
+      chips.push(`步行 ${Number.isInteger(val) ? val : val.toFixed(1)}分`)
+    } else if (key === 'population_demand_ratio' && typeof val === 'number') {
+      chips.push(`需求 ${Math.round(val <= 1 ? val * 100 : val)}%`)
+    } else if (key === 'budget_units' && typeof val === 'number') {
+      chips.push(`预算 ${val}`)
+    } else if (key === 'max_new_sites' && typeof val === 'number') {
+      chips.push(`最多 ${val} 处`)
+    } else if (key === 'disabled_shelter_ids' && Array.isArray(val) && val.length > 0) {
+      chips.push(`停用 ${val.length} 处`)
+    }
+  }
+  return chips.slice(0, 5)
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -133,6 +177,16 @@ function humanizeUserPrompt(text: string, shelterById: Map<string, ShelterRecord
       condParts.length ? condParts.join(' · ') : null,
     ].filter(Boolean)
     return parts.length ? `当前情况如何缓解（${parts.join(' · ')}）` : '当前情况如何缓解'
+  }
+  if (/^请对.+执行新建避难所选址规划/.test(trimmed)) {
+    const targetMatch = trimmed.match(/目标覆盖率为\s*(\d+(?:\.\d+)?)\s*%/)
+    const modeMatch = trimmed.match(/建制模式为\s*([^，。]+)/)
+    const parts = [
+      targetMatch ? `目标 ${targetMatch[1]}%` : null,
+      modeMatch ? modeMatch[1].trim() : null,
+      condParts.length ? condParts.join(' · ') : null,
+    ].filter(Boolean)
+    return parts.length ? `新建避难所选址规划（${parts.join(' · ')}）` : '新建避难所选址规划'
   }
   return humanizeText(trimmed, shelterById)
 }
@@ -231,6 +285,32 @@ function ThinkingIndicator({ startedAt, prompt }: { startedAt: number; prompt?: 
   )
 }
 
+function SemanticParseBlock({ info }: { info: SemanticParseInfo }) {
+  const modeLabel = SEMANTIC_MODE_LABELS[info.mode] ?? info.mode
+  const argChips = formatSemanticArgs(info.arguments ?? {})
+  return (
+    <div className="ad-semantic-box">
+      <div className="ad-semantic-head">
+        <span>语义拆解 → 工具调用</span>
+        <em className={`ad-semantic-mode ${info.mode === 'llm_tool_call' ? 'is-native' : ''}`}>
+          {modeLabel}
+        </em>
+      </div>
+      <div className="ad-semantic-tool">
+        <code>{info.tool_name}</code>
+        {info.summary_zh && <span>{info.summary_zh}</span>}
+      </div>
+      {argChips.length > 0 && (
+        <div className="ad-semantic-args">
+          {argChips.map((chip) => (
+            <span key={chip} className="ad-semantic-arg num">{chip}</span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 function ToolStepsChip({
   turn,
   onOpenEvidence,
@@ -277,6 +357,7 @@ function ToolStepsChip({
 
       {open && !isRunning && (
         <div className="ad-tool-drawer">
+          {turn.semantic_parse && <SemanticParseBlock info={turn.semantic_parse} />}
           {stages.length > 0 ? (
             <div className="ad-stage-list">
               {stages.map((st) => {
@@ -516,12 +597,51 @@ function MiniMetricStrip({ turn, hasBottleneck = false }: { turn: TurnEnvelope; 
   )
 }
 
+function MiniGreenfieldStrip({ gf }: { gf: GreenfieldSummary }) {
+  const covJumpPp = Math.max(0, (gf.final_coverage_ratio - gf.baseline_coverage_ratio) * 100)
+  const hasSavings = gf.cost_saved_units > 0 && gf.cost_saved_ratio > 0.005
+  return (
+    <div className="ad-tristate ad-gf-strip">
+      <div className="ad-tri-cell is-greenfield">
+        <span>规划后覆盖率</span>
+        <b className="num">{(gf.final_coverage_ratio * 100).toFixed(1)}%</b>
+        <small className="num">+{covJumpPp.toFixed(1)}pp</small>
+      </div>
+      <div className="ad-tri-cell">
+        <span>拟建永久 + 临时</span>
+        <b className="num">{gf.total_new_sites} 处</b>
+        <small className="num">永 {gf.permanent_count} · 临 {gf.temporary_count}</small>
+      </div>
+      <div className="ad-tri-cell is-recovery">
+        <span>{hasSavings ? '省成本 / 利用率' : '资源利用率'}</span>
+        <b className="num">
+          {hasSavings
+            ? `省 ${(gf.cost_saved_ratio * 100).toFixed(0)}%`
+            : `${(gf.new_capacity_utilization * 100).toFixed(0)}%`}
+        </b>
+        <small className="num">
+          {hasSavings
+            ? `利用率 ${(gf.new_capacity_utilization * 100).toFixed(0)}%`
+            : `成本 ${gf.total_cost_units} 单位`}
+        </small>
+      </div>
+    </div>
+  )
+}
+
+function compactProposedLabel(name: string): string {
+  const clean = name.replace(/拟建(?:永久|临时)所?/g, '').replace(/·+/g, '·').replace(/^·|·$/g, '').trim()
+  const base = clean || name
+  return base.length > 7 ? `${base.slice(0, 7)}…` : base
+}
+
 function AssistantBubble({
   message,
   prevSubstantiveTurn,
   shelterById,
   onShowOnMap,
   onFocusShelter,
+  onFocusProposedSite,
   onOpenResults,
   onOpenEvidence,
 }: {
@@ -530,6 +650,7 @@ function AssistantBubble({
   shelterById: Map<string, ShelterRecord>
   onShowOnMap: (shelters: ShelterRecord[]) => void
   onFocusShelter: (shelter: ShelterRecord) => void
+  onFocusProposedSite: (site: ProposedShelterSite) => void
   onOpenResults: () => void
   onOpenEvidence?: (resultId?: string) => void
 }) {
@@ -600,10 +721,19 @@ function AssistantBubble({
     return null
   }, [prevSubstantiveTurn, rawText, turn.composite, turn.task_type])
 
+  const greenfield = turn.task_type === 'greenfield_plan' && turn.greenfield ? turn.greenfield : null
+  const topProposedSites = useMemo(() => {
+    if (!greenfield?.proposed_sites?.length) return []
+    return [...greenfield.proposed_sites]
+      .sort((a, b) => b.served_persons - a.served_persons)
+      .slice(0, 4)
+  }, [greenfield])
+
   const showMapAction = status === 'SUCCEEDED' && (
     relatedShelters.length > 0
+    || Boolean(greenfield)
     || Boolean(turn.result_id)
-    || ['assess', 'stress_test', 'disaster_recovery', 'optimize', 'explain_result', 'diagnose_intervene'].includes(turn.task_type ?? '')
+    || ['assess', 'stress_test', 'disaster_recovery', 'greenfield_plan', 'optimize', 'explain_result', 'diagnose_intervene'].includes(turn.task_type ?? '')
   )
 
   const markdownLines = useMemo(() => {
@@ -639,7 +769,9 @@ function AssistantBubble({
               </p>
             )}
 
-            {status === 'SUCCEEDED' && recoveryComp ? (
+            {status === 'SUCCEEDED' && greenfield ? (
+              <MiniGreenfieldStrip gf={greenfield} />
+            ) : status === 'SUCCEEDED' && recoveryComp ? (
               <MiniRecoveryStrip
                 baseServed={typeof recoveryComp.baseline?.served_demand === 'number' ? recoveryComp.baseline.served_demand : null}
                 dmgServed={typeof recoveryComp.damaged?.served_demand === 'number' ? recoveryComp.damaged.served_demand : null}
@@ -663,7 +795,48 @@ function AssistantBubble({
             )}
 
             {showMapAction && (
-              (recoveryComp && actionTargets.length >= 3) || (actionTargets.length >= 3 && actionTargets.some((t) => t.tierLabel)) ? (
+              greenfield ? (
+                <div className="ad-map-actions-stack">
+                  <div className="ad-action-primary-row">
+                    <button
+                      type="button"
+                      className="ad-map-btn results greenfield"
+                      onClick={onOpenResults}
+                    >
+                      <span>查看选址简报</span>
+                      <ArrowRight size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ad-map-btn primary"
+                      onClick={() => onShowOnMap([])}
+                    >
+                      <MapPin size={12} />
+                      <span>显示在地图</span>
+                    </button>
+                    <span className="ad-action-count num">{greenfield.total_new_sites} 处拟建点</span>
+                  </div>
+                  {topProposedSites.length > 0 && (
+                    <div className="ad-action-shelter-row">
+                      {topProposedSites.map((site) => (
+                        <button
+                          key={site.site_id}
+                          type="button"
+                          className="ad-map-btn shelter"
+                          title={`定位到「${site.name}」· ${site.facility_type === 'permanent' ? '拟建永久' : '拟建临时'} · 服务 ${intFmt.format(Math.round(site.served_persons))} 人`}
+                          aria-label={`定位到 ${site.name}`}
+                          onClick={() => onFocusProposedSite(site)}
+                        >
+                          <span>{compactProposedLabel(site.name)}</span>
+                          <em className={`ad-site-tag ${site.facility_type === 'permanent' ? 'is-perm' : 'is-temp'}`}>
+                            {site.facility_type === 'permanent' ? '永久' : '临时'}
+                          </em>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ) : (recoveryComp && actionTargets.length >= 3) || (actionTargets.length >= 3 && actionTargets.some((t) => t.tierLabel)) ? (
                 <div className="ad-map-actions-stack">
                   <div className="ad-action-primary-row">
                     {recoveryComp && (
@@ -782,6 +955,8 @@ export function AgentDock({
   const setWalkMin = useWorkspace((s) => s.setWalkMin)
   const setDemandRatio = useWorkspace((s) => s.setDemandRatio)
   const setBudgetId = useWorkspace((s) => s.setBudgetId)
+  const setTargetCoverage = useWorkspace((s) => s.setTargetCoverage)
+  const setFacilityMode = useWorkspace((s) => s.setFacilityMode)
   const setPlanTab = useWorkspace((s) => s.setPlanTab)
   const setStressedShelterIds = useWorkspace((s) => s.setStressedShelterIds)
   const setRecoveryPlan = useWorkspace((s) => s.setRecoveryPlan)
@@ -796,6 +971,7 @@ export function AgentDock({
   const listRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const lastSeenIdRef = useRef<string | null>(null)
+  const syncedGreenfieldTurnRef = useRef<string | null>(null)
 
   const syncScrollEdges = useCallback(() => {
     const el = listRef.current
@@ -822,7 +998,7 @@ export function AgentDock({
 
   const lastSpatialContext = useMemo(() => {
     const spatialTypes = new Set([
-      'assess', 'stress_test', 'disaster_recovery', 'diagnose_intervene', 'optimize', 'optimize_budget',
+      'assess', 'stress_test', 'disaster_recovery', 'greenfield_plan', 'diagnose_intervene', 'optimize', 'optimize_budget',
     ])
     let spatialTurn: TurnEnvelope | null = null
     for (let i = messages.length - 1; i >= 0; i -= 1) {
@@ -903,6 +1079,21 @@ export function AgentDock({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [latestAssistantTurn, setAgentOpen])
 
+  // Sync workspace state whenever a greenfield_plan turn completes via raw backend semantic tool-calling
+  useEffect(() => {
+    if (
+      latestAssistantTurn?.status === 'SUCCEEDED'
+      && latestAssistantTurn.task_type === 'greenfield_plan'
+      && latestAssistantTurn.greenfield
+      && syncedGreenfieldTurnRef.current !== latestAssistantTurn.turn_id
+    ) {
+      syncedGreenfieldTurnRef.current = latestAssistantTurn.turn_id
+      setPlanTab('greenfield')
+      setTargetCoverage(latestAssistantTurn.greenfield.target_coverage_ratio)
+      setFacilityMode(latestAssistantTurn.greenfield.facility_mode)
+    }
+  }, [latestAssistantTurn, setFacilityMode, setPlanTab, setTargetCoverage])
+
   // Clear error dismissal whenever a new error arrives
   useEffect(() => {
     if (localError !== dismissedError) setDismissedError(null)
@@ -911,14 +1102,21 @@ export function AgentDock({
   const followUpChips = useMemo<Array<{ label: string; prompt: string; featured: boolean; nlRoute?: boolean }>>(() => {
     const justExplained = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'explain_result'
     const justDiagnosed = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'diagnose_intervene'
+    const justGreenfield = latestAssistantTurn?.status === 'SUCCEEDED' && latestAssistantTurn.task_type === 'greenfield_plan'
     const afterAssessOrStress = lastSpatialContext.lastSpatialTask === 'assess' || lastSpatialContext.lastSpatialTask === 'stress_test'
+    const greenfieldChip = {
+      label: '一键选址规划（90%覆盖）',
+      prompt: '一键规划临时和永久避难所，让覆盖率达到90%且不浪费资源',
+      featured: false,
+      nlRoute: true,
+    }
     if (hasSubstantiveResult && justExplained) {
       return [
         afterAssessOrStress
           ? { label: '当前情况如何缓解', prompt: '当前情况如何缓解', featured: true, nlRoute: true }
           : { label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: true },
+        greenfieldChip,
         { label: '10分 vs 20分步行', prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。', featured: false },
-        { label: '20 分钟重评覆盖', prompt: `评估${region.town}当前避难服务覆盖情况，需求比例为${Number(demandRatio.toFixed(2))}，步行时间为20分钟。`, featured: false },
       ]
     }
     if (hasSubstantiveResult) {
@@ -926,27 +1124,27 @@ export function AgentDock({
         { label: '解释一下刚才的结果', prompt: '解释一下刚才的结果', featured: true },
         ...(afterAssessOrStress
           ? [{ label: '当前情况如何缓解', prompt: '当前情况如何缓解', featured: true, nlRoute: true }]
-          : justDiagnosed
-            ? [{ label: '20 分钟重评覆盖', prompt: `评估${region.town}当前避难服务覆盖情况，需求比例为${Number(demandRatio.toFixed(2))}，步行时间为20分钟。`, featured: false }]
-            : [{ label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: false }]),
-        { label: '10分 vs 20分步行', prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。', featured: false },
+          : justGreenfield
+            ? [{ label: '10分钟85%临时选址', prompt: '10分钟步行达到85%覆盖率需要新建几处临时避难所', featured: false, nlRoute: true }]
+            : justDiagnosed
+              ? [{ ...greenfieldChip, featured: true }]
+              : [{ label: '缺口瓶颈原因', prompt: '请诊断当前区域未服务需求的主要瓶颈原因（容量不足还是步行距离受限）。', featured: false }]),
+        justGreenfield
+          ? { label: '10分 vs 20分步行', prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。', featured: false }
+          : greenfieldChip,
       ]
     }
     const ratioPct = Math.round(demandRatio * 100)
     return [
+      { ...greenfieldChip, featured: true },
       {
         label: `评估 ${walkMin} 分钟步行覆盖`,
         prompt: `评估${region.town}当前避难服务覆盖情况，需求比例为${Number(demandRatio.toFixed(2))}，步行时间为${walkMin}分钟。`,
-        featured: true,
+        featured: false,
       },
       {
         label: '缺口瓶颈诊断',
         prompt: `请诊断${region.town}当前避难未覆盖需求的主要瓶颈原因（步行距离盲区还是容量不足），需求比例 ${ratioPct}%。`,
-        featured: false,
-      },
-      {
-        label: '10分 vs 20分步行对比',
-        prompt: '请对比步行阈值 10 分钟和 20 分钟下的避难服务覆盖率差异。',
         featured: false,
       },
     ]
@@ -988,6 +1186,18 @@ export function AgentDock({
       lastDamagedIds: lastSpatialContext.lastDamagedIds,
       lastRecoveryBudget: lastSpatialContext.lastRecoveryBudget,
     })
+
+    if (cmd.kind === 'greenfield') {
+      setPage('plan')
+      setPlanTab('greenfield')
+      setTargetCoverage(cmd.targetCoverage)
+      setFacilityMode(cmd.facilityMode)
+      setWalkMin(cmd.walkMin)
+      setDemandRatio(cmd.demandRatio)
+      flyToOverview({ duration: 900 })
+      void onRun(cmd.prompt, { fresh: true, displayText: cmd.displayText })
+      return
+    }
 
     if (cmd.kind === 'diagnose_relief') {
       setWalkMin(cmd.walkMin)
@@ -1075,6 +1285,15 @@ export function AgentDock({
     flyTo(shelter.lon, shelter.lat, shelter.shelter_id, 14.6, {
       pitch: 52,
       bearing: -20,
+      duration: 950,
+    })
+  }
+
+  const handleFocusProposedSite = (site: ProposedShelterSite) => {
+    setPage('plan')
+    flyTo(site.lon, site.lat, site.site_id, 14.8, {
+      pitch: 52,
+      bearing: -18,
       duration: 950,
     })
   }
@@ -1260,6 +1479,7 @@ export function AgentDock({
                     shelterById={shelterById}
                     onShowOnMap={handleShowOnMap}
                     onFocusShelter={handleFocusShelter}
+                    onFocusProposedSite={handleFocusProposedSite}
                     onOpenResults={() => setPage('results')}
                     onOpenEvidence={onOpenEvidence}
                   />

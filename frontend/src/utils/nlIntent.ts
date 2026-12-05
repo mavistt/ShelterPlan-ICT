@@ -1,9 +1,10 @@
-import type { AssignmentRow, ShelterRecord } from '../api/types'
+import type { AssignmentRow, FacilityMode, ShelterRecord } from '../api/types'
 import { WALK_MIN_OPTIONS, type BudgetId, type RecoveryCandidate } from '../state/workspace'
 import {
   BUDGET_PRESETS,
   buildAssessPrompt,
   buildDiagnoseReliefPrompt,
+  buildGreenfieldPrompt,
   buildRecoveryPrompt,
   buildStressPrompt,
   pickCandidates,
@@ -13,6 +14,15 @@ import {
 } from './plan'
 
 export type ResolvedNlCommand =
+  | {
+      kind: 'greenfield'
+      prompt: string
+      displayText: string
+      targetCoverage: number
+      facilityMode: FacilityMode
+      walkMin: number
+      demandRatio: number
+    }
   | {
       kind: 'recover'
       prompt: string
@@ -66,6 +76,8 @@ const UNDO_OR_CANCEL_RE = /^(?:算了|取消|停止|撤销|回退|还原)|撤销
 const BYPASS_OR_AMBIGUOUS_RE = /随便定|无限大|别问参数|直接给我最终结果|不要执行任务|你看着办|帮我弄一下那个|就按刚才说的来|这个地方不太行/
 
 const DAMAGE_RE = /受损|损坏|停用|关停|关闭|瘫痪|垮了|坏了|不可用|失灵|倒塌|被毁|受灾|压力测试|压测|失效|断电|被淹|双核|连片/
+const GREENFIELD_RE = /新建|建(?:设|立|几个|几处|多少)|选址|补建|增设|临时.*避难|永久.*避难|全覆盖|尽可能.*覆盖|覆盖率.*(?:拉满|提高到|达到|做到|提升到|至少)|一键规划|兜底规划/
+const COMPLEX_GREENFIELD_CAP_RE = /(?:预算|经费|造价)\s*(?:上限|控制在|不超过|最多|为|是|给)?\s*\d+|(?:最多|不超过|限定|限制)\s*(?:新建|建|选址|布局)?\s*\d+\s*[处个座]/
 const RECOVERY_RE = /恢复|解决|方案|怎么(?:办|处理|应对|补救|恢复|解决|缓解|改善)|对策|救灾|重建|预案|补救|如何(?:应对|恢复|解决|缓解|改善|补救)|给个(?:方案|建议|办法)|扩容|缓解|改善/
 const RELIEF_RE = /缓解|怎么(?:缓解|改善|解决|补救|提升覆盖|提高覆盖|处理当前|应对当前|办)|如何(?:缓解|改善|解决|补救|提升覆盖|提高覆盖|应对)|(?:有什么|给个|给我)(?:缓解|解决|改善|补救|扩容|优化)?(?:方案|办法|建议|措施|对策)|当前(?:情况|现状|缺口|问题).*(?:怎么办|怎么处理|怎么改|怎么破|如何|解决|缓解|改善)|提升覆盖率|提高覆盖率|扩大覆盖|还能怎么(?:办|缓解|优化|提升|改善)/
 const ESCALATE_RE = /进一步|更大力度|加大力度|多给点|再多|提高预算|增加预算|加预算|预算拉满|还能怎么|再优化/
@@ -265,12 +277,55 @@ function extractWalkMin(text: string, fallback: number): number {
   return fallback
 }
 
+function extractTargetCoverage(text: string): number {
+  const afterCov = text.match(/(?:目标)?覆盖率?(?:达到|提高到|提升到|提到|做到|至少|拉到|设为|为|到)\s*(\d+(?:\.\d+)?)\s*%/)
+  if (afterCov) {
+    const v = Number(afterCov[1]) / 100
+    if (Number.isFinite(v)) return Math.round(Math.min(0.98, Math.max(0.60, v)) * 100) / 100
+  }
+  const beforeCov = text.match(/(\d+(?:\.\d+)?)\s*%\s*(?:的)?(?:目标)?覆盖/)
+  if (beforeCov) {
+    const v = Number(beforeCov[1]) / 100
+    if (Number.isFinite(v)) return Math.round(Math.min(0.98, Math.max(0.60, v)) * 100) / 100
+  }
+  const anyHighPct = text.match(/(?<!需求(?:比例|率)?\s*)(?<!比例\s*)(\d+(?:\.\d+)?)\s*%/)
+  if (anyHighPct) {
+    const rawPct = Number(anyHighPct[1])
+    if (Number.isFinite(rawPct) && rawPct >= 50 && rawPct <= 100) {
+      return Math.round(Math.min(0.98, Math.max(0.60, rawPct / 100)) * 100) / 100
+    }
+  }
+  if (/不浪费|别浪费|省资源|节省|性价比|经济|集约/.test(text)) return 0.90
+  if (/极限|全部覆盖|拉满|100%|百分百/.test(text)) return 0.96
+  return 0.90
+}
+
+function extractFacilityMode(text: string): FacilityMode {
+  const hasTemp = /临时|简易|移动|应急帐篷/.test(text)
+  const hasPerm = /永久|固定|长期/.test(text)
+  const hasHybrid = /混合|结合|搭配|兼顾/.test(text)
+  if (hasTemp && !hasPerm && !hasHybrid) return 'temporary'
+  if (hasPerm && !hasTemp && !hasHybrid) return 'permanent'
+  return 'hybrid'
+}
+
 function extractDemandRatio(text: string, fallback: number): number {
-  const pctMatch = text.match(/(?:需求(?:比例|率)?|比例)?\s*(\d+(?:\.\d+)?)\s*%/)
-  if (pctMatch) {
-    const v = Number(pctMatch[1]) / 100
+  const labeledPct = text.match(/(?:需求(?:比例|率)?|人口比例|比例)\s*(?:为|是|设为|调到|调至|按)?\s*(\d+(?:\.\d+)?)\s*%/)
+  if (labeledPct) {
+    const v = Number(labeledPct[1]) / 100
     if (Number.isFinite(v) && v >= 0.05 && v <= 1) {
       return Math.round(Math.min(0.4, Math.max(0.1, v)) * 100) / 100
+    }
+  }
+  const pctRe = /(\d+(?:\.\d+)?)\s*%/g
+  let m: RegExpExecArray | null
+  while ((m = pctRe.exec(text)) !== null) {
+    const rawPct = Number(m[1])
+    const before = text.slice(Math.max(0, m.index - 12), m.index)
+    const after = text.slice(m.index + m[0].length, m.index + m[0].length + 6)
+    if (/覆盖/.test(before) || /^\s*(?:的)?覆盖/.test(after)) continue
+    if (Number.isFinite(rawPct) && rawPct >= 5 && rawPct <= 45) {
+      return Math.round(Math.min(0.4, Math.max(0.1, rawPct / 100)) * 100) / 100
     }
   }
   const decMatch = text.match(/(?:需求(?:比例|率)?|比例)\s*(?:为|是|设为|调到|调至|按)?\s*(0?\.\d+)/)
@@ -484,14 +539,15 @@ export function resolveNaturalLanguageCommand(input: {
   }
 
   const hasDamage = DAMAGE_RE.test(raw)
+  const hasGreenfield = GREENFIELD_RE.test(raw)
   const hasRecovery = RECOVERY_RE.test(raw)
   const hasRelief = RELIEF_RE.test(raw)
   const hasAssess = ASSESS_RE.test(raw)
 
-  if (EXPLAIN_RE.test(raw) && !hasDamage && !hasRecovery && !hasRelief) {
+  if (EXPLAIN_RE.test(raw) && !hasDamage && !hasRecovery && !hasRelief && !hasGreenfield) {
     return { kind: 'passthrough', prompt: raw, displayText: raw }
   }
-  if (DIAGNOSE_RE.test(raw) && !hasRecovery && !hasRelief) {
+  if (DIAGNOSE_RE.test(raw) && !hasRecovery && !hasRelief && !hasGreenfield) {
     return { kind: 'passthrough', prompt: raw, displayText: raw }
   }
 
@@ -501,6 +557,28 @@ export function resolveNaturalLanguageCommand(input: {
   const explicitBudget = hasExplicitBudgetCue(raw)
   const explicitWalk = hasExplicitWalkCue(raw)
   const explicitRatio = hasExplicitRatioCue(raw)
+
+  // -1. Greenfield temporary/permanent siting NL:
+  //     e.g. "一键规划临时和永久避难所，让覆盖率尽可能全覆盖但别浪费资源",
+  //          "10分钟步行达到85%覆盖率需要新建几处临时避难所",
+  //          "新建永久避难所把20分钟覆盖率提到95%"
+  if (hasGreenfield && !hasDamage) {
+    if (COMPLEX_GREENFIELD_CAP_RE.test(raw)) {
+      // Complex budget or max-site caps go directly to backend semantic tool-caller
+      return { kind: 'passthrough', prompt: raw, displayText: raw }
+    }
+    const targetCoverage = extractTargetCoverage(raw)
+    const facilityMode = extractFacilityMode(raw)
+    return {
+      kind: 'greenfield',
+      prompt: buildGreenfieldPrompt(input.town, targetCoverage, facilityMode, walkMin, demandRatio),
+      displayText: raw,
+      targetCoverage,
+      facilityMode,
+      walkMin,
+      demandRatio,
+    }
+  }
 
   const matchedShelters = matchSheltersInText(raw, input.shelters)
   const shelterById = new Map(input.shelters.map((s) => [s.shelter_id, s]))

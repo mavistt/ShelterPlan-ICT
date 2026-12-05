@@ -601,4 +601,178 @@ describe('AgentCopilot summary, silent NL commands & AgentDock floating chat', (
       expect.objectContaining({ fresh: true, displayText: '当前情况如何缓解' }),
     )
   })
+
+  it('resolves greenfield NL requests cleanly, renders greenfield summary/KPIs/virtual chips, and shows semantic tool-call trace', () => {
+    const baseCtx = {
+      town: '石岐街道',
+      shelters,
+      resultRows: [],
+      walkMin: 15,
+      demandRatio: 0.2,
+      budgetId: 'high' as const,
+      selectedShelterId: null,
+      stressedShelterIds: [] as string[],
+    }
+
+    const hybrid = resolveNaturalLanguageCommand({
+      ...baseCtx,
+      text: '一键规划临时和永久避难所，让覆盖率尽可能全覆盖但别浪费资源',
+    })
+    expect(hybrid.kind).toBe('greenfield')
+    if (hybrid.kind === 'greenfield') {
+      expect(hybrid.targetCoverage).toBe(0.9)
+      expect(hybrid.facilityMode).toBe('hybrid')
+      expect(hybrid.demandRatio).toBe(0.2)
+      expect(hybrid.prompt).toContain('新建避难所选址规划')
+    }
+
+    const temp85 = resolveNaturalLanguageCommand({
+      ...baseCtx,
+      text: '10分钟步行达到85%覆盖率需要新建几处临时避难所',
+    })
+    expect(temp85.kind).toBe('greenfield')
+    if (temp85.kind === 'greenfield') {
+      expect(temp85.targetCoverage).toBe(0.85)
+      expect(temp85.facilityMode).toBe('temporary')
+      expect(temp85.walkMin).toBe(10)
+      expect(temp85.demandRatio).toBe(0.2)
+    }
+
+    const perm95 = resolveNaturalLanguageCommand({
+      ...baseCtx,
+      text: '新建永久避难所把20分钟覆盖率提到95%',
+    })
+    expect(perm95.kind).toBe('greenfield')
+    if (perm95.kind === 'greenfield') {
+      expect(perm95.targetCoverage).toBe(0.95)
+      expect(perm95.facilityMode).toBe('permanent')
+      expect(perm95.walkMin).toBe(20)
+    }
+
+    // Complex budget/site caps pass through to backend semantic tool-caller
+    expect(
+      resolveNaturalLanguageCommand({ ...baseCtx, text: '新建临时避难所最多建6处预算不超过15' }).kind,
+    ).toBe('passthrough')
+
+    // Render greenfield_plan turn with semantic_parse trace + virtual shelter jump chips
+    const gfTurn: TurnEnvelope = {
+      turn_id: 't-gf-1',
+      session_id: 's-1',
+      status: 'SUCCEEDED',
+      task_type: 'greenfield_plan',
+      result_id: 'r-gf-1',
+      timings: { run_ms: 920 },
+      semantic_parse: {
+        mode: 'llm_tool_call',
+        tool_name: 'plan_new_shelters',
+        arguments: { target_coverage_ratio: 0.9, facility_mode: 'hybrid', max_walk_time_min: 15 },
+        summary_zh: '按90%覆盖目标生成临时+永久混合选址',
+      },
+      greenfield: {
+        facility_mode: 'hybrid',
+        target_coverage_ratio: 0.9,
+        achieved_target: true,
+        max_reachable_coverage_ratio: 0.986,
+        baseline_served_demand: 11958,
+        final_served_demand: 108790,
+        added_served_demand: 96832,
+        total_demand: 120343,
+        baseline_coverage_ratio: 0.0994,
+        final_coverage_ratio: 0.904,
+        weighted_walk_time_min: 7.4,
+        walk_catchment_m: 726,
+        existing_active_count: 25,
+        existing_served_demand: 11958,
+        existing_total_capacity: 24675,
+        total_new_sites: 26,
+        permanent_count: 14,
+        temporary_count: 12,
+        permanent_unit_capacity: 5000,
+        temporary_unit_capacity: 1800,
+        permanent_unit_cost: 5,
+        temporary_unit_cost: 2,
+        new_total_capacity: 91600,
+        new_served_demand: 82440,
+        new_capacity_utilization: 0.9,
+        total_cost_units: 94,
+        all_permanent_cost_units: 130,
+        cost_saved_units: 36,
+        cost_saved_ratio: 0.277,
+        proposed_sites: [
+          {
+            site_id: 'virt_perm_01',
+            name: '烟墩社区·拟建永久所01',
+            facility_type: 'permanent',
+            lon: 113.3812,
+            lat: 22.5215,
+            capacity_persons: 5000,
+            served_persons: 4920,
+            utilization: 0.984,
+            cost_units: 5,
+            covered_nodes: 320,
+            catchment_radius_m: 726,
+            nearest_community: '烟墩社区',
+          },
+          {
+            site_id: 'virt_temp_02',
+            name: '莲峰社区·拟建临时所02',
+            facility_type: 'temporary',
+            lon: 113.3914,
+            lat: 22.5321,
+            capacity_persons: 1800,
+            served_persons: 1650,
+            utilization: 0.917,
+            cost_units: 2,
+            covered_nodes: 110,
+            catchment_radius_m: 726,
+            nearest_community: '莲峰社区',
+          },
+        ],
+        pareto_curve: [],
+      },
+      message: '【选址规划】已完成临时/永久混合选址。',
+    }
+
+    const onRun = vi.fn().mockResolvedValue(null)
+    useWorkspace.setState({
+      agentOpen: true,
+      messages: [
+        { id: 'u-gf', role: 'user', text: '一键规划临时和永久避难所，让覆盖率达到90%且不浪费资源', createdAt: '2026-12-05T03:00:00Z' },
+        { id: 't-gf-1', role: 'assistant', text: '', createdAt: '2026-12-05T03:00:01Z', turn: gfTurn },
+      ],
+    })
+    render(
+      <AgentDock
+        region={region}
+        shelters={shelters}
+        ready
+        submitting={false}
+        localError={null}
+        onRun={onRun}
+      />,
+    )
+
+    // Summary & KPI strip & virtual shelter chips
+    const dialog = screen.getByRole('dialog', { name: 'ShelterPlan 智能体' })
+    expect(dialog.textContent).toContain('90.4%')
+    expect(dialog.textContent).toContain('26 处')
+    expect(dialog.textContent).toContain('省 28%')
+    expect(dialog.textContent).toContain('查看选址简报')
+
+    // Expanding tool-step drawer exposes semantic tool-call decomposition trace
+    const toolChip = screen.getByRole('button', { name: /调用 新建选址规划 · 920ms/ })
+    fireEvent.click(toolChip)
+    expect(screen.getByText('语义拆解 → 工具调用')).toBeInTheDocument()
+    expect(screen.getByText('plan_new_shelters')).toBeInTheDocument()
+    expect(screen.getByText('模型原生工具调用')).toBeInTheDocument()
+
+    // Clicking virtual permanent shelter chip flies directly to its coordinates & site_id
+    fireEvent.click(screen.getByRole('button', { name: '定位到 烟墩社区·拟建永久所01' }))
+    expect(useWorkspace.getState().selectedShelterId).toBe('virt_perm_01')
+    expect(useWorkspace.getState().flyToTarget?.lon).toBeCloseTo(113.3812, 4)
+
+    // Clicking 「查看选址简报」 switches to ResultsPage
+    fireEvent.click(screen.getByRole('button', { name: /查看选址简报/ }))
+    expect(useWorkspace.getState().page).toBe('results')
+  })
 })

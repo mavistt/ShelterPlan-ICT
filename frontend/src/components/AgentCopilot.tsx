@@ -576,10 +576,40 @@ export function buildExecutiveSummary(
     || rawText.includes('【结果解释】')
     || rawText.includes('【复合任务】')
     || rawText.includes('【灾后恢复解释】')
+    || rawText.includes('【选址规划】')
+    || Boolean(turn.greenfield)
   const matchedShelters = extractMentionedShelters(turn, rawText, shelterById)
 
   if (!isStructuredLog || turn.status !== 'SUCCEEDED') {
     return { headline: humanizeText(rawText, shelterById), bullets: [], bottleneck: null, selectedShelters: matchedShelters, hasLog: false }
+  }
+
+  // Dedicated natural-Chinese synthesis for greenfield temporary/permanent siting plans
+  if (turn.task_type === 'greenfield_plan' && turn.greenfield) {
+    const gf = turn.greenfield
+    const basePct = (gf.baseline_coverage_ratio * 100).toFixed(1)
+    const finalPct = (gf.final_coverage_ratio * 100).toFixed(1)
+    const maxReachPct = (gf.max_reachable_coverage_ratio * 100).toFixed(1)
+    const utilPct = (gf.new_capacity_utilization * 100).toFixed(1)
+    const savedPct = (gf.cost_saved_ratio * 100).toFixed(1)
+    const modeLabel = gf.facility_mode === 'temporary'
+      ? '纯临时建制'
+      : gf.facility_mode === 'permanent'
+        ? '纯永久建制'
+        : '永久+临时智能混合'
+    const headline = `选址新建规划完成：全区覆盖率由 **${basePct}%** 跃升至 **${finalPct}%**，新增安置 **+${intFmt.format(Math.round(gf.added_served_demand))} 人**（共服务 **${intFmt.format(Math.round(gf.final_served_demand))} 人**）。`
+    const savedClause = gf.cost_saved_units > 0
+      ? `，较纯永久方案节省 **${gf.cost_saved_units} 单位（${savedPct}%）**`
+      : ''
+    const walkClause = typeof gf.weighted_walk_time_min === 'number'
+      ? `，规划后平均步行 **${gf.weighted_walk_time_min.toFixed(1)} 分钟**`
+      : ''
+    const bullets: string[] = [
+      `**拟建配置（${modeLabel}）**：保留现状 ${gf.existing_active_count} 处场所，拟新建 **${gf.total_new_sites} 处**（永久 **${gf.permanent_count}** 处 · 临时 **${gf.temporary_count}** 处），总建设成本 **${gf.total_cost_units} 单位**${savedClause}。`,
+      `**资源集约效率**：新建总容量 ${intFmt.format(Math.round(gf.new_total_capacity))} 人，实际承接 ${intFmt.format(Math.round(gf.new_served_demand))} 人，平均负荷率 **${utilPct}%**，避免冗余浪费。`,
+      `**路网可达边界**：当前步行条件下路网可达上限 **${maxReachPct}%**（单点覆盖半径约 ${intFmt.format(Math.round(gf.walk_catchment_m))} 米${walkClause}）。`,
+    ]
+    return { headline, bullets, bottleneck: null, selectedShelters: matchedShelters, hasLog: true }
   }
 
   // Dedicated natural-Chinese synthesis for bottleneck diagnosis & multi-tier relief intervention
