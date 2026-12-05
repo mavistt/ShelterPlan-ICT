@@ -186,24 +186,27 @@ export function compactLabel(name: string, maxLen = 7): string {
   return base.length > maxLen ? `${base.slice(0, maxLen - 1)}…` : base
 }
 
-export function compactSiteLabel(name: string, maxLen = 7): string {
+export function compactSiteLabel(name: string, maxLen = 8): string {
   const raw = (name ?? '').trim()
   if (!raw || /^(?:zs|gf|site|temp|perm|new)_[a-z0-9_-]+$/i.test(raw)) return '拟建场所'
-  const cleaned = raw
+  let cleaned = raw
     .replace(/^广东省/, '')
     .replace(/^中山市/, '')
     .replace(/^石岐街道|^石岐区|^东区街道|^东区|^小榄镇/, '')
     .replace(/孙中山纪念堂(?:前广场)?/, '纪念堂')
     .replace(/华侨中学初中部/, '华侨初中')
     .replace(/华侨中学高中部/, '华侨高中')
-    .replace(/社区[·・\-]拟建永久(?:避难)?所?/, '·永')
-    .replace(/社区[·・\-]拟建临时(?:避难)?所?/, '·临')
+    .replace(/(?:社区|片区|周边)[·・\-]拟建永久(?:避难)?所?/, '·永')
+    .replace(/(?:社区|片区|周边)[·・\-]拟建临时(?:避难)?所?/, '·临')
     .replace(/[·・\-]拟建永久(?:避难)?所?/, '·永')
     .replace(/[·・\-]拟建临时(?:避难)?所?/, '·临')
     .replace(/拟建永久(?:固定)?(?:应急)?避[难护](?:场所|所|中心)?/, '永久')
     .replace(/拟建临时(?:应急)?避[难护](?:场所|所|中心)?/, '临时')
-    .replace(/周边(?=·)/, '')
+    .replace(/(?:社区|片区|周边)(?=·)/, '')
     .trim()
+  if (cleaned.length > maxLen) {
+    cleaned = cleaned.replace(/(?:小学|中学|学校)(?=·[永临])/, '')
+  }
   const base = cleaned || raw
   return base.length > maxLen ? `${base.slice(0, maxLen - 1)}…` : base
 }
@@ -230,11 +233,11 @@ function formatFacilityModeBadge(mode: FacilityMode): { label: string; className
 }
 
 function niceAxisMax(rawMax: number, splits = 3): { max: number; interval: number } {
-  const target = Math.max(rawMax * 1.12, splits)
+  const target = Math.max(rawMax * 1.08, splits)
   const roughStep = target / splits
   const mag = Math.pow(10, Math.floor(Math.log10(roughStep)))
   const norm = roughStep / mag
-  const niceNorm = norm <= 1 ? 1 : norm <= 1.5 ? 1.5 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 3 ? 3 : norm <= 5 ? 5 : 10
+  const niceNorm = norm <= 1 ? 1 : norm <= 1.5 ? 1.5 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 3 ? 3 : norm <= 4 ? 4 : norm <= 5 ? 5 : norm <= 6 ? 6 : norm <= 8 ? 8 : 10
   const interval = niceNorm * mag
   return { max: interval * splits, interval }
 }
@@ -3239,7 +3242,7 @@ export function GreenfieldPlanDashboard({
     return {
       animationDuration: 520,
       animationEasing: 'cubicOut',
-      grid: { top: 6, right: 98, bottom: 20, left: 78 },
+      grid: { top: 6, right: 98, bottom: 20, left: 82 },
       tooltip: {
         ...TOOLTIP_CHROME,
         trigger: 'axis',
@@ -3278,7 +3281,7 @@ export function GreenfieldPlanDashboard({
       },
       yAxis: {
         type: 'category',
-        data: topSitesRev.map((s) => compactSiteLabel(s.name, 7)),
+        data: topSitesRev.map((s) => compactSiteLabel(s.name, 8)),
         axisLine: { show: false },
         axisTick: { show: false },
         axisLabel: {

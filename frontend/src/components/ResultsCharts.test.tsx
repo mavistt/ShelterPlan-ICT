@@ -553,6 +553,9 @@ describe('ResultsCharts visualization suite', () => {
   it('sanitizes proposed virtual site names and never leaks raw identifiers in compactSiteLabel', () => {
     expect(compactSiteLabel('烟墩社区·拟建永久所01')).toBe('烟墩·永01')
     expect(compactSiteLabel('石岐街道宏基社区·拟建临时所02')).toBe('宏基·临02')
+    expect(compactSiteLabel('杨仙逸小学片区·拟建永久所01')).toBe('杨仙逸·永01')
+    expect(compactSiteLabel('中心小学片区·拟建永久所04')).toBe('中心小学·永04')
+    expect(compactSiteLabel('石岐东南片区·拟建永久所06')).toBe('石岐东南·永06')
     expect(compactSiteLabel('孙中山纪念堂周边·拟建永久所03')).toBe('纪念堂·永03')
     expect(compactSiteLabel('GF_TEMP_001')).toBe('拟建场所')
     expect(compactSiteLabel('zs_7c10257791')).toBe('拟建场所')
