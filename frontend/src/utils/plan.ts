@@ -323,8 +323,12 @@ export function buildStressPrompt(
   damagedIds: string[],
   walkMin: number = DEFAULT_WALK_MIN,
   demandRatio: number = DEFAULT_DEMAND_RATIO,
+  baseGreenfieldResultId?: string | null,
 ): string {
-  return `请对${town}执行受灾压力测试：停用场所 ${damagedIds.join('、')}，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟。`
+  const baseClause = baseGreenfieldResultId?.trim()
+    ? `，基于选址新建方案 ${baseGreenfieldResultId.trim()}`
+    : ''
+  return `请对${town}执行受灾压力测试：停用场所 ${damagedIds.join('、')}，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟${baseClause}。`
 }
 
 function formatCandidateItems(candidates: RecoveryCandidate[]): string {
@@ -349,9 +353,13 @@ export function buildRecoveryPrompt(
   candidates: RecoveryCandidate[],
   walkMin: number = DEFAULT_WALK_MIN,
   demandRatio: number = DEFAULT_DEMAND_RATIO,
+  baseGreenfieldResultId?: string | null,
 ): string {
   const items = formatCandidateItems(candidates)
-  return `请分析${town}灾后恢复规划。停用场所 ${damagedIds.join('、')}。恢复预算为${budget}个单位，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟。候选项目：${items}。`
+  const baseClause = baseGreenfieldResultId?.trim()
+    ? `，基于选址新建方案 ${baseGreenfieldResultId.trim()}`
+    : ''
+  return `请分析${town}灾后恢复规划。停用场所 ${damagedIds.join('、')}。恢复预算为${budget}个单位，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟${baseClause}。候选项目：${items}。`
 }
 
 export function buildDiagnoseReliefPrompt(
@@ -374,10 +382,15 @@ export function buildGreenfieldPrompt(
   facilityMode: FacilityMode,
   walkMin: number = DEFAULT_WALK_MIN,
   demandRatio: number = DEFAULT_DEMAND_RATIO,
+  disabledIds: string[] = [],
 ): string {
   const modeZh = FACILITY_MODE_ZH[facilityMode] ?? '智能混合'
   const targetPct = Math.round(Math.min(1, Math.max(0.5, targetCoverage)) * 100)
-  return `请对${town}执行新建避难所选址规划，目标覆盖率为${targetPct}%，建制模式为${modeZh}，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟，在达标前提下尽量节省建设资源。`
+  const cleanDisabled = disabledIds.map((id) => id.trim()).filter(Boolean)
+  const statusClause = cleanDisabled.length > 0
+    ? `（当前受灾停用场所：${cleanDisabled.join('、')}）`
+    : '（全部现状场所正常开放）'
+  return `请对${town}执行新建避难所选址规划${statusClause}，目标覆盖率为${targetPct}%，建制模式为${modeZh}，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟，在达标前提下尽量节省建设资源。`
 }
 
 export function stripOptionPrefix(optionId: string): string {

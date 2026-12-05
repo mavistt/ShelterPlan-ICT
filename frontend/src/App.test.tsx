@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { useWorkspace } from './state/workspace'
 import {
-  buildDiagnoseReliefPrompt, buildGreenfieldPrompt, buildRecoveryPrompt,
+  buildDiagnoseReliefPrompt, buildGreenfieldPrompt, buildRecoveryPrompt, buildStressPrompt,
   isGreenfieldTurn, isOptimizeOrInterveneTurn,
   parseOptionTier, pickCandidates, stripOptionPrefix,
 } from './utils/plan'
@@ -20,12 +20,13 @@ vi.mock('./components/MapView', () => ({
     region: { town: string }
     shelters: Array<{ name: string }>
     expandedShelterIds?: string[]
-    proposedShelters?: Array<{ site_id: string }>
+    proposedShelters?: Array<{ site_id: string; served_persons?: number }>
   }) => (
     <div
       data-testid="map-view"
       data-expanded={(expandedShelterIds ?? []).join(',')}
       data-proposed={(proposedShelters ?? []).map((s) => s.site_id).join(',')}
+      data-proposed-served={(proposedShelters ?? []).map((s) => `${s.site_id}:${s.served_persons ?? ''}`).join(',')}
     >
       真实底图与热力图 · {region.town} · {shelters.length} 处场所
     </div>
@@ -159,6 +160,8 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       budgetId: 'high',
       targetCoverage: 0.90,
       facilityMode: 'hybrid',
+      greenfieldIncludeDamage: true,
+      useGreenfieldBase: false,
       is3D: true,
       mapCamera: null,
       agentOpen: false,
@@ -750,10 +753,10 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
 
   it('runs greenfield siting from the 选址新建 tab, syncs KPI cards and proposedShelters, and clears them on newer assess', async () => {
     expect(buildGreenfieldPrompt('石岐街道', 0.90, 'hybrid', 15, 0.2)).toBe(
-      '请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。',
+      '请对石岐街道执行新建避难所选址规划（全部现状场所正常开放），目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。',
     )
     expect(buildGreenfieldPrompt('石岐街道', 0.85, 'permanent', 20, 0.25)).toBe(
-      '请对石岐街道执行新建避难所选址规划，目标覆盖率为85%，建制模式为永久避难所，需求比例为0.25，步行时间为20分钟，在达标前提下尽量节省建设资源。',
+      '请对石岐街道执行新建避难所选址规划（全部现状场所正常开放），目标覆盖率为85%，建制模式为永久避难所，需求比例为0.25，步行时间为20分钟，在达标前提下尽量节省建设资源。',
     )
     expect(isGreenfieldTurn({
       turn_id: 't-gf',
@@ -881,7 +884,7 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       '/api/c/v1/sessions/session-test/turns',
       expect.objectContaining({
         method: 'POST',
-        body: expect.stringContaining('请对石岐街道执行新建避难所选址规划，目标覆盖率为85%，建制模式为永久避难所，需求比例为0.25，步行时间为20分钟，在达标前提下尽量节省建设资源。'),
+        body: expect.stringContaining('请对石岐街道执行新建避难所选址规划（全部现状场所正常开放），目标覆盖率为85%，建制模式为永久避难所，需求比例为0.25，步行时间为20分钟，在达标前提下尽量节省建设资源。'),
       }),
     ))
 
@@ -1105,5 +1108,226 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(useWorkspace.getState().stressedShelterIds).toEqual([])
     expect(useWorkspace.getState().recoveryPlan).toBeNull()
     expect(useWorkspace.getState().activeResultId).toBe('r-a')
+  })
+
+  it('supports Round 10 cross-stage composability prompts, NL disabled sync, dynamic greenfield_base overlay, and cascade rollback', async () => {
+    // 1. Prompt builders: disaster-aware greenfield & greenfield_base stress/recovery
+    expect(
+      buildGreenfieldPrompt('石岐街道', 0.9, 'hybrid', 15, 0.2, ['zs_7c10257791', 'zs_ba9e4c3236']),
+    ).toBe(
+      '请对石岐街道执行新建避难所选址规划（当前受灾停用场所：zs_7c10257791、zs_ba9e4c3236），目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。',
+    )
+    expect(
+      buildStressPrompt('石岐街道', ['zs_7c10257791'], 15, 0.2, 'res-gf-12345678'),
+    ).toBe(
+      '请对石岐街道执行受灾压力测试：停用场所 zs_7c10257791，需求比例为0.2，步行时间为15分钟，基于选址新建方案 res-gf-12345678。',
+    )
+    expect(
+      buildRecoveryPrompt(
+        '石岐街道',
+        ['zs_7c10257791'],
+        12,
+        [{ optionId: 'RECOVERY_zs_ba9e4c3236_T1', shelterId: 'zs_ba9e4c3236', capacity: 680, cost: 3, tier: 1, tierLabel: 'Ⅰ档', policy: 'standalone' }],
+        15,
+        0.2,
+        'res-gf-12345678',
+      ),
+    ).toContain('步行时间为15分钟，基于选址新建方案 res-gf-12345678。候选项目：')
+
+    // 2. NL-triggered stress_test syncs stressedShelterIds when empty
+    useWorkspace.setState({
+      stressedShelterIds: [],
+      messages: [
+        {
+          id: 't-nl-stress',
+          role: 'assistant',
+          text: '',
+          createdAt: '2026-12-05T00:00:00Z',
+          turn: { turn_id: 't-nl-stress', session_id: 'session-test', status: 'RUNNING' },
+        },
+      ],
+    })
+    useWorkspace.getState().updateTurn({
+      turn_id: 't-nl-stress',
+      session_id: 'session-test',
+      status: 'SUCCEEDED',
+      task_type: 'stress_test',
+      scenario_params: { disabled_shelter_ids: ['zs_7c10257791', 'zs_ba9e4c3236'] },
+      user_text: '模拟停用实验小学和华侨高中',
+    })
+    expect(useWorkspace.getState().stressedShelterIds).toEqual(['zs_7c10257791', 'zs_ba9e4c3236'])
+
+    // 3. UI composability flow: disaster-aware greenfield -> greenfield-base stress with live virtual load projection
+    const submitted: string[] = []
+    const gfSite = {
+      site_id: 'GF_PERM_01',
+      name: '杨仙逸拟建永久避难所',
+      facility_type: 'permanent' as const,
+      lon: 113.381,
+      lat: 22.541,
+      capacity_persons: 5000,
+      served_persons: 4200,
+      utilization: 0.84,
+      cost_units: 5,
+      covered_nodes: 180,
+      catchment_radius_m: 1200,
+      nearest_community: '莲塘社区',
+    }
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/c/v1/sessions/session-test/turns' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { text: string }
+        submitted.push(body.text)
+        if (body.text.includes('新建避难所选址规划')) {
+          return new Response(JSON.stringify({
+            turn_id: 't-gf-r10',
+            session_id: 'session-test',
+            status: 'SUCCEEDED',
+            task_type: 'greenfield_plan',
+            result_id: 'res-gf-r10',
+            user_text: body.text,
+            greenfield: {
+              facility_mode: 'hybrid',
+              target_coverage_ratio: 0.9,
+              achieved_target: true,
+              max_reachable_coverage_ratio: 0.99,
+              baseline_served_demand: 7158,
+              final_served_demand: 112000,
+              added_served_demand: 104842,
+              total_demand: 120343,
+              baseline_coverage_ratio: 0.059,
+              final_coverage_ratio: 0.931,
+              weighted_walk_time_min: 8.9,
+              walk_catchment_m: 1200,
+              existing_active_count: 23,
+              existing_served_demand: 7158,
+              existing_total_capacity: 19000,
+              total_new_sites: 1,
+              permanent_count: 1,
+              temporary_count: 0,
+              permanent_unit_capacity: 5000,
+              temporary_unit_capacity: 1800,
+              permanent_unit_cost: 5,
+              temporary_unit_cost: 2,
+              new_total_capacity: 5000,
+              new_served_demand: 4200,
+              new_capacity_utilization: 0.84,
+              total_cost_units: 5,
+              all_permanent_cost_units: 5,
+              cost_saved_units: 0,
+              cost_saved_ratio: 0,
+              disabled_shelter_ids: ['zs_7c10257791', 'zs_ba9e4c3236'],
+              disabled_shelter_count: 2,
+              proposed_sites: [gfSite],
+              pareto_curve: [],
+            },
+          }), { status: 200 })
+        }
+        return new Response(JSON.stringify({
+          turn_id: 't-stress-r10',
+          session_id: 'session-test',
+          status: 'SUCCEEDED',
+          task_type: 'stress_test',
+          result_id: 'res-stress-r10',
+          user_text: body.text,
+          greenfield_base: { result_id: 'res-gf-r10', total_new_sites: 1 },
+          metrics: { served_demand: 108200, total_demand: 120343, coverage_ratio: 0.899 },
+        }), { status: 200 })
+      }
+      if (url.startsWith('/api/c/v1/results/res-gf-r10/layers')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-gf-r10',
+          variant: 'auto',
+          layers: [
+            { layer_id: 'shelter_utilization', variant: 'auto', kind: 'table', rows: [{ shelter_id: 'zs_f1e6d13f73', load_persons: 1400, utilization: 1.0 }] },
+            { layer_id: 'proposed_shelters', variant: 'auto', kind: 'point_table', sites: [gfSite] },
+          ],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
+      }
+      if (url.startsWith('/api/c/v1/results/res-stress-r10/layers')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-stress-r10',
+          variant: 'auto',
+          layers: [
+            {
+              layer_id: 'shelter_utilization',
+              variant: 'auto',
+              kind: 'table',
+              rows: [
+                { shelter_id: 'zs_f1e6d13f73', load_persons: 1400, utilization: 1.0 },
+                { shelter_id: 'GF_PERM_01', load_persons: 4950, utilization: 0.99 },
+              ],
+            },
+            { layer_id: 'proposed_shelters', variant: 'greenfield_base', kind: 'point_table', sites: [gfSite] },
+          ],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp()
+
+    // On 选址新建 tab, damaged context toggle appears because 2 shelters are stressed
+    fireEvent.click(await screen.findByRole('tab', { name: '选址新建' }))
+    expect(screen.getByRole('group', { name: '选址受灾基底切换' })).toHaveTextContent('受灾状态：停用 2 处')
+    const gfBtn = screen.getByRole('button', { name: '一键规划新建选址' })
+    await waitFor(() => expect(gfBtn).not.toBeDisabled())
+    fireEvent.click(gfBtn)
+
+    await waitFor(() => expect(submitted[0]).toContain('当前受灾停用场所：zs_7c10257791、zs_ba9e4c3236'))
+    expect(useWorkspace.getState().useGreenfieldBase).toBe(true)
+
+    // Switch to 受灾模拟 tab -> 规划基底 toggle defaults to 含选址新建(+1处) and sends base_greenfield_result_id
+    fireEvent.click(screen.getByRole('tab', { name: '受灾模拟' }))
+    expect(screen.getByRole('group', { name: '规划基底切换' })).toHaveTextContent('含选址新建(+1处)')
+    const stressBtn = screen.getByRole('button', { name: '开始受灾模拟' })
+    await waitFor(() => expect(stressBtn).not.toBeDisabled())
+    fireEvent.click(stressBtn)
+
+    await waitFor(() => expect(submitted[1]).toContain('基于选址新建方案 res-gf-r10'))
+    // Virtual column remains visible on MapView during greenfield_base stress_test with dynamically updated load 4950!
+    await waitFor(() => expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed-served', 'GF_PERM_01:4950'))
+
+    // 4. rollbackStage('greenfield') cascades dependent greenfield_base damage/recover turns while keeping independent assess turn
+    const prevMsgs = useWorkspace.getState().messages
+    useWorkspace.setState({
+      messages: [
+        { id: 't-base-keep-user', role: 'user', text: '现状评估', createdAt: '2026-12-05T00:00:00Z' },
+        {
+          id: 't-base-keep',
+          role: 'assistant',
+          text: '',
+          createdAt: '2026-12-05T00:00:00Z',
+          turn: { turn_id: 't-base-keep', session_id: 'session-test', status: 'SUCCEEDED', task_type: 'assess', result_id: 'res-base-keep' },
+        },
+        ...prevMsgs,
+        { id: 't-rec-gf-base-user', role: 'user', text: '恢复规划', createdAt: '2026-12-05T00:05:00Z' },
+        {
+          id: 't-rec-gf-base',
+          role: 'assistant',
+          text: '',
+          createdAt: '2026-12-05T00:05:00Z',
+          turn: {
+            turn_id: 't-rec-gf-base',
+            session_id: 'session-test',
+            status: 'SUCCEEDED',
+            task_type: 'disaster_recovery',
+            result_id: 'res-rec-gf',
+            greenfield_base: { result_id: 'res-gf-r10', total_new_sites: 1 },
+          },
+        },
+      ],
+    })
+    const gfRollback = useWorkspace.getState().rollbackStage('greenfield')
+    expect(gfRollback.removedCount).toBe(3)
+    expect(gfRollback.survivingTurnIds).toEqual(['t-base-keep'])
+    expect(useWorkspace.getState().useGreenfieldBase).toBe(false)
   })
 })

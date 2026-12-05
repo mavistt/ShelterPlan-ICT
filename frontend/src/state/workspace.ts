@@ -107,6 +107,8 @@ export type StageSnapshot = {
   budgetId: BudgetId
   targetCoverage: number
   facilityMode: FacilityMode
+  greenfieldIncludeDamage: boolean
+  useGreenfieldBase: boolean
 }
 
 export type WorkspaceState = {
@@ -124,6 +126,8 @@ export type WorkspaceState = {
   budgetId: BudgetId
   targetCoverage: number
   facilityMode: FacilityMode
+  greenfieldIncludeDamage: boolean
+  useGreenfieldBase: boolean
   planTab: PlanTab
   resultsStage: 'auto' | PlanningStage
   historyStack: StageSnapshot[]
@@ -160,6 +164,8 @@ export type WorkspaceState = {
   setBudgetId: (budgetId: BudgetId) => void
   setTargetCoverage: (targetCoverage: number) => void
   setFacilityMode: (facilityMode: FacilityMode) => void
+  setGreenfieldIncludeDamage: (include: boolean) => void
+  setUseGreenfieldBase: (useBase: boolean) => void
   setPlanTab: (planTab: PlanTab) => void
   setResultsStage: (stage: 'auto' | PlanningStage) => void
   pushStageSnapshot: (label: string, stage?: PlanningStage | null) => string
@@ -224,6 +230,64 @@ function cloneRecoveryPlan(plan: RecoveryPlan | null): RecoveryPlan | null {
   }
 }
 
+const SHELTER_ID_RE = /(?:zs|GF_(?:PERM|TEMP))_[a-z0-9_]+/gi
+
+function dedupeIds(ids: string[]): string[] {
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const raw of ids) {
+    const id = raw.trim()
+    if (id && !seen.has(id)) {
+      seen.add(id)
+      out.push(id)
+    }
+  }
+  return out
+}
+
+function extractDisabledIdsFromTurn(turn: TurnEnvelope): string[] {
+  const compIds = turn.composite?.disabled_shelter_ids
+  if (Array.isArray(compIds) && compIds.length > 0) {
+    return dedupeIds(compIds.filter((v): v is string => typeof v === 'string'))
+  }
+  const paramIds = turn.scenario_params?.disabled_shelter_ids
+  if (Array.isArray(paramIds) && paramIds.length > 0) {
+    return dedupeIds(paramIds.filter((v): v is string => typeof v === 'string'))
+  }
+  const text = turn.user_text ?? ''
+  if (!text) return []
+  const clause = text.match(/停用场所[：:\s]*([^。，；;\n]+?)(?:[。，；;\n]|候选项目|$)/)
+  if (clause?.[1]) {
+    return dedupeIds(clause[1].match(SHELTER_ID_RE) ?? [])
+  }
+  if (turn.task_type === 'stress_test' || turn.intent === 'stress_test') {
+    return dedupeIds(text.match(SHELTER_ID_RE) ?? [])
+  }
+  return []
+}
+
+function extractGreenfieldDisabledIds(turn: TurnEnvelope): string[] | null {
+  if (Array.isArray(turn.greenfield?.disabled_shelter_ids)) {
+    return dedupeIds(turn.greenfield.disabled_shelter_ids.filter((v): v is string => typeof v === 'string'))
+  }
+  const text = turn.user_text ?? ''
+  const clause = text.match(/当前受灾停用场所[：:\s]*([^\n）)。（]+)/)
+  if (clause?.[1]) {
+    return dedupeIds(clause[1].match(SHELTER_ID_RE) ?? [])
+  }
+  if (/全部现状场所正常开放|无灾全开/.test(text)) {
+    return []
+  }
+  return null
+}
+
+function dependsOnGreenfield(turn?: TurnEnvelope | null): boolean {
+  if (!turn) return false
+  if (turn.greenfield_base?.result_id) return true
+  const text = turn.user_text ?? ''
+  return /基于选址新建方案|基于选址新建|在选址新建基础上|在新建基础上|结合拟建避难所/.test(text)
+}
+
 export const useWorkspace = create<WorkspaceState>((set, get) => ({
   regionId: initialRegion,
   sessionId: null,
@@ -238,6 +302,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   budgetId: 'high',
   targetCoverage: DEFAULT_TARGET_COVERAGE,
   facilityMode: DEFAULT_FACILITY_MODE,
+  greenfieldIncludeDamage: true,
+  useGreenfieldBase: false,
   planTab: 'assess',
   resultsStage: 'auto',
   historyStack: [],
@@ -275,6 +341,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       candidatesExpanded: false,
       page: 'plan',
       planTab: 'assess',
+      greenfieldIncludeDamage: true,
+      useGreenfieldBase: false,
       resultsStage: 'auto',
       historyStack: [],
     })
@@ -287,11 +355,13 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     )
     const lastSucceeded = [...messages].reverse().find((m) => isSpatialResult(m.turn))
     const lastTurn = [...messages].reverse().find((m) => m.turn)
+    const hasGreenfield = messages.some((m) => m.turn?.status === 'SUCCEEDED' && m.turn.task_type === 'greenfield_plan')
     set({
       messages,
       activeTurnId: lastTurn?.turn?.turn_id ?? null,
       activeStatus: lastTurn?.turn?.status ?? null,
       activeResultId: lastSucceeded?.turn?.result_id ?? null,
+      useGreenfieldBase: hasGreenfield,
       resultsStage: 'auto',
       historyStack: [],
     })
@@ -300,6 +370,32 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
   updateTurn: (turn) => set((state) => {
     const keepResult = turn.task_type === 'explain_result' || turn.intent === 'explain_result'
     const succeededSpatial = !keepResult && turn.status === 'SUCCEEDED'
+    const isGreenfieldSucceeded = turn.status === 'SUCCEEDED' && turn.task_type === 'greenfield_plan'
+    const isDamageOrRecoverySucceeded = turn.status === 'SUCCEEDED' && (
+      turn.task_type === 'stress_test'
+      || turn.intent === 'stress_test'
+      || turn.task_type === 'disaster_recovery'
+    )
+    const isCleanAssessSucceeded = turn.status === 'SUCCEEDED'
+      && (turn.task_type === 'assess' || turn.intent === 'assess')
+      && !turn.greenfield_base?.result_id
+      && /全部现状场所正常开放|无停用/.test(turn.user_text ?? '')
+
+    let nextStressed = state.stressedShelterIds
+    if (isGreenfieldSucceeded) {
+      const gfDisabled = extractGreenfieldDisabledIds(turn)
+      if (gfDisabled !== null) {
+        nextStressed = gfDisabled
+      }
+    } else if (isDamageOrRecoverySucceeded && state.stressedShelterIds.length === 0) {
+      const extracted = extractDisabledIdsFromTurn(turn)
+      if (extracted.length > 0) {
+        nextStressed = extracted
+      }
+    } else if (isCleanAssessSucceeded && state.stressedShelterIds.length > 0) {
+      nextStressed = []
+    }
+
     return {
       messages: state.messages.map((message) => message.id === turn.turn_id ? { ...message, turn } : message),
       activeStatus: turn.status,
@@ -307,6 +403,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
         ? turn.result_id ?? state.activeResultId
         : state.activeResultId,
       resultsStage: succeededSpatial ? 'auto' : state.resultsStage,
+      useGreenfieldBase: isGreenfieldSucceeded ? true : state.useGreenfieldBase,
+      stressedShelterIds: nextStressed,
     }
   }),
   setActive: (activeTurnId, activeStatus) => set({ activeTurnId, activeStatus }),
@@ -316,6 +414,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     activeStatus: null,
     activeResultId: null,
     recoveryPlan: null,
+    greenfieldIncludeDamage: true,
+    useGreenfieldBase: false,
     resultsStage: 'auto',
     historyStack: [],
   }),
@@ -328,6 +428,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     targetCoverage: Math.round(Math.min(1, Math.max(0.5, targetCoverage)) * 100) / 100,
   }),
   setFacilityMode: (facilityMode) => set({ facilityMode }),
+  setGreenfieldIncludeDamage: (greenfieldIncludeDamage) => set({ greenfieldIncludeDamage }),
+  setUseGreenfieldBase: (useGreenfieldBase) => set({ useGreenfieldBase }),
   setPlanTab: (planTab) => set({ planTab }),
   setResultsStage: (resultsStage) => set({ resultsStage }),
   pushStageSnapshot: (label, stage = null) => {
@@ -350,6 +452,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       budgetId: state.budgetId,
       targetCoverage: state.targetCoverage,
       facilityMode: state.facilityMode,
+      greenfieldIncludeDamage: state.greenfieldIncludeDamage,
+      useGreenfieldBase: state.useGreenfieldBase,
     }
     set({
       historyStack: [...state.historyStack, snapshot].slice(-MAX_HISTORY_SNAPSHOTS),
@@ -380,6 +484,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       budgetId: top.budgetId,
       targetCoverage: top.targetCoverage,
       facilityMode: top.facilityMode,
+      greenfieldIncludeDamage: top.greenfieldIncludeDamage,
+      useGreenfieldBase: top.useGreenfieldBase,
       selectedShelterId: null,
       historyStack: rest,
     })
@@ -417,6 +523,12 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
           )
         ) {
           shouldRemove = true
+        } else if (
+          stage === 'greenfield'
+          && (st === 'damage' || st === 'recover' || st === 'assess')
+          && dependsOnGreenfield(t)
+        ) {
+          shouldRemove = true
         }
         lastNonExplainRemoved = shouldRemove
       }
@@ -450,6 +562,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       return snapIds.join(',') !== survivingKey
     })
 
+    const hasSurvivingRecovery = survivingMessages.some((m) => turnStage(m.turn) === 'recover')
+
     set({
       messages: survivingMessages,
       activeTurnId: lastTurnMsg?.turn?.turn_id ?? null,
@@ -459,7 +573,8 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
       selectedShelterId: null,
       planTab: nextPlanTab,
       stressedShelterIds: stage === 'damage' ? [] : state.stressedShelterIds,
-      recoveryPlan: stage === 'damage' || stage === 'recover' ? null : state.recoveryPlan,
+      recoveryPlan: stage === 'damage' || stage === 'recover' || !hasSurvivingRecovery ? null : state.recoveryPlan,
+      useGreenfieldBase: stage === 'greenfield' ? false : state.useGreenfieldBase,
       historyStack: prunedStack,
     })
 

@@ -89,6 +89,10 @@ export function PlanPanel({
   const setTargetCoverage = useWorkspace((s) => s.setTargetCoverage)
   const facilityMode = useWorkspace((s) => s.facilityMode)
   const setFacilityMode = useWorkspace((s) => s.setFacilityMode)
+  const greenfieldIncludeDamage = useWorkspace((s) => s.greenfieldIncludeDamage)
+  const setGreenfieldIncludeDamage = useWorkspace((s) => s.setGreenfieldIncludeDamage)
+  const useGreenfieldBase = useWorkspace((s) => s.useGreenfieldBase)
+  const setUseGreenfieldBase = useWorkspace((s) => s.setUseGreenfieldBase)
   const planTab = useWorkspace((s) => s.planTab)
   const setPlanTab = useWorkspace((s) => s.setPlanTab)
   const candsOpen = useWorkspace((s) => s.candidatesExpanded)
@@ -195,7 +199,12 @@ export function PlanPanel({
   const parsedStress = useMemo(() => parsePromptConditions(stressTurn?.user_text), [stressTurn?.user_text])
   const stressWalk = parsedStress.walkMin ?? walkMin
   const stressRatio = parsedStress.demandRatio ?? demandRatio
-  const baselineForLoss = assessServed ?? num(recoveryTurn?.composite?.comparison?.baseline?.served_demand)
+  const stressBaseGfId = stressTurn?.greenfield_base?.result_id
+    ?? stressTurn?.user_text?.match(/基于选址新建方案\s+([0-9a-zA-Z_-]+)/)?.[1]
+    ?? null
+  const baselineForLoss = stressBaseGfId
+    ? num(greenfieldSummary?.final_served_demand)
+    : (assessServed ?? num(recoveryTurn?.composite?.comparison?.baseline?.served_demand))
   const damageLoss = baselineForLoss !== null && stressServed !== null
     ? Math.max(0, baselineForLoss - stressServed)
     : null
@@ -320,8 +329,18 @@ export function PlanPanel({
     if (disabled || !shelters.length) return
     setPendingAction('damage')
     try {
-      const { turn: baseTurn, rows } = await computeBaselineIfMissing()
-      if (baseTurn && baseTurn.status !== 'SUCCEEDED') return
+      const ws = useWorkspace.getState()
+      const baseGfId = greenfieldTurn?.result_id && ws.useGreenfieldBase ? greenfieldTurn.result_id : null
+      let rows = resultRows
+      if (baseGfId) {
+        if (!rows.length) {
+          rows = await onFetchResultRows(baseGfId)
+        }
+      } else {
+        const base = await computeBaselineIfMissing()
+        if (base.turn && base.turn.status !== 'SUCCEEDED') return
+        rows = base.rows
+      }
 
       let damagedIds = useWorkspace.getState().stressedShelterIds
       if (!damagedIds.length) {
@@ -333,7 +352,7 @@ export function PlanPanel({
       }
 
       setBusyLabel('正在模拟受灾影响…')
-      await onRun(buildStressPrompt(region.town, damagedIds, walkMin, demandRatio))
+      await onRun(buildStressPrompt(region.town, damagedIds, walkMin, demandRatio, baseGfId))
     } finally {
       setBusyLabel(null)
     }
@@ -343,11 +362,27 @@ export function PlanPanel({
     if (disabled || !shelters.length) return
     setPendingAction('recover')
     try {
+      const ws = useWorkspace.getState()
+      const baseGfId = greenfieldTurn?.result_id && ws.useGreenfieldBase ? greenfieldTurn.result_id : null
       let activeRows = resultRows
-      if (!activeRows.length) {
-        const { turn: baseTurn, rows } = await computeBaselineIfMissing()
-        if (baseTurn && baseTurn.status !== 'SUCCEEDED') return
-        activeRows = rows
+
+      const stressMatches = Boolean(
+        stressTurn?.result_id
+        && stressWalk === walkMin
+        && Math.round(stressRatio * 100) === Math.round(demandRatio * 100)
+        && (stressBaseGfId ?? null) === (baseGfId ?? null),
+      )
+      if (stressMatches && stressTurn?.result_id) {
+        const postDisasterRows = await onFetchResultRows(stressTurn.result_id)
+        if (postDisasterRows.length > 0) activeRows = postDisasterRows
+      } else if (!activeRows.length) {
+        if (baseGfId) {
+          activeRows = await onFetchResultRows(baseGfId)
+        } else {
+          const { turn: baseTurn, rows } = await computeBaselineIfMissing()
+          if (baseTurn && baseTurn.status !== 'SUCCEEDED') return
+          activeRows = rows
+        }
       }
 
       let damagedIds = useWorkspace.getState().stressedShelterIds
@@ -370,7 +405,7 @@ export function PlanPanel({
       })
       setBusyLabel('正在生成恢复方案…')
       await onRun(
-        buildRecoveryPrompt(region.town, damagedIds, budget, nextCandidates, walkMin, demandRatio),
+        buildRecoveryPrompt(region.town, damagedIds, budget, nextCandidates, walkMin, demandRatio, baseGfId),
       )
     } finally {
       setBusyLabel(null)
@@ -381,10 +416,22 @@ export function PlanPanel({
     if (disabled) return
     setPendingAction('greenfield')
     setBusyLabel('正在优化选址方案…')
+    const ws = useWorkspace.getState()
+    const effectiveDisabled = ws.stressedShelterIds.length > 0 && ws.greenfieldIncludeDamage
+      ? [...ws.stressedShelterIds]
+      : []
+    let snapId: string | undefined
+    if (ws.stressedShelterIds.length > 0 && !ws.greenfieldIncludeDamage) {
+      const prevStage = activeSpatialStage
+      snapId = pushStageSnapshot(prevStage ? STAGE_META[prevStage].label : '初始沙盘', prevStage)
+      setStressedShelterIds([])
+      setSelectedShelterId(null)
+    }
     flyToOverview(is3D ? { pitch: 50, bearing: -18, duration: 900 } : { duration: 750 })
     try {
       await onRun(
-        buildGreenfieldPrompt(region.town, targetCoverage, facilityMode, walkMin, demandRatio),
+        buildGreenfieldPrompt(region.town, targetCoverage, facilityMode, walkMin, demandRatio, effectiveDisabled),
+        snapId ? { snapshotId: snapId } : undefined,
       )
     } finally {
       setBusyLabel(null)
@@ -655,6 +702,39 @@ export function PlanPanel({
     </div>
   )
 
+  const renderGreenfieldBaseToggle = () => (
+    greenfieldTurn?.result_id ? (
+      <div className="dx-base-context-pill is-gf-ctx" role="group" aria-label="规划基底切换">
+        <span className="dx-base-ctx-label">
+          <i className="dx-base-ctx-dot is-gf" aria-hidden="true" />
+          规划基底
+        </span>
+        <div className="dx-base-ctx-seg" role="radiogroup" aria-label="规划基底">
+          <button
+            type="button"
+            role="radio"
+            aria-checked={useGreenfieldBase}
+            className={useGreenfieldBase ? 'active is-gf' : ''}
+            disabled={demoRunning || running}
+            onClick={() => setUseGreenfieldBase(true)}
+          >
+            含选址新建{greenfieldSummary?.total_new_sites ? `(+${greenfieldSummary.total_new_sites}处)` : ''}
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={!useGreenfieldBase}
+            className={!useGreenfieldBase ? 'active' : ''}
+            disabled={demoRunning || running}
+            onClick={() => setUseGreenfieldBase(false)}
+          >
+            仅现状已建
+          </button>
+        </div>
+      </div>
+    ) : null
+  )
+
   return (
     <aside className="dx-panel" aria-label="规划工作台">
       <div className="dx-fn-tabs-wrap">
@@ -779,6 +859,7 @@ export function PlanPanel({
 
         {planTab === 'damage' && (
           <div className="dx-tab-pane">
+            {renderGreenfieldBaseToggle()}
             {renderDamagePicker()}
 
             <button
@@ -832,6 +913,7 @@ export function PlanPanel({
 
         {planTab === 'recover' && (
           <div className="dx-tab-pane">
+            {renderGreenfieldBaseToggle()}
             {renderDamagePicker()}
 
             <div className="dx-field">
@@ -973,6 +1055,37 @@ export function PlanPanel({
 
         {planTab === 'greenfield' && (
           <div className="dx-tab-pane is-greenfield-pane">
+            {stressedShelterIds.length > 0 && (
+              <div className="dx-base-context-pill is-damage-ctx" role="group" aria-label="选址受灾基底切换">
+                <span className="dx-base-ctx-label">
+                  <i className="dx-base-ctx-dot is-damage" aria-hidden="true" />
+                  受灾状态：停用 <b className="num">{stressedShelterIds.length}</b> 处
+                </span>
+                <div className="dx-base-ctx-seg" role="radiogroup" aria-label="选址受灾基底">
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={greenfieldIncludeDamage}
+                    className={greenfieldIncludeDamage ? 'active is-damage' : ''}
+                    disabled={demoRunning || running}
+                    onClick={() => setGreenfieldIncludeDamage(true)}
+                  >
+                    计入停用
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={!greenfieldIncludeDamage}
+                    className={!greenfieldIncludeDamage ? 'active' : ''}
+                    disabled={demoRunning || running}
+                    onClick={() => setGreenfieldIncludeDamage(false)}
+                  >
+                    无灾全开
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div className="dx-field">
               <div className="dx-field-head">
                 <span>目标覆盖率</span>

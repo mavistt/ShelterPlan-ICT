@@ -614,12 +614,115 @@ body {
 .dx-tab-pane {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
   animation: dx-fade 180ms var(--dx-ease);
 }
 
 .dx-tab-pane.is-greenfield-pane {
-  gap: 12px;
+  gap: 11px;
+}
+
+/* Compact Cross-Stage Composability Context Strip */
+.dx-base-context-pill {
+  height: 28px;
+  padding: 0 3px 0 9px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.042);
+  border: 1px solid var(--dx-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.dx-base-context-pill.is-damage-ctx {
+  background: rgba(217, 71, 43, 0.06);
+  border-color: rgba(217, 71, 43, 0.18);
+}
+
+.dx-base-context-pill.is-gf-ctx {
+  background: rgba(109, 40, 217, 0.055);
+  border-color: rgba(109, 40, 217, 0.18);
+}
+
+.dx-base-ctx-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--dx-ink-2);
+  min-width: 0;
+}
+
+.dx-base-ctx-label b {
+  font-weight: 700;
+  color: var(--dx-ink);
+}
+
+.dx-base-ctx-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.dx-base-ctx-dot.is-damage {
+  background: var(--dx-vermilion);
+}
+
+.dx-base-ctx-dot.is-gf {
+  border-radius: 1.5px;
+  transform: rotate(45deg);
+  background: var(--dx-vperm);
+}
+
+.dx-base-ctx-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.055);
+  flex: none;
+}
+
+.dx-base-ctx-seg button {
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--dx-ink-3);
+  white-space: nowrap;
+  transition: background 140ms var(--dx-ease), color 140ms var(--dx-ease), box-shadow 140ms var(--dx-ease);
+}
+
+.dx-base-ctx-seg button:hover:not(.active):not(:disabled) {
+  color: var(--dx-ink);
+}
+
+.dx-base-ctx-seg button.active {
+  background: var(--dx-surface-solid);
+  color: var(--dx-ink);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.10);
+}
+
+.dx-base-ctx-seg button.active.is-damage {
+  color: var(--dx-vermilion-deep);
+}
+
+.dx-base-ctx-seg button.active.is-gf {
+  color: var(--dx-vperm-deep);
+}
+
+.dx-base-ctx-seg button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .dx-spec-note {

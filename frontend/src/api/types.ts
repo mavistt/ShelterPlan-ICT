@@ -165,6 +165,7 @@ export interface CompositeSummary {
   user_goal?: string
   region_id?: string
   data_version?: string
+  disabled_shelter_ids?: string[]
   stages?: CompositeStage[]
   comparison?: CompositeComparison | null
   branch_decisions?: Array<Record<string, unknown>>
@@ -230,6 +231,8 @@ export interface GreenfieldSummary {
   all_permanent_cost_units: number
   cost_saved_units: number
   cost_saved_ratio: number
+  disabled_shelter_ids?: string[]
+  disabled_shelter_count?: number
   proposed_sites: ProposedShelterSite[]
   pareto_curve: GreenfieldParetoPoint[]
 }
@@ -259,6 +262,8 @@ export interface TurnEnvelope {
   monotonicity_check?: MonotonicityCheck | null
   composite?: CompositeSummary | null
   greenfield?: GreenfieldSummary | null
+  greenfield_base?: { result_id: string; total_new_sites: number } | null
+  scenario_params?: Record<string, unknown> | null
   semantic_parse?: SemanticParseInfo | null
   map?: unknown
   warnings?: string[]

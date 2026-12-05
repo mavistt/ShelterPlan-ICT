@@ -588,18 +588,6 @@ export default function App() {
     return m
   }, [effectiveLayers])
 
-  const proposedShelters = useMemo<ProposedShelterSite[]>(() => {
-    if (activeSpatialStage !== 'greenfield' || !isLatestGreenfield) return []
-    const proposedLayer = layerMap.proposed_shelters
-    if (Array.isArray(proposedLayer?.sites) && proposedLayer.sites.length > 0) {
-      return proposedLayer.sites
-    }
-    if (Array.isArray(proposedLayer?.rows) && proposedLayer.rows.length > 0) {
-      return proposedLayer.rows as unknown as ProposedShelterSite[]
-    }
-    return greenfieldTurn?.greenfield?.proposed_sites ?? []
-  }, [activeSpatialStage, greenfieldTurn, isLatestGreenfield, layerMap])
-
   const hasThreeState = Boolean(
     activeSpatialStage === 'recover'
     && isLatestRecovery
@@ -621,6 +609,45 @@ export default function App() {
     }
     return layerMap.shelter_utilization?.rows ?? []
   }, [activeSpatialStage, hasThreeState, layerMap, snapshotView])
+
+  const proposedShelters = useMemo<ProposedShelterSite[]>(() => {
+    const proposedLayer = layerMap.proposed_shelters
+    const isGreenfieldView = activeSpatialStage === 'greenfield' && isLatestGreenfield
+    const isGreenfieldBaseOverlay = (activeSpatialStage === 'damage' || activeSpatialStage === 'recover')
+      && (
+        proposedLayer?.variant === 'greenfield_base'
+        || Boolean(lastSpatialTurn?.greenfield_base?.result_id)
+      )
+    if (!isGreenfieldView && !isGreenfieldBaseOverlay) return []
+
+    const rawSites: ProposedShelterSite[] = Array.isArray(proposedLayer?.sites) && proposedLayer.sites.length > 0
+      ? proposedLayer.sites
+      : Array.isArray(proposedLayer?.rows) && proposedLayer.rows.length > 0
+        ? (proposedLayer.rows as unknown as ProposedShelterSite[])
+        : (greenfieldTurn?.greenfield?.proposed_sites ?? [])
+
+    if (!isGreenfieldBaseOverlay || !resultRows.length) return rawSites
+
+    const rowById = new Map<string, AssignmentRow>()
+    for (const row of resultRows) {
+      if (row.shelter_id) rowById.set(row.shelter_id, row)
+    }
+    return rawSites.map((site) => {
+      const row = rowById.get(site.site_id)
+      if (!row) return site
+      const load = num(row.load_persons)
+      const util = num(row.utilization)
+      const nextServed = load !== null ? load : site.served_persons
+      const nextUtil = util !== null
+        ? util
+        : (site.capacity_persons > 0 && load !== null ? load / site.capacity_persons : site.utilization)
+      return {
+        ...site,
+        served_persons: nextServed,
+        utilization: nextUtil,
+      }
+    })
+  }, [activeSpatialStage, greenfieldTurn, isLatestGreenfield, lastSpatialTurn, layerMap, resultRows])
 
   const expandedShelterIds = useMemo(() => {
     if (activeSpatialStage !== 'recover') return []
@@ -723,7 +750,10 @@ export default function App() {
       const dmgServed = num(lastSpatialTurn.metrics?.served_demand)
       const dmgTotal = num(lastSpatialTurn.metrics?.total_demand)
       const dmgCov = num(lastSpatialTurn.metrics?.coverage_ratio)
-      const baseServed = num(assessTurn?.metrics?.served_demand) ?? recBase
+      const hasGfBase = Boolean(lastSpatialTurn.greenfield_base?.result_id)
+      const baseServed = hasGfBase
+        ? num(greenfieldTurn?.greenfield?.final_served_demand)
+        : (num(assessTurn?.metrics?.served_demand) ?? recBase)
       const loss = baseServed !== null && dmgServed !== null ? -(baseServed - dmgServed) : null
       return {
         coverage: dmgCov,
@@ -732,7 +762,7 @@ export default function App() {
         delta: loss,
         deltaTone: loss !== null ? 'damage' : 'neutral',
         deltaLabel: '受灾变化',
-        deltaSub: loss !== null ? '停用减少服务' : '受灾推演结果',
+        deltaSub: loss !== null ? (hasGfBase ? '含拟建停用损失' : '停用减少服务') : '受灾推演结果',
         stageLabel: '受灾后',
         walkMin,
       }
@@ -797,15 +827,20 @@ export default function App() {
     const wm = ws.walkMin
     const dr = ws.demandRatio
     const budget = BUDGET_PRESETS.find((b) => b.id === ws.budgetId)?.value ?? 12
+    const baseGfId = ws.useGreenfieldBase && greenfieldTurn?.result_id ? greenfieldTurn.result_id : null
 
     ws.setPage('plan')
     ws.setPlanTab('recover')
 
     let rows = resultRows
     if (!rows.length) {
-      const baseTurn = await flow.run(buildAssessPrompt(region.town, wm, dr))
-      if (!baseTurn || baseTurn.status !== 'SUCCEEDED' || useWorkspace.getState().regionId !== targetRegionId) return
-      if (baseTurn.result_id) rows = await fetchResultRows(baseTurn.result_id)
+      if (baseGfId) {
+        rows = await fetchResultRows(baseGfId)
+      } else {
+        const baseTurn = await flow.run(buildAssessPrompt(region.town, wm, dr))
+        if (!baseTurn || baseTurn.status !== 'SUCCEEDED' || useWorkspace.getState().regionId !== targetRegionId) return
+        if (baseTurn.result_id) rows = await fetchResultRows(baseTurn.result_id)
+      }
     }
 
     let damagedIds = ws.stressedShelterIds
@@ -827,13 +862,13 @@ export default function App() {
       demandRatio: dr,
     })
     const rTurn = await flow.run(
-      buildRecoveryPrompt(region.town, damagedIds, budget, candidates, wm, dr),
+      buildRecoveryPrompt(region.town, damagedIds, budget, candidates, wm, dr, baseGfId),
     )
     if (rTurn?.status === 'SUCCEEDED' && useWorkspace.getState().regionId === targetRegionId) {
       useWorkspace.getState().setSelectedShelterId(null)
       useWorkspace.getState().setPage('results')
     }
-  }, [director.active, fetchResultRows, flow, ready, region, resultRows, shelters])
+  }, [director.active, fetchResultRows, flow, greenfieldTurn?.result_id, ready, region, resultRows, shelters])
 
   const resetSession = useCallback(() => {
     const sid = useWorkspace.getState().sessionId ?? sessionId
