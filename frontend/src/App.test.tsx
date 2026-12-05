@@ -885,7 +885,12 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
 
     expect(await screen.findByText('53.2% → 86.1%')).toBeInTheDocument()
     expect(screen.getByText('选址新增')).toBeInTheDocument()
-    expect(screen.getByText('永久 4 · 临时 1')).toBeInTheDocument()
+    expect(screen.getAllByText('永久 4').length).toBeGreaterThanOrEqual(1)
+    expect(screen.getAllByText('临时 1').length).toBeGreaterThanOrEqual(1)
+    expect(document.querySelector('.dx-spec-diamond.is-vperm')).not.toBeNull()
+    expect(document.querySelector('.dx-spec-diamond.is-vtemp')).not.toBeNull()
+    expect(document.querySelector('.dx-mix-dot.is-vperm')).not.toBeNull()
+    expect(document.querySelector('.dx-mix-dot.is-vtemp')).not.toBeNull()
     expect(screen.getByText('规划后 · 20分钟')).toBeInTheDocument()
     expect(await screen.findByText('+39,600', undefined, { timeout: 2500 })).toBeInTheDocument()
     expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed', 'NEW_PERM_01,NEW_TEMP_02')

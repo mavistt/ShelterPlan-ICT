@@ -892,7 +892,17 @@ export function PlanPanel({
                   </button>
                 ))}
               </div>
-              <p className="dx-spec-note num">临时 1,800人·成本2 ｜ 永久 5,000人·成本5</p>
+              <p className="dx-spec-note num">
+                <span className="dx-spec-item">
+                  <i className="dx-spec-diamond is-vtemp" aria-hidden="true" />
+                  临时 1,800人·成本2
+                </span>
+                <span className="dx-spec-sep" aria-hidden="true">｜</span>
+                <span className="dx-spec-item">
+                  <i className="dx-spec-diamond is-vperm" aria-hidden="true" />
+                  永久 5,000人·成本5
+                </span>
+              </p>
             </div>
 
             {renderConditionControls()}
@@ -929,7 +939,7 @@ export function PlanPanel({
                   </button>
                 </div>
                 <span className="dx-kpi-sub">
-                  拟建 <em className="num">{greenfieldSummary.total_new_sites}</em> 处（永久 <em className="num">{greenfieldSummary.permanent_count}</em> · 临时 <em className="num">{greenfieldSummary.temporary_count}</em>）· 利用率 <em className="num">{pct(greenfieldSummary.new_capacity_utilization, 0)}</em>
+                  拟建 <em className="num">{greenfieldSummary.total_new_sites}</em> 处（<em className="num is-vperm">永久 {greenfieldSummary.permanent_count}</em> · <em className="num is-vtemp">临时 {greenfieldSummary.temporary_count}</em>）· 利用率 <em className="num">{pct(greenfieldSummary.new_capacity_utilization, 0)}</em>
                 </span>
               </div>
             )}

@@ -331,12 +331,13 @@ type FloatingKpisProps = {
   deltaTone: 'neutral' | 'damage' | 'recovery'
   deltaLabel: string
   deltaSub: string
+  greenfieldMix?: { permanent: number; temporary: number } | null
   stageLabel: string
   walkMin: number
 }
 
 function FloatingKpiCards({
-  coverage, served, total, delta, deltaTone, deltaLabel, deltaSub, stageLabel, walkMin,
+  coverage, served, total, delta, deltaTone, deltaLabel, deltaSub, greenfieldMix, stageLabel, walkMin,
 }: FloatingKpisProps) {
   const animCov = useAnimatedNumber(coverage !== null ? (coverage <= 1 ? coverage * 100 : coverage) : null)
   const animServed = useAnimatedNumber(served)
@@ -378,7 +379,21 @@ function FloatingKpiCards({
             : '—'}
           {animDelta !== null && <em>人</em>}
         </strong>
-        <small>{deltaSub}</small>
+        {greenfieldMix ? (
+          <small className="dx-kpi-mix num">
+            <span className="dx-mix-item is-vperm">
+              <i className="dx-mix-dot is-vperm" aria-hidden="true" />
+              永久 {greenfieldMix.permanent}
+            </span>
+            <span className="dx-mix-sep" aria-hidden="true"> · </span>
+            <span className="dx-mix-item is-vtemp">
+              <i className="dx-mix-dot is-vtemp" aria-hidden="true" />
+              临时 {greenfieldMix.temporary}
+            </span>
+          </small>
+        ) : (
+          <small>{deltaSub}</small>
+        )}
       </div>
     </section>
   )
@@ -636,6 +651,7 @@ export default function App() {
         deltaTone: 'recovery',
         deltaLabel: '选址新增',
         deltaSub: `永久 ${gf.permanent_count} · 临时 ${gf.temporary_count}`,
+        greenfieldMix: { permanent: gf.permanent_count, temporary: gf.temporary_count },
         stageLabel: '规划后',
         walkMin,
       }
@@ -800,11 +816,18 @@ export default function App() {
       <header className="dx-topbar">
         <div className="dx-brand">
           <span className="dx-brand-mark" aria-hidden="true">
-            <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
-              <rect width="26" height="26" rx="7" fill="#111827" />
-              <path d="M13 6V20M6 13H20" stroke="#FFFFFF" strokeWidth="1.4" strokeOpacity="0.42" strokeLinecap="round" />
-              <circle cx="13" cy="13" r="3.2" fill="#FFFFFF" />
-              <circle cx="18.5" cy="7.5" r="2.2" fill="#2F6BFF" />
+            <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+              <defs>
+                <linearGradient id="dx-brand-bg" x1="14" y1="0" x2="14" y2="28" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="#1E293B" />
+                  <stop offset="100%" stopColor="#0F172A" />
+                </linearGradient>
+              </defs>
+              <rect width="28" height="28" rx="7.5" fill="url(#dx-brand-bg)" />
+              <rect x="0.5" y="0.5" width="27" height="27" rx="7" stroke="#FFFFFF" strokeOpacity="0.14" strokeWidth="1" />
+              <path d="M14 6.5V21.5M6.5 14H21.5" stroke="#FFFFFF" strokeWidth="1.4" strokeOpacity="0.38" strokeLinecap="round" />
+              <circle cx="14" cy="14" r="3.4" fill="#FFFFFF" />
+              <circle cx="19.6" cy="8.4" r="2.35" fill="#2F6BFF" stroke="#111827" strokeWidth="0.9" />
             </svg>
           </span>
           <strong>ShelterPlan</strong>
