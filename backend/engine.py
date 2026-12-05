@@ -311,7 +311,29 @@ def _solve_budget_mip(
         active.append(row)
         eff_deltas.append(eff_delta)
 
+    lp_base_limit = min(MAX_LP_SOLVE_SECONDS, max(0.5, float(time_limit_seconds)))
+    base_unexpanded = solve_assignment(data, scenario, time_limit_seconds=lp_base_limit)
+
     edge_count, demand_count, option_count = len(eligible), len(demands), len(active)
+    if option_count == 0:
+        proven = bool(base_unexpanded.optimality_proven)
+        solver_status = "OPTIMAL" if proven else "FEASIBLE"
+        empty_stages = [{
+            "stage": "maximize_served_demand",
+            "status": 0 if proven else 1,
+            "optimality_proven": proven,
+            "objective_value": float(base_unexpanded.served_demand),
+            "message": "Skipped MIP: no active expansion options",
+            "mip_gap": 0.0 if proven else None,
+            "mip_node_count": 0,
+        }]
+        return (
+            base_unexpanded.model_copy(update={"solver_status": solver_status, "optimality_proven": proven}),
+            [],
+            0.0,
+            empty_stages,
+            proven,
+        )
     var_count = edge_count + demand_count + option_count
     option_offset = edge_count + demand_count
     edge_by_demand: dict[str, list[int]] = {did: [] for did in demand_ids}
@@ -423,9 +445,23 @@ def _solve_budget_mip(
         raise CandidateError("Budget MIP did not return a feasible incumbent", details={"solver_status": "SOLVER_TIMEOUT", "mip_stages": stages})
     final = primary
     all_optimal = primary.status == 0
+    best_served = float(np.sum(primary.x[:edge_count]))
+
+    # Zero-gain budget waste guard: if the proven-optimal primary MIP cannot serve
+    # strictly more people than the unexpanded baseline, do not spend budget in
+    # secondary walk-time optimization just to shave travel minutes.
+    if all_optimal and best_served <= base_unexpanded.served_demand + 1e-6:
+        proven = bool(all_optimal and base_unexpanded.optimality_proven)
+        solver_status = "OPTIMAL" if proven else "FEASIBLE"
+        return (
+            base_unexpanded.model_copy(update={"solver_status": solver_status, "optimality_proven": proven}),
+            [],
+            0.0,
+            stages,
+            proven,
+        )
 
     if all_optimal:
-        best_served = float(np.sum(primary.x[:edge_count]))
         served_floor = best_served - max(MIP_OBJECTIVE_TOLERANCE, 1e-8 * abs(best_served))
         served_row = np.zeros(var_count); served_row[:edge_count] = 1.0
         secondary_objective = np.zeros(var_count); secondary_objective[:edge_count] = walk_times
@@ -488,7 +524,7 @@ def _solve_budget_mip(
         demands_of_shelter: dict[str, list[str]] = {sid: [] for sid in shelter_ids}
         for did, sid, _wt in eligible:
             demands_of_shelter[sid].append(did)
-        base_greedy_assign = solve_assignment(data, scenario, {}, time_limit_seconds=lp_limit)
+        base_greedy_assign = base_unexpanded
 
         def _run_greedy_pass(by_ratio: bool) -> tuple[list[ImprovementOption], float, AssignmentResult]:
             chosen_g: list[ImprovementOption] = []
@@ -549,6 +585,17 @@ def _solve_budget_mip(
                 "optimality_proven": False,
                 "objective_value": float(assignment.served_demand),
             })
+
+    if chosen and assignment.served_demand <= base_unexpanded.served_demand + 1e-6:
+        proven = bool(all_optimal and base_unexpanded.optimality_proven)
+        solver_status = "OPTIMAL" if proven else "FEASIBLE"
+        return (
+            base_unexpanded.model_copy(update={"solver_status": solver_status, "optimality_proven": proven}),
+            [],
+            0.0,
+            stages,
+            proven,
+        )
 
     proven = bool(all_optimal and assignment.optimality_proven)
     solver_status = "OPTIMAL" if proven else "FEASIBLE"

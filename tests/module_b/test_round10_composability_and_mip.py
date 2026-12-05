@@ -318,3 +318,61 @@ def test_greenfield_base_augmentation_and_downstream_assess_stress_recovery():
         # Clean up persisted temporary run artifact so test runs stay tidy.
         path = store.root / f"{gf_id}.json"
         path.unlink(missing_ok=True)
+
+
+# --------------------------------------------------------------------------- #
+# 3. Round 11: Zero-Gain Budget Waste Guard in _solve_budget_mip
+# --------------------------------------------------------------------------- #
+def test_round11_zero_gain_budget_mip_spends_zero_cost():
+    """When expansions add +0 served persons (even if they would shave walk time),
+    optimize_budgeted must skip secondary walk-time spending and return cost=0.0;
+    when expansions add positive served demand, full 4-stage lexicographic tie-breaking runs."""
+    data, scenario, _ = load_fixture("tests/module_b/fixtures/toy_case.json")
+
+    # (a) Zero-gain case: B already has plenty of capacity (500 >= 100), so baseline serves 200/200
+    # (D1->A @ 5 min, D2->B @ 9 min -> avg 7.0 min). Expanding A by +100 could move D2 to A (7 min,
+    # shaving 1.0 min avg walk time), but serves +0 additional people -> MUST spend 0.0 budget!
+    fully_served_data = data.model_copy(
+        update={
+            "shelters": [
+                data.shelters[0],  # A: cap 100
+                data.shelters[1].model_copy(update={"capacity_persons": 500.0}),  # B: cap 500
+            ]
+        }
+    )
+    base_zero = solve_assignment(fully_served_data, scenario)
+    assert base_zero.served_demand == pytest.approx(200.0, abs=1e-6)
+
+    zero_gain_options = [
+        _opt("A_SHAVE_WALK", "A", delta=100.0, cost=6.0, policy="standalone"),
+    ]
+    res_zero = optimize_budgeted(fully_served_data, scenario, zero_gain_options, budget=6.0)
+    assert res_zero["solver_status"] == "OPTIMAL"
+    assert res_zero["optimality_proven"] is True
+    assert res_zero["selected_option_ids"] == []
+    assert res_zero["total_cost_units"] == pytest.approx(0.0, abs=1e-9)
+    assert res_zero["objective_value"] == pytest.approx(base_zero.served_demand, abs=1e-6)
+    assert [row["stage"] for row in res_zero["mip_stages"]] == ["maximize_served_demand"]
+    cert_zero = verify_budgeted(fully_served_data, scenario, zero_gain_options, res_zero, 6.0)
+    assert cert_zero["verification_status"] == "PASS_DEMO", cert_zero
+
+    # (b) Positive-gain case: standard toy_case (baseline serves 150/200) -> must spend budget and
+    # run all 4 lexicographic tie-breaking stages (preferring cheaper option that hits 200).
+    pos_options = [
+        _opt("A_CHEAP", "A", delta=50.0, cost=4.0, policy="standalone"),
+        _opt("A_PRICEY", "A", delta=50.0, cost=8.0, policy="standalone"),
+    ]
+    res_pos = optimize_budgeted(data, scenario, pos_options, budget=10.0)
+    assert res_pos["solver_status"] == "OPTIMAL"
+    assert res_pos["optimality_proven"] is True
+    assert res_pos["objective_value"] == pytest.approx(200.0, abs=1e-6)
+    assert res_pos["selected_option_ids"] == ["A_CHEAP"]
+    assert res_pos["total_cost_units"] == pytest.approx(4.0, abs=1e-9)
+    assert [row["stage"] for row in res_pos["mip_stages"]] == [
+        "maximize_served_demand",
+        "minimize_weighted_walk_time",
+        "minimize_option_cost",
+        "minimize_option_count",
+    ]
+    cert_pos = verify_budgeted(data, scenario, pos_options, res_pos, 10.0)
+    assert cert_pos["verification_status"] == "PASS_DEMO", cert_pos
