@@ -231,6 +231,9 @@ describe('ResultsCharts visualization suite', () => {
     expect(screen.getByText('万人')).toBeInTheDocument()
     expect(screen.getByText('7,336')).toBeInTheDocument()
     expect(screen.getByText('步行网络可达特征')).toBeInTheDocument()
+    expect(screen.getByText('按场所规模统计数量占比与容纳人数占比')).toBeInTheDocument()
+    expect(screen.queryByText(/双环结构/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/双环/)).not.toBeInTheDocument()
     expect(capturedCharts).toHaveLength(3)
 
     // Chart A: reversed Top-8, so dataIndex 0 is the 8th shelter (烟墩社区)
@@ -435,6 +438,8 @@ describe('ResultsCharts visualization suite', () => {
     )
 
     expect(screen.getByText('全区承载与恢复结构')).toBeInTheDocument()
+    expect(screen.getByText('恢复后安置构成与重点场所负荷增减')).toBeInTheDocument()
+    expect(screen.queryByText(/双环/)).not.toBeInTheDocument()
     expect(screen.getByText('停用缺口 vs 扩容承接')).toBeInTheDocument()
     expect(screen.getByText('18.7%')).toBeInTheDocument()
     expect(screen.getByText('7,158')).toBeInTheDocument()

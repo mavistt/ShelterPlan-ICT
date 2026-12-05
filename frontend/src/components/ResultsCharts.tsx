@@ -897,14 +897,13 @@ export function RegionalBaselineDashboard({
           </div>
         </section>
 
-        {/* Chart B: Dual-Ring Capacity Tier & Scale Structure */}
+        {/* Chart B: Capacity Tier & Scale Structure */}
         <section className="rp-card vz-card vz-baseline-chart" aria-label="容量等级与规模结构">
           <div className="vz-card-head">
             <div>
               <h3>容量等级与规模结构</h3>
-              <p>内环：场所数量占比 · 外环：容纳人数占比</p>
+              <p>按场所规模统计数量占比与容纳人数占比</p>
             </div>
-            <span className="rp-pill num">双环结构</span>
           </div>
 
           {totalCapacity > 0 ? (
@@ -2268,7 +2267,7 @@ export function ShelterSystemStructureChart({
       <div className="vz-card-head">
         <div>
           <h3>全区承载与恢复结构</h3>
-          <p>左侧：安置构成双环 · 右侧：{impactAnalysis.isSiteLevel ? '多点停用缺口 vs 扩容承接' : '受灾减员 vs 恢复增量'}</p>
+          <p>{impactAnalysis.isSiteLevel ? '恢复后安置构成与重点场所负荷增减' : '恢复后安置构成与受灾恢复净变化'}</p>
         </div>
         <span className="rp-pill num">{statusCounts.total} 处场所</span>
       </div>
