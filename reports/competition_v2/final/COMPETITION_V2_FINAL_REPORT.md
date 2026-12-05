@@ -1,7 +1,7 @@
 # ShelterPlan Competition Benchmark V2 — Final Evidence Delivery
 
 **Status:** `FINAL_EVIDENCE_PACKAGE_READY / DEMO_ONLY`  
-**Generated from commit:** `7e1d110a13b24ed53e5ec15c53c638479e14a121`  
+**Generated from commit:** `4951480811991629be6b3dbf234190e73cb9f961`  
 **Fresh real-source runs:** `5`; all `OPTIMAL / PASS_DEMO`  
 **Data:** Shiqi Module A v2 release, `DEMO_ONLY`; shelter capacities, coordinates, and administrative boundary are not field-verified.
 
