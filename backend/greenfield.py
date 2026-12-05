@@ -26,7 +26,8 @@ import yaml
 
 from backend.engine import NUMERIC_TOLERANCE
 from backend.errors import ScenarioError
-from backend.models import AssignmentResult, PlanningInput, PlanningScenario
+from backend.models import AssignmentResult, ODEdge, PlanningInput, PlanningScenario, Shelter
+from backend.storage import JsonResultStore
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -1290,6 +1291,7 @@ def _verify_greenfield(
     walk_radius_m: float,
     budget_units: float | None,
     max_new_sites: int | None,
+    existing_active_count: int,
 ) -> dict[str, Any]:
     """Independent hard verifier for greenfield siting results."""
     checks: list[dict[str, Any]] = []
@@ -1403,6 +1405,26 @@ def _verify_greenfield(
         "evidence_ref": "greenfield.cost",
         "message": "Total cost equals 5*permanent + 2*temporary and obeys optional budget/site caps.",
     })
+
+    disabled_set = set(scenario.disabled_shelter_ids)
+    expected_active_count = sum(
+        1 for s in data.shelters if s.active and s.shelter_id not in disabled_set
+    )
+    disabled_excl_ok = int(existing_active_count) == int(expected_active_count)
+    if disabled_set or not disabled_excl_ok:
+        checks.append({
+            "check_id": "GF_DISABLED_SHELTER_EXCLUSION",
+            "object_id": scenario.scenario_id,
+            "passed": bool(disabled_excl_ok),
+            "observed": {
+                "existing_active_count": int(existing_active_count),
+                "disabled_shelter_count": len(disabled_set),
+            },
+            "limit": int(expected_active_count),
+            "tolerance": 0,
+            "evidence_ref": "greenfield.disabled_shelters",
+            "message": "Disabled shelters are excluded from existing_active_count and baseline capacity.",
+        })
 
     all_passed = all(row["passed"] for row in checks)
     if not all_passed:
@@ -1783,6 +1805,7 @@ def solve_greenfield_plan(
         walk_radius_m=walk_radius_m,
         budget_units=budget_units,
         max_new_sites=max_new_sites,
+        existing_active_count=existing_active_count,
     )
 
     greenfield_payload: dict[str, Any] = {
@@ -1801,6 +1824,8 @@ def solve_greenfield_plan(
         "existing_active_count": existing_active_count,
         "existing_served_demand": round(baseline_served, 2),
         "existing_total_capacity": round(existing_total_capacity, 2),
+        "disabled_shelter_ids": list(scenario.disabled_shelter_ids),
+        "disabled_shelter_count": len(set(scenario.disabled_shelter_ids)),
         "total_new_sites": total_new_sites,
         "permanent_count": permanent_count,
         "temporary_count": temporary_count,
@@ -1835,3 +1860,152 @@ def solve_greenfield_plan(
             "max_coverable_residual_demand": round(graph.max_coverable_demand, 2),
         },
     }
+
+
+def augment_input_with_greenfield(
+    data: PlanningInput,
+    proposed_sites: list[dict[str, Any]],
+    *,
+    max_walk_time_min: float = 30.0,
+) -> PlanningInput:
+    """Return a validated PlanningInput augmented with virtual greenfield shelters & OD edges."""
+    existing_ids = {s.shelter_id for s in data.shelters}
+    seen_new: set[str] = set()
+    new_shelters: list[Shelter] = []
+    for site in proposed_sites:
+        if not isinstance(site, dict):
+            raise ScenarioError("Proposed greenfield site must be a JSON object.")
+        site_id = str(site.get("site_id") or "").strip()
+        if not site_id:
+            raise ScenarioError("Proposed greenfield site is missing site_id.")
+        if site_id in existing_ids or site_id in seen_new:
+            raise ScenarioError(
+                f"Proposed greenfield site_id '{site_id}' collides with an existing shelter.",
+                details={"site_id": site_id},
+            )
+        seen_new.add(site_id)
+        try:
+            cap = float(site["capacity_persons"])
+            lon = float(site["lon"])
+            lat = float(site["lat"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ScenarioError(
+                f"Proposed greenfield site '{site_id}' has invalid capacity or coordinates.",
+                details={"site_id": site_id},
+            ) from exc
+        if not (math.isfinite(cap) and cap >= 0.0 and math.isfinite(lon) and math.isfinite(lat)):
+            raise ScenarioError(
+                f"Proposed greenfield site '{site_id}' has non-finite capacity or coordinates.",
+                details={"site_id": site_id},
+            )
+        new_shelters.append(
+            Shelter(
+                shelter_id=site_id,
+                capacity_persons=cap,
+                verified_status="demo_virtual",
+                active=True,
+            )
+        )
+
+    new_edges: list[ODEdge] = []
+    if proposed_sites:
+        spatial = load_region_spatial(data)
+        walk_horizon = max(float(max_walk_time_min), 15.0)
+        radius_m = effective_walk_catchment_m(walk_horizon) + 1e-3
+        snap_indices = np.flatnonzero(spatial.snap_ok)
+        if len(snap_indices) > 0:
+            snap_coords = np.column_stack(
+                [spatial.demand_x[snap_indices], spatial.demand_y[snap_indices]]
+            )
+            tree = cKDTree(snap_coords)
+            for site in proposed_sites:
+                site_id = str(site["site_id"]).strip()
+                sx, sy = _lonlat_to_xy(
+                    float(site["lon"]), float(site["lat"]),
+                    spatial.lon0, spatial.lat0, spatial.cos_lat,
+                )
+                hit_positions = tree.query_ball_point([float(sx), float(sy)], r=radius_m)
+                for pos in hit_positions:
+                    idx = int(snap_indices[pos])
+                    dx = float(spatial.demand_x[idx]) - float(sx)
+                    dy = float(spatial.demand_y[idx]) - float(sy)
+                    dist_m = math.hypot(dx, dy)
+                    t_min = (dist_m * ROAD_DETOUR_FACTOR + ACCESS_SNAP_OVERHEAD_M) / WALK_SPEED_M_PER_MIN
+                    if t_min <= walk_horizon + 1e-6:
+                        new_edges.append(
+                            ODEdge(
+                                demand_id=spatial.demand_ids[idx],
+                                shelter_id=site_id,
+                                time_min=round(t_min, 6),
+                                distance_m=round(dist_m, 3),
+                                reachable=True,
+                                reason="ok",
+                            )
+                        )
+
+    return PlanningInput(
+        region_id=data.region_id,
+        data_version=data.data_version,
+        data_status=data.data_status,
+        demands=list(data.demands),
+        shelters=[*data.shelters, *new_shelters],
+        od_edges=[*data.od_edges, *new_edges],
+        source_manifest_hash=data.source_manifest_hash,
+        source_label=f"{data.source_label}+greenfield({len(proposed_sites)})",
+    )
+
+
+def load_greenfield_sites_for_augmentation(
+    base_greenfield_result_id: str,
+    data: PlanningInput,
+    analysis_mode: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Load and validate a stored greenfield_plan result for downstream augmentation."""
+    if analysis_mode == "verified":
+        raise ScenarioError(
+            "Verified planning cannot run on top of a hypothetical greenfield blueprint.",
+            details={
+                "error_code": "DATA_NOT_VERIFIED",
+                "base_greenfield_result_id": base_greenfield_result_id,
+            },
+        )
+    doc = JsonResultStore("outputs/module_b/runs").get(base_greenfield_result_id)
+    if doc is None:
+        raise ScenarioError(
+            "Base greenfield result ID was not found.",
+            details={
+                "error_code": "RESULT_NOT_FOUND",
+                "result_id": base_greenfield_result_id,
+            },
+        )
+    if doc.get("data_version") != data.data_version:
+        raise ScenarioError(
+            "Base greenfield result uses a different data_version.",
+            details={
+                "error_code": "VERSION_MISMATCH",
+                "expected": data.data_version,
+                "received": doc.get("data_version"),
+            },
+        )
+    if data.region_id is not None and doc.get("region_id") != data.region_id:
+        raise ScenarioError(
+            "Base greenfield result uses a different region_id.",
+            details={
+                "error_code": "REGION_MISMATCH",
+                "expected": data.region_id,
+                "received": doc.get("region_id"),
+            },
+        )
+    gf_detail = (doc.get("result_detail") or {}).get("greenfield")
+    if not isinstance(gf_detail, dict):
+        raise ScenarioError(
+            "Referenced result is not a greenfield_plan result.",
+            details={
+                "error_code": "INVALID_GREENFIELD_BASE",
+                "result_id": base_greenfield_result_id,
+            },
+        )
+    proposed_sites = [
+        dict(row) for row in (gf_detail.get("proposed_sites") or []) if isinstance(row, dict)
+    ]
+    return proposed_sites, doc

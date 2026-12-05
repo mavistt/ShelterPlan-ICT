@@ -374,9 +374,10 @@ def _node_record(skill_id: str, input_hash: str, output: object, start: float, s
 
 def execute_task(request: TaskRequest, *, source_override: tuple[PlanningInput, PlanningScenario, list[ImprovementOption]] | None = None) -> dict:
     allowed_parameters = {
-        "assess": set(), "optimize": {"budget_units"},
-        "diagnose_intervene": {"budget_units"},
-        "stress_test": {"disabled_shelter_ids", "budget_units"},
+        "assess": {"base_greenfield_result_id"},
+        "optimize": {"budget_units", "base_greenfield_result_id"},
+        "diagnose_intervene": {"budget_units", "base_greenfield_result_id"},
+        "stress_test": {"disabled_shelter_ids", "budget_units", "base_greenfield_result_id"},
         "compare": {"scenarios"},
         "sensitivity": {"parameter", "values"},
         "explain_result": set(),
@@ -400,6 +401,32 @@ def execute_task(request: TaskRequest, *, source_override: tuple[PlanningInput, 
         if parent.get("data_version") != data.data_version:
             raise ScenarioError("Parent scenario uses a different data version", details={"error_code": "VERSION_MISMATCH", "parent_data_version": parent.get("data_version"), "data_version": data.data_version})
     scenario = _scenario_for_request(data, base_scenario, request)
+    base_gf_raw = request.parameters.get("base_greenfield_result_id")
+    base_gf_id: str | None = None
+    greenfield_base_sites: list[dict] | None = None
+    if base_gf_raw is not None:
+        if not isinstance(base_gf_raw, str) or not base_gf_raw.strip():
+            raise ScenarioError(
+                "base_greenfield_result_id must be a non-empty string",
+                details={"field": "base_greenfield_result_id"},
+            )
+        base_gf_id = base_gf_raw.strip()
+        from backend.greenfield import augment_input_with_greenfield, load_greenfield_sites_for_augmentation
+        proposed_sites, _gf_doc = load_greenfield_sites_for_augmentation(
+            base_gf_id, data, scenario.analysis_mode
+        )
+        greenfield_base_sites = proposed_sites
+        existing_ids = {s.shelter_id for s in data.shelters}
+        missing_sites = [site for site in proposed_sites if str(site.get("site_id") or "") not in existing_ids]
+        if missing_sites:
+            if len(missing_sites) != len(proposed_sites):
+                raise ScenarioError(
+                    "Partially overlapping greenfield site IDs in base input.",
+                    details={"base_greenfield_result_id": base_gf_id},
+                )
+            data = augment_input_with_greenfield(
+                data, proposed_sites, max_walk_time_min=scenario.max_walk_time_min
+            )
     options = request.improvement_options or fixture_options
     has_eligible_options = any(option.eligible and option.shelter_id not in scenario.disabled_shelter_ids for option in options)
     plan = validate_plan(request.task_type, request.proposed_skill_plan, has_candidates=has_eligible_options)
@@ -413,6 +440,8 @@ def execute_task(request: TaskRequest, *, source_override: tuple[PlanningInput, 
         warnings = ["SYNTHETIC_FIXTURE: not Module A data and not a real-world planning result."]
     else:
         warnings = ["DEMO_ONLY: Module A handoff has not passed real-pilot acceptance; do not claim real coverage or current capacity."]
+    if base_gf_id:
+        warnings.append("HYPOTHETICAL_GREENFIELD_BASE: evaluated on top of virtual siting blueprint.")
     source_hash = data.source_manifest_hash or canonical_hash(data.model_dump())
 
     # S01 + S02: admission and normalized scenario.
@@ -423,7 +452,15 @@ def execute_task(request: TaskRequest, *, source_override: tuple[PlanningInput, 
         raise ScenarioError("Verified planning cannot run on synthetic fixture data", details={"error_code": "DATA_NOT_VERIFIED", "data_status": data.data_status})
 
     # S03 key intentionally excludes budget; a budget-only fork reuses this relation.
-    graph_input = {"source_hash": source_hash, "data_version": data.data_version, "max_walk_time_min": scenario.max_walk_time_min, "disabled": sorted(scenario.disabled_shelter_ids), "skill_version": SKILL_VERSION}
+    graph_input = {
+        "source_hash": source_hash,
+        "data_version": data.data_version,
+        "max_walk_time_min": scenario.max_walk_time_min,
+        "disabled": sorted(scenario.disabled_shelter_ids),
+        "skill_version": SKILL_VERSION,
+    }
+    if base_gf_id:
+        graph_input["base_greenfield_result_id"] = base_gf_id
     graph_key = canonical_hash(graph_input)
     tick = time.perf_counter()
     edges = CACHE.get(graph_key)
@@ -447,6 +484,12 @@ def execute_task(request: TaskRequest, *, source_override: tuple[PlanningInput, 
         raise SolverTimeoutError("Assignment solver did not return a publishable solution", details={"solver_status": base_result.solver_status})
     records.append(_node_record("S04", assignment_key, base_result.model_dump(), tick, cache_hit=assignment_hit))
     result: dict = {"assignment": base_result.model_dump()}
+    if base_gf_id:
+        result["greenfield_base"] = {
+            "result_id": base_gf_id,
+            "proposed_sites": list(greenfield_base_sites or []),
+            "total_new_sites": len(greenfield_base_sites or []),
+        }
 
     if request.task_type in {"assess", "diagnose_intervene", "explain_result"}:
         tick = time.perf_counter()

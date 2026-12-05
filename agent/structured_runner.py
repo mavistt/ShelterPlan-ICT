@@ -84,6 +84,19 @@ _FOLLOWUP_KEEP_STATE_RE = re.compile(r"其它不变|其他不变|其余不变|�
 _EXPLICIT_BUDGET_RUNNER_RE = re.compile(
     r"(?:预算|经费|造价|费用|资金|成本)[^\d]{0,12}\d|\d+(?:\.\d+)?\s*(?:单位|个单位)?\s*(?:以内|以下)?\s*(?:的)?(?:预算|经费|造价|费用|资金)"
 )
+_EXPLICIT_BASE_GF_ID_RE = re.compile(
+    r"(?:基于选址新建方案\s*|\[base_greenfield:\s*)([0-9a-f-]{8,64})(?:\])?",
+    re.I,
+)
+_EXPLICIT_BASE_GF_CUE_RE = re.compile(
+    r"基于选址新建|在选址新建基础上|在新建(?:方案|结果)?基础上|结合拟建避难所"
+)
+_NEGATED_BASE_GF_RE = re.compile(r"仅现状|不含新建|只看已建|仅已建|全部现状")
+_BASE_GF_STRIP_RE = re.compile(
+    r"[，,、\s]*(?:基于选址新建方案\s*[0-9a-f-]{8,64}|\[base_greenfield:\s*[0-9a-f-]{8,64}\]|"
+    r"基于选址新建|在选址新建基础上|在新建(?:方案|结果)?基础上|结合拟建避难所)[，,、\s]*",
+    re.I,
+)
 
 
 def _mentions_positive_disable(text: str) -> bool:
@@ -92,23 +105,76 @@ def _mentions_positive_disable(text: str) -> bool:
 
 
 def _normalize_extract_text(text: str) -> str:
-    if not text or _mentions_positive_disable(text):
+    if not text:
         return text
-    if _NO_DISABLE_REWRITE_RE.search(text):
-        return _NO_DISABLE_REWRITE_RE.sub("不要停用", text)
-    return text
+    out = text
+    # Strip explicit greenfield-base modifier clauses before extraction so
+    # extractor.py's GREENFIELD_CUE_RE ("选址新建") never hijacks stress_test /
+    # assess / disaster_recovery turns that evaluate ON TOP of a greenfield plan.
+    if _BASE_GF_STRIP_RE.search(out):
+        candidate = _BASE_GF_STRIP_RE.sub("，", out).strip("，,、 ")
+        if candidate.strip("。；; "):
+            out = candidate
+    if not _mentions_positive_disable(out) and _NO_DISABLE_REWRITE_RE.search(out):
+        out = _NO_DISABLE_REWRITE_RE.sub("不要停用", out)
+    return out
 
 
-def _should_auto_clear_disabled(task_type: str | None, text: str, intent: Any) -> bool:
+def _should_auto_clear_disabled(
+    task_type: str | None,
+    text: str,
+    intent: Any,
+    last_task_type: str | None = None,
+) -> bool:
     if task_type not in {"assess", "greenfield_plan"}:
         return False
+    if task_type == "greenfield_plan":
+        if _EXPLICIT_CLEAN_BASELINE_RE.search(text or "") or _NEGATED_DISABLE_RUNNER_RE.search(text or ""):
+            return True
+        if (
+            _mentions_positive_disable(text)
+            or last_task_type == "stress_test"
+            or _FOLLOWUP_KEEP_STATE_RE.search(text or "")
+        ):
+            return False
+        return True
     if _mentions_positive_disable(text):
         return False
-    if task_type == "greenfield_plan":
-        return True
     if _EXPLICIT_CLEAN_BASELINE_RE.search(text or "") or _NEGATED_DISABLE_RUNNER_RE.search(text or ""):
         return True
     return getattr(intent, "name", None) == "assess" and not _FOLLOWUP_KEEP_STATE_RE.search(text or "")
+
+
+def _resolve_base_greenfield_id(
+    task_type: str | None,
+    text: str,
+    memory: TurnMemory,
+    known_results: list[str],
+) -> str | None:
+    if task_type not in {"assess", "stress_test", "disaster_recovery", "optimize", "diagnose_intervene"}:
+        return None
+    known_set = set(known_results or ())
+    explicit_id = _EXPLICIT_BASE_GF_ID_RE.search(text or "")
+    if explicit_id:
+        candidate = explicit_id.group(1).strip()
+        if candidate in known_set:
+            return candidate
+        return candidate
+    if _NEGATED_BASE_GF_RE.search(text or ""):
+        return None
+    if _EXPLICIT_BASE_GF_CUE_RE.search(text or ""):
+        if memory.last_greenfield_result_id and memory.last_greenfield_result_id in known_set:
+            return memory.last_greenfield_result_id
+        return None
+    if task_type == "assess":
+        return None
+    if (
+        memory.last_task_type == "greenfield_plan"
+        and memory.last_greenfield_result_id
+        and memory.last_greenfield_result_id in known_set
+    ):
+        return memory.last_greenfield_result_id
+    return None
 
 
 @dataclass
@@ -194,6 +260,7 @@ class StructuredRunner:
                     "last_task_type": self._memory.last_task_type,
                     "last_options": deepcopy(self._memory.last_options),
                     "last_result_id": self._memory.last_result_id,
+                    "last_greenfield_result_id": self._memory.last_greenfield_result_id,
                     "last_changes": dict(self._memory.last_changes),
                     "actions": list(self._memory.actions[-20:]),
                 },
@@ -455,15 +522,18 @@ class StructuredRunner:
                                    defaults=session_defaults, text=ground_text)
             changes = dict(self._pending)
             changes.update(normalized.changes)
+            known_results = self._known_results()
             plan = route(intent, params=normalized.params, changes=changes,
                          memory=self._memory, config=self.config,
-                         known_result_ids=self._known_results(),
+                         known_result_ids=known_results,
                          previous_params=params, user_goal=text)
             if (
                 plan.action == "task"
                 and normalized.params.disabled_shelter_ids
                 and "disabled_shelter_ids" not in plan.changes
-                and _should_auto_clear_disabled(plan.task_type, text, intent)
+                and _should_auto_clear_disabled(
+                    plan.task_type, text, intent, self._memory.last_task_type
+                )
             ):
                 plan.changes["disabled_shelter_ids"] = []
                 plan.reason_codes.append("auto_cleared_stale_disabled_shelters")
@@ -480,6 +550,16 @@ class StructuredRunner:
                 if normalized.params.budget_units is not None or params.budget_units is not None:
                     plan.changes["budget_units"] = None
                     plan.reason_codes.append("auto_cleared_stale_budget_units")
+            if plan.action == "task":
+                base_gf_id = _resolve_base_greenfield_id(
+                    plan.task_type, text, self._memory, known_results
+                )
+                if base_gf_id:
+                    plan.parameters = {
+                        **dict(plan.parameters or {}),
+                        "base_greenfield_result_id": base_gf_id,
+                    }
+                    plan.reason_codes.append("bound_greenfield_base")
         except HarnessError as exc:
             field = (exc.details or {}).get("field")
             if exc.code == "GUARD_UNCLEAR_OPERATION" and isinstance(field, str):

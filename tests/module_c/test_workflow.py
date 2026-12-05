@@ -1112,12 +1112,12 @@ def test_round9_baseline_isolation_clears_stale_disabled_without_reset(tmp_path)
         assert client.get(f"/v1/results/{stress_rid}/layers", params={"session_id": sid}).status_code == 200
         assert client.get(f"/v1/results/{stress_rid}/evidence/checks", params={"session_id": sid}).status_code == 200
 
-        # 3. Stress again, then run greenfield_plan without mentioning damage -> auto-clears disabled_shelter_ids.
+        # 3. Stress again, then run peacetime greenfield_plan ("全部现状场所正常开放") -> auto-clears disabled_shelter_ids.
         t_stress2 = _run(sid, "假设停用 zs_a0d74bfdf1，做压力测试。")
         assert t_stress2["status"] == "SUCCEEDED", t_stress2
         t_gf = _run(
             sid,
-            "请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。",
+            "请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源（全部现状场所正常开放）。",
         )
         assert t_gf["status"] == "SUCCEEDED", t_gf
         assert t_gf["task_type"] == "greenfield_plan"

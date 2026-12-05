@@ -213,6 +213,7 @@ class ConversationService:
             runner._memory.last_task_type = memory_data.get("last_task_type")  # noqa: SLF001
             runner._memory.last_options = list(memory_data.get("last_options") or [])  # noqa: SLF001
             runner._memory.last_result_id = memory_data.get("last_result_id")  # noqa: SLF001
+            runner._memory.last_greenfield_result_id = memory_data.get("last_greenfield_result_id")  # noqa: SLF001
             runner._memory.last_changes = dict(memory_data.get("last_changes") or {})  # noqa: SLF001
             runner._memory.actions = list(memory_data.get("actions") or [])  # noqa: SLF001
         handle = SessionHandle(session_id, runner, dialogue)
@@ -285,6 +286,7 @@ class ConversationService:
                 keep_result_ids: set[str] = set()
                 last_scenario_id: str | None = None
                 last_result_id: str | None = None
+                last_greenfield_result_id: str | None = None
                 last_task_type: str | None = None
                 for _tid, env in surviving:
                     rid = env.get("result_id")
@@ -306,6 +308,8 @@ class ConversationService:
                             last_task_type = t_type
                             if isinstance(rid, str) and rid:
                                 last_result_id = rid
+                                if t_type == "greenfield_plan":
+                                    last_greenfield_result_id = rid
                         elif last_result_id is None and isinstance(rid, str) and rid:
                             last_result_id = rid
 
@@ -319,6 +323,7 @@ class ConversationService:
                 with handle.runner._state_lock:  # noqa: SLF001 - same package boundary
                     handle.runner._pending.clear()  # noqa: SLF001
                     handle.runner._memory.last_result_id = last_result_id  # noqa: SLF001
+                    handle.runner._memory.last_greenfield_result_id = last_greenfield_result_id  # noqa: SLF001
                     handle.runner._memory.last_task_type = last_task_type  # noqa: SLF001
                     handle.runner._summaries = [  # noqa: SLF001
                         row for row in handle.runner._summaries  # noqa: SLF001
@@ -500,6 +505,9 @@ class ConversationService:
         greenfield_block = bindings.get("greenfield") or (bindings.get("detail") or {}).get("greenfield")
         if isinstance(greenfield_block, dict):
             envelope["greenfield"] = deepcopy(greenfield_block)
+        gf_base_block = (bindings.get("detail") or {}).get("greenfield_base")
+        if isinstance(gf_base_block, dict) and gf_base_block.get("result_id"):
+            envelope["greenfield_base"] = deepcopy(gf_base_block)
         sem_parse = getattr(record, "semantic_parse", None)
         if not isinstance(sem_parse, dict):
             for row in reversed(getattr(run, "intents", None) or []):
@@ -648,6 +656,9 @@ class ConversationService:
                     "geometry": None,
                     "rows": _assignment_delta_rows(base_assign, primary_assignment),
                 })
+            gf_base_layer = _greenfield_base_proposed_layer(detail, primary_assignment)
+            if gf_base_layer is not None:
+                layers.append(gf_base_layer)
             deficits = primary_assignment.get("deficits") or []
             return {
                 "result_id": result_id,
@@ -745,6 +756,10 @@ class ConversationService:
                 "rows": proposed_sites,
                 "note": "选址新建拟建点位（含 WGS84 坐标、建制类型、容量、负荷与等效步行覆盖半径）。",
             })
+        else:
+            gf_base_layer = _greenfield_base_proposed_layer(detail, primary_assignment)
+            if gf_base_layer is not None:
+                layers.append(gf_base_layer)
 
         deficits = primary_assignment.get("deficits") or []
         payload: dict[str, Any] = {
@@ -776,6 +791,7 @@ class ConversationService:
                 "last_task_type": handle.runner._memory.last_task_type,  # noqa: SLF001
                 "last_options": list(handle.runner._memory.last_options),  # noqa: SLF001
                 "last_result_id": handle.runner._memory.last_result_id,  # noqa: SLF001
+                "last_greenfield_result_id": handle.runner._memory.last_greenfield_result_id,  # noqa: SLF001
                 "last_changes": dict(handle.runner._memory.last_changes),  # noqa: SLF001
                 "actions": list(handle.runner._memory.actions[-20:]),  # noqa: SLF001
             }
@@ -840,6 +856,44 @@ def _assignment_rows(assignment: dict[str, Any]) -> list[dict[str, Any]]:
         }
         for shelter_id in sorted(loads)
     ]
+
+
+def _greenfield_base_proposed_layer(
+    detail: dict[str, Any], primary_assignment: dict[str, Any]
+) -> dict[str, Any] | None:
+    gf_base = detail.get("greenfield_base") if isinstance(detail, dict) else None
+    if not isinstance(gf_base, dict):
+        return None
+    raw_sites = list(gf_base.get("proposed_sites") or [])
+    if not raw_sites:
+        return None
+    loads = (primary_assignment or {}).get("shelter_loads") or {}
+    utils = (primary_assignment or {}).get("shelter_utilization") or {}
+    updated_sites: list[dict[str, Any]] = []
+    for site in raw_sites:
+        if not isinstance(site, dict):
+            continue
+        row = dict(site)
+        sid = str(row.get("site_id") or "")
+        if sid in loads and loads[sid] is not None:
+            row["served_persons"] = round(float(loads[sid]), 2)
+        if sid in utils and utils[sid] is not None:
+            row["utilization"] = round(float(utils[sid]), 4)
+        elif sid in loads and loads[sid] is not None:
+            cap = float(row.get("capacity_persons") or 0.0)
+            row["utilization"] = round(float(loads[sid]) / cap, 4) if cap > 1e-9 else 0.0
+        updated_sites.append(row)
+    if not updated_sites:
+        return None
+    return {
+        "layer_id": "proposed_shelters",
+        "variant": "greenfield_base",
+        "kind": "point_table",
+        "geometry": None,
+        "sites": updated_sites,
+        "rows": updated_sites,
+        "note": "基于选址新建规划基底的拟建点位（负荷与利用率随当前情景动态重算）。",
+    }
 
 
 def _assignment_delta_rows(before: dict[str, Any], after: dict[str, Any]) -> list[dict[str, Any]]:

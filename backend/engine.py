@@ -276,17 +276,41 @@ def _solve_budget_mip(
     if not demands:
         raise ScenarioError("At least one demand node is required")
 
-    # A candidate with no capacity delta or cost exceeding the total budget can
-    # never be selected in a useful optimal plan.  Excluding it from the MIP
-    # avoids degenerate zero/unconstrained binary variables that can cause HiGHS
-    # presolve to report secondary lexicographic stages as infeasible/unbounded.
-    active = [
-        row for row in options
-        if row.eligible
-        and row.shelter_id not in scenario.disabled_shelter_ids
-        and row.delta_capacity_persons > NUMERIC_TOLERANCE
-        and row.cost_units <= budget + NUMERIC_TOLERANCE
-    ]
+    demand_amounts = {item.demand_id: item.pop_est * scenario.population_demand_ratio for item in demands}
+    reachable_by_shelter: dict[str, float] = {sid: 0.0 for sid in shelter_ids}
+    for did, sid, _walk_time in eligible:
+        reachable_by_shelter[sid] = reachable_by_shelter.get(sid, 0.0) + float(demand_amounts[did])
+    capacities = {item.shelter_id: float(item.capacity_persons) for item in shelters}
+    disabled_set = set(scenario.disabled_shelter_ids)
+    inactive_set = {item.shelter_id for item in shelters if not item.active}
+
+    # A candidate with no effective capacity gain or cost exceeding the budget can
+    # never be selected in a useful optimal plan. Tightening each option's MIP
+    # coefficient to its reachable marginal cap (`eff_delta`) strengthens the LP
+    # relaxation and prunes zero-gain binaries, while keeping nominal deltas for
+    # final exact LP re-solve and independent verification.
+    active: list[ImprovementOption] = []
+    eff_deltas: list[float] = []
+    for row in options:
+        if (
+            not row.eligible
+            or row.shelter_id in disabled_set
+            or row.shelter_id in inactive_set
+            or row.delta_capacity_persons <= NUMERIC_TOLERANCE
+            or row.cost_units > budget + NUMERIC_TOLERANCE
+        ):
+            continue
+        base_cap_sid = capacities.get(row.shelter_id, 0.0)
+        reachable_sid = reachable_by_shelter.get(row.shelter_id, 0.0)
+        if row.combination_policy != "stackable":
+            eff_delta = min(float(row.delta_capacity_persons), max(0.0, reachable_sid - base_cap_sid))
+        else:
+            eff_delta = min(float(row.delta_capacity_persons), reachable_sid)
+        if eff_delta <= NUMERIC_TOLERANCE:
+            continue
+        active.append(row)
+        eff_deltas.append(eff_delta)
+
     edge_count, demand_count, option_count = len(eligible), len(demands), len(active)
     var_count = edge_count + demand_count + option_count
     option_offset = edge_count + demand_count
@@ -302,7 +326,6 @@ def _solve_budget_mip(
     lower: list[float] = []
     upper: list[float] = []
     row = 0
-    demand_amounts = {item.demand_id: item.pop_est * scenario.population_demand_ratio for item in demands}
     for demand_index, did in enumerate(demand_ids):
         for edge_index in edge_by_demand[did]:
             row_indices.append(row); col_indices.append(edge_index); values.append(1.0)
@@ -310,14 +333,13 @@ def _solve_budget_mip(
         amount = float(demand_amounts[did])
         lower.append(amount); upper.append(amount); row += 1
 
-    capacities = {item.shelter_id: item.capacity_persons for item in shelters}
     for sid in shelter_ids:
         for edge_index in edge_by_shelter[sid]:
             row_indices.append(row); col_indices.append(edge_index); values.append(1.0)
         for option_index, option in enumerate(active):
-            if option.shelter_id == sid and option.delta_capacity_persons:
-                row_indices.append(row); col_indices.append(option_offset + option_index); values.append(-option.delta_capacity_persons)
-        capacity = 0.0 if sid in scenario.disabled_shelter_ids else float(capacities[sid])
+            if option.shelter_id == sid and eff_deltas[option_index] > NUMERIC_TOLERANCE:
+                row_indices.append(row); col_indices.append(option_offset + option_index); values.append(-eff_deltas[option_index])
+        capacity = 0.0 if (sid in disabled_set or sid in inactive_set) else float(capacities[sid])
         lower.append(-np.inf); upper.append(capacity); row += 1
 
     for option_index, option in enumerate(active):
@@ -404,9 +426,10 @@ def _solve_budget_mip(
 
     if all_optimal:
         best_served = float(np.sum(primary.x[:edge_count]))
+        served_floor = best_served - max(MIP_OBJECTIVE_TOLERANCE, 1e-8 * abs(best_served))
         served_row = np.zeros(var_count); served_row[:edge_count] = 1.0
         secondary_objective = np.zeros(var_count); secondary_objective[:edge_count] = walk_times
-        secondary = run_stage("minimize_weighted_walk_time", secondary_objective, [(served_row, best_served - MIP_OBJECTIVE_TOLERANCE, np.inf)])
+        secondary = run_stage("minimize_weighted_walk_time", secondary_objective, [(served_row, served_floor, np.inf)])
         if secondary is not None and secondary.x is not None:
             final = secondary
             all_optimal = all_optimal and secondary.status == 0
@@ -415,11 +438,12 @@ def _solve_budget_mip(
 
         if secondary is not None and secondary.x is not None and secondary.status == 0:
             best_walk_cost = float(np.dot(walk_times, secondary.x[:edge_count]))
+            walk_ceil = best_walk_cost + max(MIP_OBJECTIVE_TOLERANCE, 1e-7 * abs(best_walk_cost))
             walk_row = np.zeros(var_count); walk_row[:edge_count] = walk_times
             cost_objective = np.zeros(var_count); cost_objective[option_offset:] = option_costs
             tertiary = run_stage(
                 "minimize_option_cost", cost_objective,
-                [(served_row, best_served - MIP_OBJECTIVE_TOLERANCE, np.inf), (walk_row, -np.inf, best_walk_cost + MIP_OBJECTIVE_TOLERANCE)],
+                [(served_row, served_floor, np.inf), (walk_row, -np.inf, walk_ceil)],
             )
             if tertiary is not None and tertiary.x is not None:
                 final = tertiary
@@ -428,15 +452,20 @@ def _solve_budget_mip(
                 all_optimal = False
 
             if tertiary is not None and tertiary.x is not None and tertiary.status == 0:
-                best_cost = float(np.dot(option_costs, tertiary.x[option_offset:]))
+                raw_best_cost = float(np.dot(option_costs, tertiary.x[option_offset:]))
+                int_best_cost = float(
+                    sum(float(option_costs[i]) for i in range(option_count) if tertiary.x[option_offset + i] >= 0.5)
+                )
+                best_cost = max(raw_best_cost, int_best_cost)
+                cost_ceil = best_cost + max(MIP_OBJECTIVE_TOLERANCE, 1e-8 * abs(best_cost))
                 cost_row = np.zeros(var_count); cost_row[option_offset:] = option_costs
                 count_objective = np.zeros(var_count); count_objective[option_offset:] = 1.0
                 quaternary = run_stage(
                     "minimize_option_count", count_objective,
                     [
-                        (served_row, best_served - MIP_OBJECTIVE_TOLERANCE, np.inf),
-                        (walk_row, -np.inf, best_walk_cost + MIP_OBJECTIVE_TOLERANCE),
-                        (cost_row, -np.inf, best_cost + MIP_OBJECTIVE_TOLERANCE),
+                        (served_row, served_floor, np.inf),
+                        (walk_row, -np.inf, walk_ceil),
+                        (cost_row, -np.inf, cost_ceil),
                     ],
                 )
                 if quaternary is not None and quaternary.x is not None:
@@ -449,12 +478,82 @@ def _solve_budget_mip(
     deltas: dict[str, float] = {}
     for option in chosen:
         deltas[option.shelter_id] = deltas.get(option.shelter_id, 0.0) + option.delta_capacity_persons
-    assignment = _assignment_from_allocation(
-        data, scenario, eligible, final.x[:edge_count], deltas,
-        "OPTIMAL" if all_optimal else "FEASIBLE", all_optimal,
-    )
+    lp_limit = min(MAX_LP_SOLVE_SECONDS, max(1.0, float(time_limit_seconds)))
+    assignment = solve_assignment(data, scenario, deltas, time_limit_seconds=lp_limit)
     spent = float(sum(option.cost_units for option in chosen))
-    return assignment, chosen, spent, stages, all_optimal
+
+    # Timeout greedy safeguard: if the MIP failed to prove optimality on a multi-option
+    # instance, run a fast greedy safeguard and adopt it if it strictly improves served_demand.
+    if not all_optimal and len(active) > 1:
+        demands_of_shelter: dict[str, list[str]] = {sid: [] for sid in shelter_ids}
+        for did, sid, _wt in eligible:
+            demands_of_shelter[sid].append(did)
+        base_greedy_assign = solve_assignment(data, scenario, {}, time_limit_seconds=lp_limit)
+
+        def _run_greedy_pass(by_ratio: bool) -> tuple[list[ImprovementOption], float, AssignmentResult]:
+            chosen_g: list[ImprovementOption] = []
+            deltas_g: dict[str, float] = {}
+            spent_g = 0.0
+            assign_g = base_greedy_assign
+            tried_ids: set[str] = set()
+            while True:
+                deficit_map = {row["demand_id"]: float(row["unserved_persons"]) for row in assign_g.deficits}
+                best_idx = -1
+                best_score = 0.0
+                for idx, opt in enumerate(active):
+                    if opt.option_id in tried_ids:
+                        continue
+                    if spent_g + opt.cost_units > budget + NUMERIC_TOLERANCE:
+                        continue
+                    if not _combination_valid(tuple([*chosen_g, opt])):
+                        continue
+                    unserved_local = sum(
+                        deficit_map.get(did, 0.0) for did in demands_of_shelter.get(opt.shelter_id, ())
+                    )
+                    approx_gain = min(eff_deltas[idx], unserved_local)
+                    if approx_gain <= NUMERIC_TOLERANCE:
+                        continue
+                    score = (approx_gain / max(float(opt.cost_units), 1e-6)) if by_ratio else approx_gain
+                    if score > best_score + NUMERIC_TOLERANCE:
+                        best_score = score
+                        best_idx = idx
+                if best_idx < 0:
+                    break
+                pick = active[best_idx]
+                tried_ids.add(pick.option_id)
+                trial_deltas = {
+                    **deltas_g,
+                    pick.shelter_id: deltas_g.get(pick.shelter_id, 0.0) + pick.delta_capacity_persons,
+                }
+                trial_assign = solve_assignment(data, scenario, trial_deltas, time_limit_seconds=lp_limit)
+                if trial_assign.served_demand <= assign_g.served_demand + 1e-6:
+                    continue
+                chosen_g.append(pick)
+                deltas_g = trial_deltas
+                spent_g += float(pick.cost_units)
+                assign_g = trial_assign
+            return chosen_g, spent_g, assign_g
+
+        best_g_chosen, best_g_spent, best_g_assign = _run_greedy_pass(True)
+        alt_chosen, alt_spent, alt_assign = _run_greedy_pass(False)
+        if alt_assign.served_demand > best_g_assign.served_demand + 1e-6:
+            best_g_chosen, best_g_spent, best_g_assign = alt_chosen, alt_spent, alt_assign
+        if best_g_assign.served_demand > assignment.served_demand + 1e-6:
+            chosen = best_g_chosen
+            spent = best_g_spent
+            assignment = best_g_assign
+            all_optimal = False
+            stages.append({
+                "stage": "greedy_timeout_safeguard",
+                "status": "ADOPTED",
+                "optimality_proven": False,
+                "objective_value": float(assignment.served_demand),
+            })
+
+    proven = bool(all_optimal and assignment.optimality_proven)
+    solver_status = "OPTIMAL" if proven else "FEASIBLE"
+    assignment = assignment.model_copy(update={"solver_status": solver_status, "optimality_proven": proven})
+    return assignment, chosen, spent, stages, proven
 
 
 def optimize_budgeted(

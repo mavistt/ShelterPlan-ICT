@@ -98,6 +98,33 @@ class HarnessExecutor:
                               scenario_params=state.params.business_fields())
             if request.task_type == "disaster_recovery":
                 _attach_composite_selected_options(result, summary, self.config.summary_max_bytes)
+            raw_gf_base = (result.get("result_detail") or {}).get("greenfield_base")
+            if isinstance(raw_gf_base, dict) and raw_gf_base.get("result_id"):
+                compact_gf_base = {
+                    "result_id": str(raw_gf_base["result_id"]),
+                    "total_new_sites": int(
+                        raw_gf_base["total_new_sites"]
+                        if raw_gf_base.get("total_new_sites") is not None
+                        else len(raw_gf_base.get("proposed_sites") or [])
+                    ),
+                }
+                detail_box = summary.get("detail")
+                if not isinstance(detail_box, dict):
+                    detail_box = {}
+                    summary["detail"] = detail_box
+                detail_box["greenfield_base"] = compact_gf_base
+                for _ in range(3):
+                    measured = json_bytes(summary)
+                    if summary.get("summary_bytes") == measured:
+                        break
+                    summary["summary_bytes"] = measured
+                if json_bytes(summary) > self.config.summary_max_bytes:
+                    detail_box.pop("greenfield_base", None)
+                    for _ in range(3):
+                        measured = json_bytes(summary)
+                        if summary.get("summary_bytes") == measured:
+                            break
+                        summary["summary_bytes"] = measured
             if (request.task_type == "explain_result" and request.result_id
                     and self.session.has_result(request.result_id)):
                 stored_target = self.session.get_result(request.result_id).get("summary") or {}
@@ -294,6 +321,7 @@ class HarnessExecutor:
             }
             disabled = list((request.changes or {}).get("disabled_shelter_ids")
                             or state.params.disabled_shelter_ids)
+            base_gf_id = (checked.get("parameters") or {}).get("base_greenfield_result_id")
             payload = {
                 "task_id": task_id,
                 "task_type": "disaster_recovery",
@@ -308,6 +336,7 @@ class HarnessExecutor:
                 "damaged_shelter_ids": disabled,
                 "budget_units": state.params.budget_units,
                 "improvement_options": list(checked.get("improvement_options") or []),
+                "base_greenfield_result_id": base_gf_id,
                 "idempotency_key": f"{self.session.session_id}:{state.turn}:{task_id}",
             }
             return {key: value for key, value in payload.items() if value is not None}

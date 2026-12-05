@@ -174,6 +174,20 @@ def execute_disaster_recovery(
             "received": base.region_id,
         })
 
+    greenfield_base_payload: dict[str, Any] | None = None
+    if request.base_greenfield_result_id:
+        from backend.greenfield import augment_input_with_greenfield, load_greenfield_sites_for_augmentation
+        proposed_sites, _gf_doc = load_greenfield_sites_for_augmentation(
+            request.base_greenfield_result_id, data, request.analysis_mode
+        )
+        aug_walk = max(float(base.max_walk_time_min), 15.0)
+        data = augment_input_with_greenfield(data, proposed_sites, max_walk_time_min=aug_walk)
+        greenfield_base_payload = {
+            "result_id": request.base_greenfield_result_id,
+            "proposed_sites": proposed_sites,
+            "total_new_sites": len(proposed_sites),
+        }
+
     options = request.improvement_options or []
     if len(options) > 12:
         raise CandidateError("Recovery candidate set exceeds the public 12-option limit.", details={
@@ -235,6 +249,11 @@ def execute_disaster_recovery(
         "status": "COMPLETED",
     }
     source_override = (data, data_defaults, fixture_options)
+    stage_gf_params = (
+        {"base_greenfield_result_id": request.base_greenfield_result_id}
+        if request.base_greenfield_result_id
+        else {}
+    )
     completed: set[str] = set()
     stage_docs: dict[str, dict[str, Any]] = {}
     trace_rows: list[dict[str, Any]] = []
@@ -288,6 +307,7 @@ def execute_disaster_recovery(
             region_id=data.region_id, data_version=data.data_version,
             analysis_mode=request.analysis_mode, fixture_id=request.fixture_id,
             parent_scenario_id=request.baseline_parent_scenario_id,
+            parameters=dict(stage_gf_params),
         ))
         completed.add("baseline")
         contract["stage_results"][-1].update({
@@ -317,6 +337,7 @@ def execute_disaster_recovery(
             region_id=data.region_id, data_version=data.data_version,
             analysis_mode=request.analysis_mode, fixture_id=request.fixture_id,
             parent_scenario_id=baseline_id,
+            parameters=dict(stage_gf_params),
         ))
         completed.add("damage")
         contract["stage_results"][-1].update({
@@ -370,7 +391,8 @@ def execute_disaster_recovery(
             for skipped in ("recovery", "compare", "verify"):
                 contract["stage_results"].append(_record(skipped, "SKIPPED", reason_code=reason))
             return _assemble_result(request, contract, stage_docs, trace_rows, data,
-                                    source_digest, started, trace_id, status="NEEDS_INPUT")
+                                    source_digest, started, trace_id, status="NEEDS_INPUT",
+                                    greenfield_base=greenfield_base_payload)
         if next_stage != "recovery":
             raise ScenarioError("Recovery stage was not selected after diagnosis.")
 
@@ -390,7 +412,7 @@ def execute_disaster_recovery(
             region_id=data.region_id, data_version=data.data_version,
             analysis_mode=request.analysis_mode, fixture_id=request.fixture_id,
             improvement_options=options, parent_scenario_id=damaged_id,
-            parameters={"budget_units": request.budget_units},
+            parameters={"budget_units": request.budget_units, **stage_gf_params},
         ))
         completed.add("recovery")
         contract["stage_results"][-1].update({
@@ -516,7 +538,7 @@ def execute_disaster_recovery(
         contract = RecoveryTaskContract.model_validate(contract).model_dump()
         return _assemble_result(request, contract, stage_docs, trace_rows, data,
                                 source_digest, started, trace_id, status="COMPLETED",
-                                comparison=comparison)
+                                comparison=comparison, greenfield_base=greenfield_base_payload)
     except PlanningError as exc:
         if isinstance(exc, ScenarioError) and exc.details.get("error_code") == "COMPOSITE_CONSTRAINT_FAILED":
             contract["constraint_checks"].append(exc.details["failed_check"])
@@ -538,7 +560,8 @@ def _diagnosis_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
 def _assemble_result(request: DisasterRecoveryRequest, contract: dict[str, Any],
                      stage_docs: dict[str, dict[str, Any]], trace_rows: list[dict[str, Any]],
                      data, source_digest: str, started: float, trace_id: str,
-                     *, status: str, comparison: dict[str, Any] | None = None) -> dict[str, Any]:
+                     *, status: str, comparison: dict[str, Any] | None = None,
+                     greenfield_base: dict[str, Any] | None = None) -> dict[str, Any]:
     stages = {row["stage_id"]: row for row in contract["stage_results"]}
     baseline = stages.get("baseline") or {}
     damage = stages.get("damage") or {}
@@ -553,7 +576,7 @@ def _assemble_result(request: DisasterRecoveryRequest, contract: dict[str, Any],
         verification_status = "PASS_VERIFIED" if data.data_status == "VERIFIED" else "PASS_DEMO"
     recovery_solver = recovery.get("solver_status") or "NOT_RUN"
     result_id = str(uuid.uuid4())
-    detail = {
+    detail: dict[str, Any] = {
         "composite": {
             "contract": contract,
             "comparison": comparison,
@@ -564,6 +587,15 @@ def _assemble_result(request: DisasterRecoveryRequest, contract: dict[str, Any],
             "historical_or_demo_disclosure": _source_disclosure(data.data_status),
         }
     }
+    if greenfield_base is not None:
+        detail["greenfield_base"] = greenfield_base
+    assembled_warnings = (
+        ["DEMO_ONLY: this result is not field-verified."]
+        if data.data_status != "VERIFIED"
+        else []
+    )
+    if greenfield_base is not None:
+        assembled_warnings.append("HYPOTHETICAL_GREENFIELD_BASE: evaluated on top of virtual siting blueprint.")
     return {
         "task_id": contract["task_id"], "job_id": str(uuid.uuid4()), "result_id": result_id,
         "task_type": "disaster_recovery", "status": status,
@@ -582,8 +614,7 @@ def _assemble_result(request: DisasterRecoveryRequest, contract: dict[str, Any],
                          "verified_for_demo": data.data_status != "VERIFIED",
                          "verified_for_real_planning": data.data_status == "VERIFIED",
                          "checks": contract.get("constraint_checks", [])},
-        "warnings": (["DEMO_ONLY: this result is not field-verified."]
-                     if data.data_status != "VERIFIED" else []),
+        "warnings": assembled_warnings,
         "result_summary": {
             "served_demand": damaged_served if damaged_served is not None else baseline_served,
             "total_demand": recovered_total,

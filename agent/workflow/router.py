@@ -52,6 +52,7 @@ class TurnMemory:
     last_task_type: str | None = None
     last_options: list[dict[str, Any]] = field(default_factory=list)
     last_result_id: str | None = None
+    last_greenfield_result_id: str | None = None
     last_changes: dict[str, Any] = field(default_factory=dict)
     actions: list[str] = field(default_factory=list)
 
@@ -67,6 +68,8 @@ class TurnMemory:
             self.last_options = list(plan.options)
         if result_id:
             self.last_result_id = result_id
+            if plan.task_type == "greenfield_plan":
+                self.last_greenfield_result_id = result_id
         if plan.changes:
             self.last_changes = dict(plan.changes)
         self.actions.append(f"{plan.task_type or plan.action}:ok")

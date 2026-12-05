@@ -30,14 +30,14 @@ TASK_TYPES = (
     "greenfield_plan",
 )
 PARAMETER_ALLOWLIST = {
-    "assess": set(),
-    "optimize": {"budget_units"},
-    "diagnose_intervene": {"budget_units"},
-    "stress_test": {"disabled_shelter_ids", "budget_units"},
+    "assess": {"base_greenfield_result_id"},
+    "optimize": {"budget_units", "base_greenfield_result_id"},
+    "diagnose_intervene": {"budget_units", "base_greenfield_result_id"},
+    "stress_test": {"disabled_shelter_ids", "budget_units", "base_greenfield_result_id"},
     "compare": {"scenarios"},
     "sensitivity": {"parameter", "values"},
     "explain_result": set(),
-    "disaster_recovery": set(),
+    "disaster_recovery": {"base_greenfield_result_id"},
     "greenfield_plan": {"target_coverage_ratio", "facility_mode", "max_new_sites", "budget_units"},
 }
 SENSITIVITY_FIELDS = {"budget_units", "population_demand_ratio", "max_walk_time_min"}
@@ -174,6 +174,36 @@ def preflight(
             details={"data_status": config.expected_data_status, "analysis_mode": state.params.analysis_mode},
         )
 
+    base_gf_id: str | None = None
+    if "base_greenfield_result_id" in parameters:
+        raw_gf = parameters.get("base_greenfield_result_id")
+        if raw_gf is None:
+            parameters.pop("base_greenfield_result_id", None)
+        else:
+            if not isinstance(raw_gf, str) or not raw_gf.strip():
+                raise GuardInvalidParam(
+                    "base_greenfield_result_id must be a non-empty string.",
+                    details={"field": "base_greenfield_result_id", "value": raw_gf},
+                )
+            base_gf_id = raw_gf.strip()
+            if not session.has_result(base_gf_id):
+                raise GuardUnknownResult(
+                    "base_greenfield_result_id was not produced by this session.",
+                    details={"result_id": base_gf_id, "known": session.known_result_ids()[-5:]},
+                )
+            parameters["base_greenfield_result_id"] = base_gf_id
+
+    def _is_allowed_shelter(sid: str | None) -> bool:
+        if not isinstance(sid, str) or not sid:
+            return False
+        if session.valid_shelter_ids is None:
+            return True
+        if sid in session.valid_shelter_ids:
+            return True
+        if base_gf_id is not None and sid.startswith(("GF_PERM_", "GF_TEMP_")):
+            return True
+        return False
+
     # Business parameters ---------------------------------------------------
     if task_type in {"optimize"}:
         budget = parameters.get("budget_units", state.params.budget_units)
@@ -297,8 +327,7 @@ def preflight(
                    or not isinstance(row.get("shelter_id"), str)
                    or not row.get("shelter_id")
                    or row.get("shelter_id") in disabled
-                   or (session.valid_shelter_ids is not None
-                       and row.get("shelter_id") not in session.valid_shelter_ids)]
+                   or not _is_allowed_shelter(row.get("shelter_id"))]
         if invalid:
             raise GuardInvalidOption(
                 "Recovery options must be eligible and target an active shelter in this region.",
@@ -317,7 +346,7 @@ def preflight(
                 for sid in (row.get("disabled_shelter_ids") or []):
                     if sid not in disabled_check:
                         disabled_check.append(sid)
-        unknown_shelters = [sid for sid in disabled_check if sid not in session.valid_shelter_ids]
+        unknown_shelters = [sid for sid in disabled_check if not _is_allowed_shelter(sid)]
         if unknown_shelters:
             raise GuardInvalidParam(
                 "Shelter id does not belong to the bound region.",
@@ -328,7 +357,7 @@ def preflight(
             )
         for row in options:
             sid = row.get("shelter_id")
-            if sid and sid not in session.valid_shelter_ids:
+            if sid and not _is_allowed_shelter(sid):
                 raise GuardInvalidOption(
                     "Improvement option shelter_id does not belong to the bound region.",
                     details={

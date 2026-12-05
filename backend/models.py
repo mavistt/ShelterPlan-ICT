@@ -148,6 +148,7 @@ class DisasterRecoveryRequest(StrictModel):
     damaged_shelter_ids: list[str] = Field(default_factory=list, max_length=500)
     budget_units: float | None = Field(default=None, ge=0, le=1_000_000_000, allow_inf_nan=False)
     improvement_options: list[ImprovementOption] = Field(default_factory=list, max_length=12)
+    base_greenfield_result_id: str | None = Field(default=None, max_length=64)
     idempotency_key: str | None = Field(default=None, max_length=128)
 
 
