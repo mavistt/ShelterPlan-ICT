@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle, ArrowRight, Check, ChevronDown, Crosshair, LoaderCircle, Plus, Search, X,
 } from 'lucide-react'
+import { api } from '../api/client'
 import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
-import { WALK_MIN_OPTIONS, useWorkspace, type PlanTab } from '../state/workspace'
+import {
+  WALK_MIN_OPTIONS, turnStage, useWorkspace, type PlanTab, type PlanningStage,
+} from '../state/workspace'
 import { humanizeText } from './AgentCopilot'
 import {
   BUDGET_PRESETS, COVERAGE_TARGET_PRESETS, FACILITY_MODE_PRESETS,
@@ -23,8 +26,9 @@ type Props = {
   localError: string | null
   resultRows: AssignmentRow[]
   baselineRows?: AssignmentRow[]
-  onRun: (prompt: string, options?: { fresh?: boolean }) => Promise<TurnEnvelope | null>
+  onRun: (prompt: string, options?: { fresh?: boolean; snapshotId?: string }) => Promise<TurnEnvelope | null>
   onFetchResultRows: (resultId: string) => Promise<AssignmentRow[]>
+  onResetSession?: () => void
 }
 
 const TABS: Array<{ id: PlanTab; label: string }> = [
@@ -33,6 +37,13 @@ const TABS: Array<{ id: PlanTab; label: string }> = [
   { id: 'recover', label: '恢复规划' },
   { id: 'greenfield', label: '选址新建' },
 ]
+
+const STAGE_META: Record<PlanningStage, { label: string; tone: string }> = {
+  assess: { label: '现状评估', tone: 'assess' },
+  damage: { label: '受灾模拟', tone: 'damage' },
+  recover: { label: '恢复规划', tone: 'recover' },
+  greenfield: { label: '选址新建', tone: 'greenfield' },
+}
 
 function turnNotice(turn: TurnEnvelope | null, shelterById: Map<string, ShelterRecord>): string | null {
   if (!turn) return null
@@ -49,9 +60,11 @@ function turnNotice(turn: TurnEnvelope | null, shelterById: Map<string, ShelterR
 
 export function PlanPanel({
   region, shelters, ready, sessionError, submitting, demoRunning = false,
-  localError, resultRows, baselineRows, onRun, onFetchResultRows,
+  localError, resultRows, baselineRows, onRun, onFetchResultRows, onResetSession,
 }: Props) {
+  const sessionId = useWorkspace((s) => s.sessionId)
   const messages = useWorkspace((s) => s.messages)
+  const historyStack = useWorkspace((s) => s.historyStack)
   const stressedShelterIds = useWorkspace((s) => s.stressedShelterIds)
   const toggleStressedShelter = useWorkspace((s) => s.toggleStressedShelter)
   const setStressedShelterIds = useWorkspace((s) => s.setStressedShelterIds)
@@ -59,6 +72,10 @@ export function PlanPanel({
   const setRecoveryPlan = useWorkspace((s) => s.setRecoveryPlan)
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
   const setPage = useWorkspace((s) => s.setPage)
+  const setResultsStage = useWorkspace((s) => s.setResultsStage)
+  const pushStageSnapshot = useWorkspace((s) => s.pushStageSnapshot)
+  const undoLastStage = useWorkspace((s) => s.undoLastStage)
+  const rollbackStage = useWorkspace((s) => s.rollbackStage)
   const flyTo = useWorkspace((s) => s.flyTo)
   const flyToOverview = useWorkspace((s) => s.flyToOverview)
   const is3D = useWorkspace((s) => s.is3D)
@@ -100,6 +117,8 @@ export function PlanPanel({
   const recoveryTurn = latestTurn(messages, isRecoveryTurn)
   const greenfieldTurn = latestTurn(messages, isGreenfieldTurn)
   const greenfieldSummary = greenfieldTurn?.greenfield ?? null
+  const lastSpatialTurn = latestTurn(messages, (t) => turnStage(t) !== null)
+  const activeSpatialStage = turnStage(lastSpatialTurn)
   const lastTurn = latestTurn(messages, () => true)
   const running = submitting || Boolean(busyLabel) || lastTurn?.status === 'RUNNING'
 
@@ -223,7 +242,7 @@ export function PlanPanel({
       return { turn: existing, rows }
     }
     setBusyLabel('先计算现状基线…')
-    const baseTurn = await onRun(buildAssessPrompt(region.town, walkMin, demandRatio), { fresh: true })
+    const baseTurn = await onRun(buildAssessPrompt(region.town, walkMin, demandRatio))
     if (!baseTurn || baseTurn.status !== 'SUCCEEDED') return { turn: baseTurn, rows: [] }
     const rows = baseTurn.result_id ? await onFetchResultRows(baseTurn.result_id) : []
     return { turn: baseTurn, rows }
@@ -286,8 +305,12 @@ export function PlanPanel({
     if (disabled) return
     setPendingAction('assess')
     setBusyLabel('正在评估覆盖现状…')
+    const prevStage = activeSpatialStage
+    const snapId = pushStageSnapshot(prevStage ? STAGE_META[prevStage].label : '初始沙盘', prevStage)
+    setStressedShelterIds([])
+    setSelectedShelterId(null)
     try {
-      await onRun(buildAssessPrompt(region.town, walkMin, demandRatio), { fresh: true })
+      await onRun(buildAssessPrompt(region.town, walkMin, demandRatio), { snapshotId: snapId })
     } finally {
       setBusyLabel(null)
     }
@@ -310,7 +333,7 @@ export function PlanPanel({
       }
 
       setBusyLabel('正在模拟受灾影响…')
-      await onRun(buildStressPrompt(region.town, damagedIds, walkMin, demandRatio), { fresh: true })
+      await onRun(buildStressPrompt(region.town, damagedIds, walkMin, demandRatio))
     } finally {
       setBusyLabel(null)
     }
@@ -348,7 +371,6 @@ export function PlanPanel({
       setBusyLabel('正在生成恢复方案…')
       await onRun(
         buildRecoveryPrompt(region.town, damagedIds, budget, nextCandidates, walkMin, demandRatio),
-        { fresh: true },
       )
     } finally {
       setBusyLabel(null)
@@ -363,10 +385,30 @@ export function PlanPanel({
     try {
       await onRun(
         buildGreenfieldPrompt(region.town, targetCoverage, facilityMode, walkMin, demandRatio),
-        { fresh: true },
       )
     } finally {
       setBusyLabel(null)
+    }
+  }
+
+  const openStageResults = (stage: PlanningStage) => {
+    setResultsStage(stage)
+    setPage('results')
+  }
+
+  const handleUndo = () => {
+    if (running || demoRunning) return
+    const res = undoLastStage()
+    if (res && sessionId) {
+      void api.rollbackSession(sessionId, res.survivingTurnIds)
+    }
+  }
+
+  const handleWithdraw = (stage: PlanningStage) => {
+    if (running || demoRunning) return
+    const res = rollbackStage(stage)
+    if (res.removedCount > 0 && sessionId) {
+      void api.rollbackSession(sessionId, res.survivingTurnIds)
     }
   }
 
@@ -641,6 +683,40 @@ export function PlanPanel({
         </div>
       </div>
 
+      {(lastSpatialTurn || historyStack.length > 0) && (
+        <div className="dx-stage-bar" role="region" aria-label="规划阶段与回退">
+          <span className="dx-stage-current">
+            <i
+              className={`dx-stage-dot ${activeSpatialStage ? `tone-${STAGE_META[activeSpatialStage].tone}` : 'tone-idle'}`}
+              aria-hidden="true"
+            />
+            当前生效：<b>{activeSpatialStage ? STAGE_META[activeSpatialStage].label : '初始沙盘'}</b>
+          </span>
+          <div className="dx-stage-actions">
+            <button
+              type="button"
+              className="dx-stage-btn"
+              disabled={historyStack.length === 0 || running || demoRunning}
+              title="回退上一步"
+              onClick={handleUndo}
+            >
+              ↶ 回退
+            </button>
+            {onResetSession && (
+              <button
+                type="button"
+                className="dx-stage-btn is-reset"
+                disabled={running || demoRunning}
+                title="重置全部规划"
+                onClick={onResetSession}
+              >
+                重置
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {sessionError && (
         <div className="dx-alert">
           <AlertCircle size={14} />
@@ -668,8 +744,31 @@ export function PlanPanel({
 
             {assessTurn && assessServed !== null && (
               <div className="dx-kpi-line is-assess">
-                <b className="num">{pct(assessCoverage)}</b>
-                <span>
+                <div className="dx-kpi-top">
+                  <div className="dx-kpi-copy">
+                    <span className="dx-kpi-eyebrow is-assess">现状覆盖率</span>
+                    <b className="num">{pct(assessCoverage)}</b>
+                  </div>
+                  <div className="dx-kpi-actions">
+                    <button
+                      type="button"
+                      className="dx-kpi-withdraw"
+                      disabled={running || demoRunning}
+                      title="撤回现状评估结果"
+                      onClick={() => handleWithdraw('assess')}
+                    >
+                      撤回
+                    </button>
+                    <button
+                      type="button"
+                      className="dx-kpi-cta is-assess"
+                      onClick={() => openStageResults('assess')}
+                    >
+                      查看效果 <ArrowRight size={13} />
+                    </button>
+                  </div>
+                </div>
+                <span className="dx-kpi-sub">
                   已服务 <em className="num">{intFmt.format(assessServed)}</em> 人 · {assessWalk}分/{Math.round(assessRatio * 100)}%
                   {assessParamsDirty ? '（条件已调）' : ''}
                 </span>
@@ -697,10 +796,33 @@ export function PlanPanel({
 
             {stressTurn && stressServed !== null && (
               <div className="dx-kpi-line is-damage">
-                <b className="num">
-                  {damageLoss !== null ? `−${intFmt.format(damageLoss)} 人` : `${intFmt.format(stressServed)} 人`}
-                </b>
-                <span>
+                <div className="dx-kpi-top">
+                  <div className="dx-kpi-copy">
+                    <span className="dx-kpi-eyebrow is-damage">受灾影响</span>
+                    <b className="num">
+                      {damageLoss !== null ? `−${intFmt.format(damageLoss)} 人` : `${intFmt.format(stressServed)} 人`}
+                    </b>
+                  </div>
+                  <div className="dx-kpi-actions">
+                    <button
+                      type="button"
+                      className="dx-kpi-withdraw is-damage"
+                      disabled={running || demoRunning}
+                      title="撤回受灾模拟结果"
+                      onClick={() => handleWithdraw('damage')}
+                    >
+                      撤回
+                    </button>
+                    <button
+                      type="button"
+                      className="dx-kpi-cta is-damage"
+                      onClick={() => openStageResults('damage')}
+                    >
+                      查看效果 <ArrowRight size={13} />
+                    </button>
+                  </div>
+                </div>
+                <span className="dx-kpi-sub">
                   受灾后服务 <em className="num">{intFmt.format(stressServed)}</em> 人（{pct(stressCoverage)}）· {stressWalk}分/{Math.round(stressRatio * 100)}%
                 </span>
               </div>
@@ -816,18 +938,34 @@ export function PlanPanel({
 
             {recoveryTurn && recoveryGain !== null && (
               <div className="dx-kpi-line is-recovery">
-                <div className="dx-kpi-copy">
-                  <b className="num">+{intFmt.format(recoveryGain)} 人</b>
-                  <span>预算 {recBudget} 单位 · {recWalk}分/{Math.round(recRatio * 100)}%</span>
+                <div className="dx-kpi-top">
+                  <div className="dx-kpi-copy">
+                    <span className="dx-kpi-eyebrow is-recovery">恢复净增</span>
+                    <b className="num">+{intFmt.format(recoveryGain)} 人</b>
+                  </div>
+                  <div className="dx-kpi-actions">
+                    <button
+                      type="button"
+                      className="dx-kpi-withdraw is-recovery"
+                      disabled={running || demoRunning}
+                      title="撤回恢复规划结果"
+                      onClick={() => handleWithdraw('recover')}
+                    >
+                      撤回
+                    </button>
+                    <button
+                      ref={resultLinkRef}
+                      type="button"
+                      className="dx-kpi-cta"
+                      onClick={() => openStageResults('recover')}
+                    >
+                      查看效果 <ArrowRight size={13} />
+                    </button>
+                  </div>
                 </div>
-                <button
-                  ref={resultLinkRef}
-                  type="button"
-                  className="dx-kpi-cta"
-                  onClick={() => setPage('results')}
-                >
-                  查看效果 <ArrowRight size={13} />
-                </button>
+                <span className="dx-kpi-sub">
+                  预算 {recBudget} 单位 · {recWalk}分/{Math.round(recRatio * 100)}%
+                </span>
               </div>
             )}
           </div>
@@ -929,14 +1067,25 @@ export function PlanPanel({
                       {pct(greenfieldSummary.baseline_coverage_ratio)} → {pct(greenfieldSummary.final_coverage_ratio)}
                     </b>
                   </div>
-                  <button
-                    ref={greenfieldLinkRef}
-                    type="button"
-                    className="dx-kpi-cta is-greenfield"
-                    onClick={() => setPage('results')}
-                  >
-                    查看效果 <ArrowRight size={13} />
-                  </button>
+                  <div className="dx-kpi-actions">
+                    <button
+                      type="button"
+                      className="dx-kpi-withdraw"
+                      disabled={running || demoRunning}
+                      title="撤回选址新建结果"
+                      onClick={() => handleWithdraw('greenfield')}
+                    >
+                      撤回
+                    </button>
+                    <button
+                      ref={greenfieldLinkRef}
+                      type="button"
+                      className="dx-kpi-cta is-greenfield"
+                      onClick={() => openStageResults('greenfield')}
+                    >
+                      查看效果 <ArrowRight size={13} />
+                    </button>
+                  </div>
                 </div>
                 <span className="dx-kpi-sub">
                   拟建 <em className="num">{greenfieldSummary.total_new_sites}</em> 处（<em className="num is-vperm">永久 {greenfieldSummary.permanent_count}</em> · <em className="num is-vtemp">临时 {greenfieldSummary.temporary_count}</em>）· 利用率 <em className="num">{pct(greenfieldSummary.new_capacity_utilization, 0)}</em>

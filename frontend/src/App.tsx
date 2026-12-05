@@ -9,7 +9,7 @@ import { ResultsPage } from './components/ResultsPage'
 import { EvidenceDrawer } from './components/EvidenceDrawer'
 import { AgentDock } from './components/AgentDock'
 import { DemoDirectorBar, useDemoDirector } from './components/DemoDirector'
-import { useWorkspace, type WorkspaceMessage } from './state/workspace'
+import { turnStage, useWorkspace, type PlanningStage, type WorkspaceMessage } from './state/workspace'
 import {
   BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt,
   intFmt, isAssessTurn, isGreenfieldTurn, isOptimizeOrInterveneTurn, isRecoveryTurn, isStressTurn,
@@ -46,6 +46,13 @@ function extractSelectedOptionIds(turn: TurnEnvelope): string[] {
 }
 
 const BASE_LAYERS = ['boundary', 'population_heatmap', 'shelter_capacity']
+
+const STAGE_LABELS: Record<PlanningStage, string> = {
+  assess: '现状评估',
+  damage: '受灾模拟',
+  recover: '恢复规划',
+  greenfield: '选址新建',
+}
 
 function waitWithAbort(ms: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false)
@@ -253,7 +260,7 @@ function useWorkflow() {
 
   const run = useCallback(async (
     prompt: string,
-    options?: { fresh?: boolean; signal?: AbortSignal; displayText?: string },
+    options?: { fresh?: boolean; signal?: AbortSignal; displayText?: string; snapshotId?: string },
   ): Promise<TurnEnvelope | null> => {
     const text = prompt.trim()
     const sid = useWorkspace.getState().sessionId ?? sessionId
@@ -262,6 +269,15 @@ function useWorkflow() {
     submittingRef.current = true
     setSubmitting(true)
     setLocalError(null)
+    let snapId = options?.snapshotId ?? null
+    if (!snapId) {
+      const ws = useWorkspace.getState()
+      const prevSpatial = latestTurn(ws.messages, (t) => turnStage(t) !== null)
+      const prevStage = turnStage(prevSpatial)
+      const prevLabel = prevStage ? STAGE_LABELS[prevStage] : '初始沙盘'
+      snapId = ws.pushStageSnapshot(prevLabel, prevStage)
+    }
+    let keepSnapshot = false
     try {
       if (options?.fresh) await api.resetSession(sid)
       if (options?.signal?.aborted) return null
@@ -307,6 +323,9 @@ function useWorkflow() {
           queryFn: () => api.resultLayers(sid, rid),
         }).catch(() => {})
       }
+      if (!isExplain && turnStage(current) !== null) {
+        keepSnapshot = true
+      }
       return current
     } catch (error) {
       if (options?.signal?.aborted) return null
@@ -314,6 +333,9 @@ function useWorkflow() {
       setLocalError(msg)
       return null
     } finally {
+      if (!keepSnapshot && snapId) {
+        useWorkspace.getState().discardStageSnapshot(snapId)
+      }
       activeTurnIdRef.current = null
       submittingRef.current = false
       setSubmitting(false)
@@ -471,13 +493,12 @@ export default function App() {
     messages,
     (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t) || isGreenfieldTurn(t),
   )
-  const lastSpatialTurn = latestTurn(
-    messages,
-    (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t) || isOptimizeOrInterveneTurn(t) || isGreenfieldTurn(t),
-  )
+  const lastSpatialTurn = latestTurn(messages, (t) => turnStage(t) !== null)
+  const activeSpatialStage = turnStage(lastSpatialTurn)
 
   const isFollowUpInterveneOnRecovery = Boolean(
-    recoveryTurn
+    activeSpatialStage === 'recover'
+    && recoveryTurn
     && lastCoreTurn?.turn_id === recoveryTurn.turn_id
     && lastSpatialTurn
     && lastSpatialTurn.turn_id !== recoveryTurn.turn_id
@@ -485,27 +506,31 @@ export default function App() {
     && (stressedShelterIds.length > 0 || /停用场所/.test(lastSpatialTurn.user_text ?? '')),
   )
   const isLatestRecovery = Boolean(
-    recoveryTurn
+    activeSpatialStage === 'recover'
+    && recoveryTurn
     && (
       lastSpatialTurn?.turn_id === recoveryTurn.turn_id
       || isFollowUpInterveneOnRecovery
     ),
   )
   const isLatestGreenfield = Boolean(
-    greenfieldTurn
+    activeSpatialStage === 'greenfield'
+    && greenfieldTurn
     && lastSpatialTurn?.turn_id === greenfieldTurn.turn_id,
   )
   const isLatestIntervene = Boolean(
-    !isLatestRecovery
-    && !isLatestGreenfield
+    activeSpatialStage === 'recover'
+    && !isLatestRecovery
     && lastSpatialTurn
     && isOptimizeOrInterveneTurn(lastSpatialTurn),
   )
 
+  const activeSpatialResultId = lastSpatialTurn?.result_id ?? activeResultId
+
   const resultLayersQuery = useQuery({
-    queryKey: ['result-layers', sessionId, activeResultId],
-    queryFn: () => api.resultLayers(sessionId!, activeResultId!),
-    enabled: Boolean(sessionId && activeResultId),
+    queryKey: ['result-layers', sessionId, activeSpatialResultId],
+    queryFn: () => api.resultLayers(sessionId!, activeSpatialResultId!),
+    enabled: Boolean(sessionId && activeSpatialResultId),
     retry: false,
   })
   const recoveryLayersQuery = useQuery({
@@ -521,13 +546,26 @@ export default function App() {
     retry: false,
   })
 
-  const effectiveLayers = (
-    isLatestRecovery
-      ? recoveryLayersQuery.data?.layers
-      : isLatestGreenfield
-        ? greenfieldLayersQuery.data?.layers
-        : undefined
-  ) ?? resultLayersQuery.data?.layers
+  const effectiveLayers = useMemo(() => {
+    if (!activeSpatialStage) return undefined
+    if (activeSpatialStage === 'assess' || activeSpatialStage === 'damage') {
+      return resultLayersQuery.data?.layers
+    }
+    if (activeSpatialStage === 'recover') {
+      return (isLatestRecovery ? recoveryLayersQuery.data?.layers : undefined)
+        ?? resultLayersQuery.data?.layers
+    }
+    if (activeSpatialStage === 'greenfield') {
+      return greenfieldLayersQuery.data?.layers ?? resultLayersQuery.data?.layers
+    }
+    return resultLayersQuery.data?.layers
+  }, [
+    activeSpatialStage,
+    greenfieldLayersQuery.data?.layers,
+    isLatestRecovery,
+    recoveryLayersQuery.data?.layers,
+    resultLayersQuery.data?.layers,
+  ])
 
   const resultsLayers = useMemo(() => {
     const primary = (isLatestGreenfield ? greenfieldLayersQuery.data?.layers : recoveryLayersQuery.data?.layers)
@@ -551,7 +589,7 @@ export default function App() {
   }, [effectiveLayers])
 
   const proposedShelters = useMemo<ProposedShelterSite[]>(() => {
-    if (!isLatestGreenfield) return []
+    if (activeSpatialStage !== 'greenfield' || !isLatestGreenfield) return []
     const proposedLayer = layerMap.proposed_shelters
     if (Array.isArray(proposedLayer?.sites) && proposedLayer.sites.length > 0) {
       return proposedLayer.sites
@@ -560,10 +598,12 @@ export default function App() {
       return proposedLayer.rows as unknown as ProposedShelterSite[]
     }
     return greenfieldTurn?.greenfield?.proposed_sites ?? []
-  }, [greenfieldTurn, isLatestGreenfield, layerMap])
+  }, [activeSpatialStage, greenfieldTurn, isLatestGreenfield, layerMap])
 
   const hasThreeState = Boolean(
-    layerMap.shelter_utilization_baseline?.rows?.length
+    activeSpatialStage === 'recover'
+    && isLatestRecovery
+    && layerMap.shelter_utilization_baseline?.rows?.length
     && layerMap.shelter_utilization_damaged?.rows?.length
     && layerMap.shelter_utilization_recovered?.rows?.length,
   )
@@ -573,15 +613,17 @@ export default function App() {
   }, [recoveryTurn?.result_id, hasThreeState])
 
   const resultRows = useMemo(() => {
+    if (!activeSpatialStage) return []
     if (hasThreeState) {
       if (snapshotView === 'baseline') return layerMap.shelter_utilization_baseline?.rows ?? []
       if (snapshotView === 'damaged') return layerMap.shelter_utilization_damaged?.rows ?? []
       return layerMap.shelter_utilization_recovered?.rows ?? []
     }
     return layerMap.shelter_utilization?.rows ?? []
-  }, [hasThreeState, layerMap, snapshotView])
+  }, [activeSpatialStage, hasThreeState, layerMap, snapshotView])
 
   const expandedShelterIds = useMemo(() => {
+    if (activeSpatialStage !== 'recover') return []
     if (isLatestRecovery && recoveryTurn) {
       if (snapshotView !== 'recovered') return []
       return extractSelectedOptionIds(recoveryTurn)
@@ -590,7 +632,7 @@ export default function App() {
       return extractSelectedOptionIds(lastSpatialTurn)
     }
     return []
-  }, [isLatestIntervene, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView])
+  }, [activeSpatialStage, isLatestIntervene, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView])
 
   // Real-data top-right KPI cards synchronized with active scenario / 3-state view
   const kpi = useMemo<FloatingKpisProps>(() => {
@@ -677,7 +719,7 @@ export default function App() {
       }
     }
 
-    if (lastSpatialTurn && isStressTurn(lastSpatialTurn)) {
+    if (activeSpatialStage === 'damage' && lastSpatialTurn) {
       const dmgServed = num(lastSpatialTurn.metrics?.served_demand)
       const dmgTotal = num(lastSpatialTurn.metrics?.total_demand)
       const dmgCov = num(lastSpatialTurn.metrics?.coverage_ratio)
@@ -696,7 +738,7 @@ export default function App() {
       }
     }
 
-    if (lastSpatialTurn && isAssessTurn(lastSpatialTurn)) {
+    if (activeSpatialStage === 'assess' && lastSpatialTurn) {
       return {
         coverage: num(lastSpatialTurn.metrics?.coverage_ratio),
         served: num(lastSpatialTurn.metrics?.served_demand),
@@ -721,7 +763,7 @@ export default function App() {
       stageLabel: '现状',
       walkMin,
     }
-  }, [assessTurn, greenfieldTurn, hasThreeState, isLatestGreenfield, isLatestIntervene, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView, walkMin])
+  }, [activeSpatialStage, assessTurn, greenfieldTurn, hasThreeState, isLatestGreenfield, isLatestIntervene, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView, walkMin])
 
   const regionOptions = useMemo(() => {
     const all = localRegions.data?.regions ?? []
@@ -733,7 +775,7 @@ export default function App() {
 
   const online = health.data?.status === 'ok'
   const ready = Boolean(online && sessionId && region?.enabled !== false)
-  const hasResults = Boolean(recoveryTurn || greenfieldTurn)
+  const hasResults = Boolean(lastSpatialTurn)
 
   const director = useDemoDirector({
     region,
@@ -761,7 +803,7 @@ export default function App() {
 
     let rows = resultRows
     if (!rows.length) {
-      const baseTurn = await flow.run(buildAssessPrompt(region.town, wm, dr), { fresh: true })
+      const baseTurn = await flow.run(buildAssessPrompt(region.town, wm, dr))
       if (!baseTurn || baseTurn.status !== 'SUCCEEDED' || useWorkspace.getState().regionId !== targetRegionId) return
       if (baseTurn.result_id) rows = await fetchResultRows(baseTurn.result_id)
     }
@@ -786,7 +828,6 @@ export default function App() {
     })
     const rTurn = await flow.run(
       buildRecoveryPrompt(region.town, damagedIds, budget, candidates, wm, dr),
-      { fresh: true },
     )
     if (rTurn?.status === 'SUCCEEDED' && useWorkspace.getState().regionId === targetRegionId) {
       useWorkspace.getState().setSelectedShelterId(null)
@@ -934,6 +975,7 @@ export default function App() {
               baselineRows={layerMap.shelter_utilization_baseline?.rows}
               onRun={(prompt, options) => flow.run(prompt, options)}
               onFetchResultRows={fetchResultRows}
+              onResetSession={resetSession}
             />
 
             <FloatingKpiCards {...kpi} />

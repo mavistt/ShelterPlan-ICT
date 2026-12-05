@@ -364,12 +364,14 @@ export const useWorkspace = create<WorkspaceState>((set, get) => ({
     if (!state.historyStack.length) return null
     const top = state.historyStack[state.historyStack.length - 1]
     const rest = state.historyStack.slice(0, -1)
+    const lastSpatialInTop = [...top.messages].reverse().find((m) => turnStage(m.turn) !== null)
+    const restoredStage = top.stage ?? turnStage(lastSpatialInTop?.turn)
     set({
       messages: [...top.messages],
       activeTurnId: top.activeTurnId,
       activeStatus: top.activeStatus,
       activeResultId: top.activeResultId,
-      planTab: top.planTab,
+      planTab: restoredStage ?? top.planTab,
       resultsStage: top.resultsStage,
       stressedShelterIds: [...top.stressedShelterIds],
       recoveryPlan: cloneRecoveryPlan(top.recoveryPlan),

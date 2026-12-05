@@ -148,6 +148,8 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       messages: [],
       page: 'plan',
       planTab: 'assess',
+      resultsStage: 'auto',
+      historyStack: [],
       evidenceOpen: false,
       stressedShelterIds: [],
       recoveryPlan: null,
@@ -928,5 +930,180 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
       },
     })
     await waitFor(() => expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed', ''))
+  })
+
+  it('isolates assess after greenfield without session reset and supports step undo (↶ 回退) + per-tab withdraw (撤回)', async () => {
+    const rollbackPayloads: Array<{ keep_turn_ids: string[] }> = []
+    let resetCount = 0
+    const proposedSites = [
+      {
+        site_id: 'NEW_PERM_01',
+        name: '莲塘北新建永久避难所',
+        facility_type: 'permanent' as const,
+        lon: 113.381,
+        lat: 22.541,
+        capacity_persons: 5000,
+        served_persons: 4650,
+        utilization: 0.93,
+        cost_units: 5,
+        covered_nodes: 210,
+        catchment_radius_m: 1200,
+        nearest_community: '莲塘社区',
+      },
+    ]
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/c/v1/sessions/session-test/reset' && init?.method === 'POST') {
+        resetCount += 1
+        return new Response(JSON.stringify({ session_id: 'session-test', region_id: 'shiqi', data_version: regionMetadata.data_version, data_status: 'DEMO_ONLY' }), { status: 200 })
+      }
+      if (url === '/api/c/v1/sessions/session-test/rollback' && init?.method === 'POST') {
+        rollbackPayloads.push(JSON.parse(String(init.body)) as { keep_turn_ids: string[] })
+        return new Response(JSON.stringify({ session_id: 'session-test', region_id: 'shiqi', data_version: regionMetadata.data_version, data_status: 'DEMO_ONLY' }), { status: 200 })
+      }
+      if (url === '/api/c/v1/sessions/session-test/turns' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { text: string }
+        if (body.text.includes('新建避难所选址规划')) {
+          return new Response(JSON.stringify({
+            turn_id: 't-gf-r9',
+            session_id: 'session-test',
+            status: 'SUCCEEDED',
+            task_type: 'greenfield_plan',
+            result_id: 'res-gf-r9',
+            user_text: body.text,
+            greenfield: {
+              facility_mode: 'hybrid',
+              target_coverage_ratio: 0.9,
+              achieved_target: true,
+              max_reachable_coverage_ratio: 0.997,
+              baseline_served_demand: 11958,
+              final_served_demand: 112422,
+              added_served_demand: 100464,
+              total_demand: 120343,
+              baseline_coverage_ratio: 0.099,
+              final_coverage_ratio: 0.934,
+              weighted_walk_time_min: 8.7,
+              walk_catchment_m: 1200,
+              existing_active_count: 25,
+              existing_served_demand: 11958,
+              existing_total_capacity: 25000,
+              total_new_sites: 1,
+              permanent_count: 1,
+              temporary_count: 0,
+              permanent_unit_capacity: 5000,
+              temporary_unit_capacity: 1800,
+              permanent_unit_cost: 5,
+              temporary_unit_cost: 2,
+              new_total_capacity: 5000,
+              new_served_demand: 4650,
+              new_capacity_utilization: 0.93,
+              total_cost_units: 5,
+              all_permanent_cost_units: 5,
+              cost_saved_units: 0,
+              cost_saved_ratio: 0,
+              proposed_sites: proposedSites,
+              pareto_curve: [],
+            },
+          }), { status: 200 })
+        }
+        return new Response(JSON.stringify({
+          turn_id: 't-assess-r9',
+          session_id: 'session-test',
+          status: 'SUCCEEDED',
+          task_type: 'assess',
+          result_id: 'res-assess-r9',
+          user_text: body.text,
+          metrics: { served_demand: 11958, total_demand: 120343, coverage_ratio: 0.099 },
+        }), { status: 200 })
+      }
+      if (url.startsWith('/api/c/v1/results/res-gf-r9/layers')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-gf-r9',
+          variant: 'auto',
+          layers: [
+            { layer_id: 'shelter_utilization', variant: 'auto', kind: 'table', rows: [] },
+            { layer_id: 'proposed_shelters', variant: 'auto', kind: 'sites', sites: proposedSites },
+          ],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
+      }
+      if (url.startsWith('/api/c/v1/results/res-assess-r9/layers')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-assess-r9',
+          variant: 'auto',
+          layers: [{ layer_id: 'shelter_utilization', variant: 'auto', kind: 'table', rows: [{ shelter_id: 'zs_7c10257791', load_persons: 4800, utilization: 0.6 }] }],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    renderApp()
+
+    // 1. Run greenfield first
+    fireEvent.click(await screen.findByRole('tab', { name: '选址新建' }))
+    const gfBtn = screen.getByRole('button', { name: '一键规划新建选址' })
+    await waitFor(() => expect(gfBtn).not.toBeDisabled())
+    fireEvent.click(gfBtn)
+
+    expect(await screen.findByText('9.9% → 93.4%')).toBeInTheDocument()
+    expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed', 'NEW_PERM_01')
+    expect(screen.getByRole('region', { name: '规划阶段与回退' })).toHaveTextContent('当前生效：选址新建')
+
+    // Pre-mark a damaged shelter, then run pure 现状评估 -> clears damaged + virtuals without calling resetSession
+    useWorkspace.getState().setStressedShelterIds(['zs_7c10257791'])
+    fireEvent.click(screen.getByRole('tab', { name: '现状评估' }))
+    const assessBtn = screen.getByRole('button', { name: '开始评估' })
+    await waitFor(() => expect(assessBtn).not.toBeDisabled())
+    fireEvent.click(assessBtn)
+
+    await waitFor(() => expect(screen.getByRole('region', { name: '规划阶段与回退' })).toHaveTextContent('当前生效：现状评估'))
+    expect(resetCount).toBe(0)
+    expect(useWorkspace.getState().stressedShelterIds).toEqual([])
+    expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed', '')
+    expect(screen.getByText('现状 · 15分钟')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '② 效果' }).querySelector('.dx-tab-dot')).not.toBeNull()
+    expect(screen.getByRole('button', { name: /查看效果/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '撤回' })).toBeInTheDocument()
+
+    // 2. Global step undo (↶ 回退) restores prior greenfield stage + prior stressedShelterIds + calls /rollback
+    fireEvent.click(screen.getByRole('button', { name: /回退/ }))
+    await waitFor(() => expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed', 'NEW_PERM_01'))
+    expect(useWorkspace.getState().stressedShelterIds).toEqual(['zs_7c10257791'])
+    expect(rollbackPayloads[0]).toEqual({ keep_turn_ids: ['t-gf-r9'] })
+
+    // 3. Per-tab withdraw (撤回) inside 选址新建 clears virtuals cleanly
+    fireEvent.click(screen.getByRole('button', { name: '撤回' }))
+    await waitFor(() => expect(screen.getByTestId('map-view')).toHaveAttribute('data-proposed', ''))
+    expect(useWorkspace.getState().messages).toEqual([])
+    expect(rollbackPayloads[1]).toEqual({ keep_turn_ids: [] })
+
+    // 4. Direct workspace test: withdrawing 'damage' cascades dependent disaster_recovery + orphan explain_result
+    useWorkspace.setState({
+      stressedShelterIds: ['zs_7c10257791'],
+      recoveryPlan: { budget: 12, damagedIds: ['zs_7c10257791'], candidates: [] },
+      messages: [
+        { id: 't-a-user', role: 'user', text: '评估', createdAt: '2026-12-05T00:00:00Z' },
+        { id: 't-a', role: 'assistant', text: '', createdAt: '2026-12-05T00:00:00Z', turn: { turn_id: 't-a', session_id: 'session-test', status: 'SUCCEEDED', task_type: 'assess', result_id: 'r-a' } },
+        { id: 't-d-user', role: 'user', text: '受灾', createdAt: '2026-12-05T00:01:00Z' },
+        { id: 't-d', role: 'assistant', text: '', createdAt: '2026-12-05T00:01:00Z', turn: { turn_id: 't-d', session_id: 'session-test', status: 'SUCCEEDED', task_type: 'stress_test', result_id: 'r-d' } },
+        { id: 't-r-user', role: 'user', text: '恢复', createdAt: '2026-12-05T00:02:00Z' },
+        { id: 't-r', role: 'assistant', text: '', createdAt: '2026-12-05T00:02:00Z', turn: { turn_id: 't-r', session_id: 'session-test', status: 'SUCCEEDED', task_type: 'disaster_recovery', result_id: 'r-r' } },
+        { id: 't-e-user', role: 'user', text: '解释', createdAt: '2026-12-05T00:03:00Z' },
+        { id: 't-e', role: 'assistant', text: '', createdAt: '2026-12-05T00:03:00Z', turn: { turn_id: 't-e', session_id: 'session-test', status: 'SUCCEEDED', task_type: 'explain_result' } },
+      ],
+    })
+    const cascade = useWorkspace.getState().rollbackStage('damage')
+    expect(cascade.removedCount).toBe(3)
+    expect(cascade.survivingTurnIds).toEqual(['t-a'])
+    expect(useWorkspace.getState().stressedShelterIds).toEqual([])
+    expect(useWorkspace.getState().recoveryPlan).toBeNull()
+    expect(useWorkspace.getState().activeResultId).toBe('r-a')
   })
 })
