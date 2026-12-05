@@ -3,7 +3,7 @@ import * as maplibregl from 'maplibre-gl'
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import type { Feature, FeatureCollection, Polygon } from 'geojson'
 import {
-  AlertTriangle, Box, Compass, Layers, LoaderCircle, LocateFixed, Minus, Plus, X,
+  AlertTriangle, Box, Compass, Layers, LoaderCircle, LocateFixed, Minus, Plus, Search, SlidersHorizontal, X,
 } from 'lucide-react'
 import { api } from '../api/client'
 import type {
@@ -32,6 +32,14 @@ export type MapViewProps = {
 type Props = MapViewProps
 
 type StatusBucket = 'ok' | 'amber' | 'full' | 'damaged' | 'unsolved'
+type ScaleTier = 'large' | 'medium' | 'small'
+
+function scaleTierFor(capacity: number): ScaleTier {
+  const c = Number.isFinite(capacity) ? capacity : 0
+  if (c >= 1500) return 'large'
+  if (c >= 300) return 'medium'
+  return 'small'
+}
 
 type RippleSpec = {
   progress: number
@@ -467,7 +475,7 @@ function buildShelterExtrusionGeoJson(
   selectedShelterId: string | null,
   stressedSet: Set<string>,
   expandedSet: Set<string>,
-  visibleBuckets: Set<StatusBucket>,
+  visibleBuiltIds: Set<string>,
   heightOverrides?: Map<string, number>,
   rippleMap?: Map<string, RippleSpec>,
   hoveredShelterId?: string | null,
@@ -478,7 +486,7 @@ function buildShelterExtrusionGeoJson(
   for (const feature of sourceData.features) {
     if (!feature.geometry || feature.geometry.type !== 'Point') continue
     const sid = String(feature.properties?.shelter_id ?? '')
-    if (!sid) continue
+    if (!sid || !visibleBuiltIds.has(sid)) continue
     const result = resultByShelterId.get(sid)
     const isStressed = stressedSet.has(sid)
     const isExpanded = expandedSet.has(sid)
@@ -494,9 +502,6 @@ function buildShelterExtrusionGeoJson(
           : util !== null
             ? 'ok'
             : 'unsolved'
-
-    const isVisible = bucket === 'unsolved' ? visibleBuckets.has('ok') : visibleBuckets.has(bucket)
-    if (!isVisible) continue
 
     const origCap = Number(feature.properties?.capacity_persons_effective ?? feature.properties?.capacity_persons ?? 100)
     const solvedCap = typeof result?.capacity_persons === 'number' && result.capacity_persons > 0
@@ -839,14 +844,15 @@ function buildProposed3DGeoJson(
     const isPerm = item.facilityType === 'permanent'
     const rm = item.radiusM
     const rawH = heightOverrides?.get(item.siteId) ?? item.targetH
-    const shaftColor = isPerm ? '#0284C7' : '#D97706'
-    const ringBright = isPerm ? '#38BDF8' : '#FBBF24'
+    // Cool Blueprint Dual-Tone Spectrum: Royal Violet-Indigo (permanent) + Electric Sky-Cyan (temporary) — zero warm amber clash with WorldPop heatmap
+    const shaftColor = isPerm ? '#6D28D9' : '#0284C7'
+    const ringBright = isPerm ? '#A78BFA' : '#38BDF8'
     const capColor = isHovered
-      ? (isPerm ? '#7DD3FC' : '#FDE68A')
+      ? (isPerm ? '#C4B5FD' : '#7DD3FC')
       : ringBright
-    const jewelColor = isPerm ? '#E0F2FE' : '#FEF3C7'
+    const jewelColor = isPerm ? '#EDE9FE' : '#E0F2FE'
 
-    // Expanding hollow cyan/amber blueprint radar ripple during 0 -> targetH rise
+    // Expanding hollow violet/cyan blueprint radar ripple during 0 -> targetH rise
     const ripple = rippleMap?.get(item.siteId)
     if (ripple && ripple.progress > 0.01 && ripple.progress < 0.99) {
       const rippleOuter = rm + 32 + ripple.progress * 124
@@ -875,38 +881,59 @@ function buildProposed3DGeoJson(
       })
     }
 
-    // Double concentric luminous blueprint ground rings + crisp white contrast rim at column base
+    // Double concentric luminous blueprint ground rings + crisp white ground contrast separator (rm+16..28)
     features.push({
       type: 'Feature',
       properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 11, __color: ringBright },
-      geometry: makeRingPolygon(item.lon, item.lat, rm + 30, rm + 40, 24),
+      geometry: makeRingPolygon(item.lon, item.lat, rm + 29, rm + 40, 24),
     })
     features.push({
       type: 'Feature',
-      properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 13, __color: '#FFFFFF' },
-      geometry: makeRingPolygon(item.lon, item.lat, rm + 20, rm + 29, 24),
+      properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 14, __color: '#FFFFFF' },
+      geometry: makeRingPolygon(item.lon, item.lat, rm + 16, rm + 28, 24),
     })
     features.push({
       type: 'Feature',
       properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 17, __color: shaftColor },
-      geometry: makeRingPolygon(item.lon, item.lat, rm + 10, rm + 20, 24),
+      geometry: makeRingPolygon(item.lon, item.lat, rm + 8, rm + 16, 24),
     })
 
     if (rawH < 8) continue
 
     const h = Math.max(26, Math.round(rawH + (isHovered ? 24 : 0)))
     const shaftTop = Math.max(14, Math.round(h * 0.86))
-    // Levitating air gap (h*0.86 -> h*0.90) + luminous white-rimmed floating crown cap so both cyan & amber virtual beacons pop cleanly off urban terrain
+    // Levitating air gap (h*0.86 -> h*0.90) + mid-shaft white blueprint collar (~52% height) + white-rimmed floating crown cap
     const capBase = Math.max(shaftTop + (h >= 80 ? 6 : 2), Math.round(h * 0.9))
     const capRimTop = Math.min(h - 6, capBase + 10)
     const capTop = Math.max(capRimTop + 10, h)
     const jewelBase = Math.max(capRimTop, capTop - 8)
 
-    features.push({
-      type: 'Feature',
-      properties: { site_id: item.siteId, __part: 'body', __base: 6, __h: shaftTop, __color: shaftColor },
-      geometry: makeCirclePolygon(item.lon, item.lat, rm, 24),
-    })
+    if (h >= 120) {
+      const midBase = Math.round(h * 0.51)
+      const midTop = Math.min(shaftTop - 10, midBase + 9)
+      features.push({
+        type: 'Feature',
+        properties: { site_id: item.siteId, __part: 'body', __base: 6, __h: midBase, __color: shaftColor },
+        geometry: makeCirclePolygon(item.lon, item.lat, rm, 24),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { site_id: item.siteId, __part: 'cap', __base: midBase, __h: midTop, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(item.lon, item.lat, rm + 3, 24),
+      })
+      features.push({
+        type: 'Feature',
+        properties: { site_id: item.siteId, __part: 'body', __base: midTop, __h: shaftTop, __color: shaftColor },
+        geometry: makeCirclePolygon(item.lon, item.lat, rm, 24),
+      })
+    } else {
+      features.push({
+        type: 'Feature',
+        properties: { site_id: item.siteId, __part: 'body', __base: 6, __h: shaftTop, __color: shaftColor },
+        geometry: makeCirclePolygon(item.lon, item.lat, rm, 24),
+      })
+    }
+
     if (h >= 80) {
       features.push({
         type: 'Feature',
@@ -1373,11 +1400,12 @@ function enrichShelterFeatures(
   selectedShelterId: string | null,
   stressedSet: Set<string>,
   expandedSet: Set<string>,
-  visibleBuckets: Set<StatusBucket>,
+  visibleBuiltIds: Set<string>,
 ): FeatureCollection {
   return {
     ...sourceData,
     features: sourceData.features
+      .filter((feature) => visibleBuiltIds.has(String(feature.properties?.shelter_id ?? '')))
       .map((feature) => {
         const sid = String(feature.properties?.shelter_id ?? '')
         const result = sid ? resultByShelterId.get(sid) : undefined
@@ -1418,10 +1446,6 @@ function enrichShelterFeatures(
             __sel_r: r + selOffset,
           },
         }
-      })
-      .filter((feature) => {
-        const b = feature.properties.__status_bucket as StatusBucket
-        return b === 'unsolved' ? visibleBuckets.has('ok') : visibleBuckets.has(b)
       }),
   }
 }
@@ -1445,10 +1469,18 @@ export function MapView({
   const [loadingAssets, setLoadingAssets] = useState<string[]>([])
   const [tileFallbackNotice, setTileFallbackNotice] = useState(false)
   const [layerPanelOpen, setLayerPanelOpen] = useState(false)
+  const [filterPanelOpen, setFilterPanelOpen] = useState(false)
+  const [filterQuery, setFilterQuery] = useState('')
   const [pop3dEnabled, setPop3dEnabled] = useState(true)
   const [catchmentEnabled, setCatchmentEnabled] = useState(true)
   const [heatmapOpacity, setHeatmapOpacity] = useState(0.45)
-  const [hiddenBuckets, setHiddenBuckets] = useState<Set<StatusBucket>>(() => new Set())
+  const [showBuiltMaster, setShowBuiltMaster] = useState(true)
+  const [hiddenBuckets, setHiddenBuckets] = useState<Set<'ok' | 'amber' | 'full' | 'damaged'>>(() => new Set())
+  const [showExpandedBucket, setShowExpandedBucket] = useState(true)
+  const [showVirtualPerm, setShowVirtualPerm] = useState(true)
+  const [showVirtualTemp, setShowVirtualTemp] = useState(true)
+  const [visibleScales, setVisibleScales] = useState<Set<ScaleTier>>(() => new Set<ScaleTier>(['large', 'medium', 'small']))
+  const [hiddenVenueIds, setHiddenVenueIds] = useState<Set<string>>(() => new Set())
   const [pillHoveredId, setPillHoveredId] = useState<string | null>(null)
   const [canvasHoveredId, setCanvasHoveredId] = useState<string | null>(null)
   const hoveredShelterId = pillHoveredId ?? canvasHoveredId
@@ -1475,6 +1507,8 @@ export function MapView({
   const proposedMorphIdsRef = useRef<Set<string>>(new Set())
   const proposedRafRef = useRef<number>(0)
   const lastProposedSigRef = useRef<string>('')
+  const prevProposedResetSigRef = useRef<string>('')
+  const lastUnhideFlySeqRef = useRef<number>(0)
   const syncCalloutPositionsRef = useRef<() => void>(() => {})
 
   const visibleBucketSet = useMemo(() => {
@@ -1484,10 +1518,74 @@ export function MapView({
   }, [hiddenBuckets])
 
   const toggleBucket = (bucket: 'ok' | 'amber' | 'full' | 'damaged') => {
+    setShowBuiltMaster(true)
     setHiddenBuckets((prev) => {
       const next = new Set(prev)
       if (next.has(bucket)) next.delete(bucket)
-      else if (next.size < 3) next.add(bucket)
+      else next.add(bucket)
+      return next
+    })
+  }
+
+  const toggleScalePill = (tier: ScaleTier) => {
+    setVisibleScales((prev) => {
+      // Intuitive solo-select when all 3 scales are active
+      if (prev.size === 3) return new Set<ScaleTier>([tier])
+      const next = new Set(prev)
+      if (next.has(tier)) {
+        next.delete(tier)
+        if (next.size === 0) return new Set<ScaleTier>(['large', 'medium', 'small'])
+      } else {
+        next.add(tier)
+      }
+      return next
+    })
+  }
+
+  const toggleColdScaleGroup = (group: 'large' | 'midsmall') => {
+    setShowBuiltMaster(true)
+    setVisibleScales((prev) => {
+      const next = new Set(prev)
+      if (group === 'large') {
+        if (next.has('large')) next.delete('large')
+        else next.add('large')
+      } else {
+        const hasAny = next.has('medium') || next.has('small')
+        if (hasAny) {
+          next.delete('medium')
+          next.delete('small')
+        } else {
+          next.add('medium')
+          next.add('small')
+        }
+      }
+      return next
+    })
+  }
+
+  const resetAllFilters = useCallback(() => {
+    setShowBuiltMaster(true)
+    setHiddenBuckets(new Set())
+    setShowExpandedBucket(true)
+    setShowVirtualPerm(true)
+    setShowVirtualTemp(true)
+    setVisibleScales(new Set<ScaleTier>(['large', 'medium', 'small']))
+    setHiddenVenueIds(new Set())
+    setFilterQuery('')
+  }, [])
+
+  const toggleLayerPanel = () => {
+    setLayerPanelOpen((v) => {
+      const next = !v
+      if (next) setFilterPanelOpen(false)
+      return next
+    })
+  }
+
+  const toggleFilterPanel = () => {
+    setFilterPanelOpen((v) => {
+      const next = !v
+      if (next) setLayerPanelOpen(false)
       return next
     })
   }
@@ -1608,21 +1706,103 @@ export function MapView({
     if (changed) onActiveLayersChange(next)
   }, [activeLayers, availableLayerIds, coverageLayerId, gapsLayerId, onActiveLayersChange])
 
-  // Close layer panel on Escape
+  // Close layer or filter popover on Escape
   useEffect(() => {
-    if (!layerPanelOpen) return
+    if (!layerPanelOpen && !filterPanelOpen) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLayerPanelOpen(false)
+      if (e.key === 'Escape') {
+        setLayerPanelOpen(false)
+        setFilterPanelOpen(false)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [layerPanelOpen])
+  }, [filterPanelOpen, layerPanelOpen])
+
+  // Single-source-of-truth visibility for built shelters (combines master toggle, bucket/expanded toggles, scale tier, and per-venue hides)
+  const builtMetaList = useMemo(() => {
+    return shelters.map((s) => {
+      const result = resultByShelterId.get(s.shelter_id)
+      const isStressed = stressedSet.has(s.shelter_id)
+      const isExpanded = expandedSet.has(s.shelter_id)
+      const util = typeof result?.utilization === 'number' ? result.utilization : null
+      const bucket: StatusBucket = isStressed
+        ? 'damaged'
+        : util !== null && util >= 0.995
+          ? 'full'
+          : util !== null && util >= 0.5
+            ? 'amber'
+            : util !== null
+              ? 'ok'
+              : 'unsolved'
+      const solvedCap = typeof result?.capacity_persons === 'number' && result.capacity_persons > 0
+        ? result.capacity_persons
+        : null
+      const capRaw = solvedCap ?? (Number.isFinite(s.capacity) ? s.capacity : 100)
+      const loadPersons = typeof result?.load_persons === 'number' ? Math.max(0, Math.round(result.load_persons)) : null
+      const scale = scaleTierFor(capRaw)
+      return {
+        shelter: s,
+        sid: s.shelter_id,
+        bucket,
+        isStressed,
+        isExpanded,
+        capRaw,
+        loadPersons,
+        scale,
+      }
+    })
+  }, [expandedSet, resultByShelterId, shelters, stressedSet])
+
+  const visibleBuiltIds = useMemo(() => {
+    const out = new Set<string>()
+    if (!showBuiltMaster) return out
+    for (const m of builtMetaList) {
+      if (hiddenVenueIds.has(m.sid)) continue
+      if (!visibleScales.has(m.scale)) continue
+      if (m.bucket === 'damaged') {
+        if (!visibleBucketSet.has('damaged')) continue
+      } else if (m.isExpanded) {
+        if (!showExpandedBucket) continue
+      } else if (m.bucket === 'unsolved') {
+        if (!visibleBucketSet.has('ok')) continue
+      } else if (!visibleBucketSet.has(m.bucket)) {
+        continue
+      }
+      out.add(m.sid)
+    }
+    return out
+  }, [builtMetaList, hiddenVenueIds, showBuiltMaster, showExpandedBucket, visibleBucketSet, visibleScales])
+
+  const visibleProposedIds = useMemo(() => {
+    const out = new Set<string>()
+    for (const s of proposedShelters) {
+      if (!s.site_id) continue
+      const isPerm = s.facility_type === 'permanent'
+      if (isPerm && !showVirtualPerm) continue
+      if (!isPerm && !showVirtualTemp) continue
+      if (hiddenVenueIds.has(s.site_id)) continue
+      const cap = Number.isFinite(s.capacity_persons) && s.capacity_persons > 0
+        ? s.capacity_persons
+        : (isPerm ? 5000 : 1800)
+      if (!visibleScales.has(scaleTierFor(cap))) continue
+      out.add(s.site_id)
+    }
+    return out
+  }, [hiddenVenueIds, proposedShelters, showVirtualPerm, showVirtualTemp, visibleScales])
+
+  const visibleProposedCount = visibleProposedIds.size
 
   const showPop3D = is3D && pop3dEnabled && availableLayerIds.has('population_heatmap')
   const showShelter3D = is3D && (activeLayers.includes('shelter_capacity') || activeLayers.includes('shelters'))
   const hasSelectedProposed = Boolean(selectedShelterId && !shelterById.has(selectedShelterId) && proposedById.has(selectedShelterId))
 
-  const effectiveHeatOpacity = showPop3D ? Math.min(0.16, heatmapOpacity * 0.32) : heatmapOpacity
+  const baseHeatOpacity = showPop3D ? Math.min(0.16, heatmapOpacity * 0.32) : heatmapOpacity
+  const effectiveHeatOpacity = visibleProposedCount > 0 ? Math.min(0.25, baseHeatOpacity) : baseHeatOpacity
+  const effectivePop3dOpacity = useMemo(() => {
+    const basePopOpacity = Math.min(0.85, Math.max(0.24, heatmapOpacity * 1.6))
+    return visibleProposedCount > 0 ? Math.min(0.34, basePopOpacity * 0.48) : basePopOpacity
+  }, [heatmapOpacity, visibleProposedCount])
 
   const interactiveRef = useRef({
     resultByShelterId,
@@ -1631,12 +1811,14 @@ export function MapView({
     stressedSet,
     expandedSet,
     expandedTierMap,
-    visibleBucketSet,
+    visibleBuiltIds,
     effectiveHeatOpacity,
+    effectivePop3dOpacity,
     heatmapOpacity,
     is3D,
     agentOpen,
     layerPanelOpen,
+    filterPanelOpen,
     catchmentEnabled,
     hasSelectedProposed,
   })
@@ -1647,12 +1829,14 @@ export function MapView({
     stressedSet,
     expandedSet,
     expandedTierMap,
-    visibleBucketSet,
+    visibleBuiltIds,
     effectiveHeatOpacity,
+    effectivePop3dOpacity,
     heatmapOpacity,
     is3D,
     agentOpen,
     layerPanelOpen,
+    filterPanelOpen,
     catchmentEnabled,
     hasSelectedProposed,
   }
@@ -1695,7 +1879,15 @@ export function MapView({
     setLoadedRegionId(region.region_id)
     setLoadErrors({})
     setLoadingAssets([])
+    setShowBuiltMaster(true)
     setHiddenBuckets(new Set())
+    setShowExpandedBucket(true)
+    setShowVirtualPerm(true)
+    setShowVirtualTemp(true)
+    setVisibleScales(new Set<ScaleTier>(['large', 'medium', 'small']))
+    setHiddenVenueIds(new Set())
+    setFilterQuery('')
+    setFilterPanelOpen(false)
     fittedRegionRef.current = null
     if (container.current) delete container.current.dataset.didFit
   }, [region.region_id])
@@ -2048,7 +2240,7 @@ export function MapView({
             interactiveRef.current.selectedShelterId,
             interactiveRef.current.stressedSet,
             interactiveRef.current.expandedSet,
-            interactiveRef.current.visibleBucketSet,
+            interactiveRef.current.visibleBuiltIds,
           )
           : id === 'shelter_3d'
             ? buildShelterExtrusionGeoJson(
@@ -2057,7 +2249,7 @@ export function MapView({
               interactiveRef.current.selectedShelterId,
               interactiveRef.current.stressedSet,
               interactiveRef.current.expandedSet,
-              interactiveRef.current.visibleBucketSet,
+              interactiveRef.current.visibleBuiltIds,
               currentHeightsRef.current.size ? currentHeightsRef.current : undefined,
               rippleMapRef.current.size ? rippleMapRef.current : undefined,
               interactiveRef.current.hoveredShelterId,
@@ -2072,7 +2264,7 @@ export function MapView({
             spec.paint['heatmap-opacity'] = interactiveRef.current.effectiveHeatOpacity
           }
           if (id === 'population_3d' && spec.type === 'fill-extrusion' && spec.paint) {
-            spec.paint['fill-extrusion-opacity'] = Math.min(0.85, Math.max(0.24, interactiveRef.current.heatmapOpacity * 1.6))
+            spec.paint['fill-extrusion-opacity'] = interactiveRef.current.effectivePop3dOpacity
           }
           map.addLayer(spec)
         })
@@ -2148,7 +2340,7 @@ export function MapView({
             : util !== null
               ? 'ok'
               : 'unsolved'
-      const isVisible = bucket === 'unsolved' ? visibleBucketSet.has('ok') : visibleBucketSet.has(bucket)
+      const isVisible = visibleBuiltIds.has(sid)
       if (!isVisible) continue
 
       const origCap = Number(feature.properties?.capacity_persons_effective ?? feature.properties?.capacity_persons ?? 100)
@@ -2202,17 +2394,16 @@ export function MapView({
     shelterById,
     sheltersLayerVisible,
     stressedSet,
-    visibleBucketSet,
+    visibleBuiltIds,
   ])
 
   const calloutItemsRef = useRef(calloutItems)
   calloutItemsRef.current = calloutItems
 
-  // Build GCJ-02 projected virtual planned shelter items with balanced overview ranking
-  // (guarantees both permanent and temporary beacons appear in top 7 at overview zoom in hybrid mode)
-  const proposedCalloutItems = useMemo<ProposedCalloutItem[]>(() => {
+  // Build GCJ-02 projected virtual planned shelter items (unfiltered full batch for smooth 1,050ms rise animation)
+  const allProposedItems = useMemo<ProposedCalloutItem[]>(() => {
     if (!proposedShelters.length) return []
-    const rawItems = proposedShelters
+    return proposedShelters
       .filter((s) => Number.isFinite(s.lon) && Number.isFinite(s.lat) && Boolean(s.site_id))
       .map((s) => {
         const [lon, lat] = useGcj ? wgs84ToGcj02(s.lon, s.lat) : [s.lon, s.lat]
@@ -2242,8 +2433,15 @@ export function MapView({
           overviewRank: 999,
         }
       })
+  }, [proposedShelters, useGcj])
 
-    const byServed = [...rawItems].sort((a, b) => b.servedPersons - a.servedPersons)
+  // Filtered visible virtual sites with dynamically balanced top-7 overview ranking
+  // (e.g. toggling temporary OFF immediately reveals all 6 permanent pills; toggling permanent OFF promotes top 7 temporary pills)
+  const proposedCalloutItems = useMemo<ProposedCalloutItem[]>(() => {
+    const visibleItems = allProposedItems.filter((it) => visibleProposedIds.has(it.siteId))
+    if (!visibleItems.length) return []
+
+    const byServed = [...visibleItems].sort((a, b) => b.servedPersons - a.servedPersons)
     const perms = byServed.filter((x) => x.facilityType === 'permanent')
     const temps = byServed.filter((x) => x.facilityType === 'temporary')
 
@@ -2253,7 +2451,6 @@ export function MapView({
     }
 
     if (perms.length > 0 && temps.length > 0) {
-      // Hybrid balance: lead with top 4 highest-served, guarantee >=2 permanent and >=2 temporary in top 7
       for (const it of byServed.slice(0, 4)) pushUnique(it.siteId)
       for (const it of perms.slice(0, 2)) pushUnique(it.siteId)
       for (const it of temps.slice(0, 2)) pushUnique(it.siteId)
@@ -2263,21 +2460,100 @@ export function MapView({
     }
 
     const rankById = new Map(rankedIds.map((id, idx) => [id, idx]))
-    return rawItems.map((it) => ({
+    return visibleItems.map((it) => ({
       ...it,
       overviewRank: rankById.get(it.siteId) ?? 999,
     }))
-  }, [proposedShelters, useGcj])
+  }, [allProposedItems, visibleProposedIds])
 
   const proposedCalloutItemsRef = useRef(proposedCalloutItems)
   proposedCalloutItemsRef.current = proposedCalloutItems
 
-  const proposedSig = useMemo(
-    () => proposedCalloutItems
+  const rawProposedSig = useMemo(
+    () => allProposedItems
       .map((s) => `${s.siteId}:${s.facilityType}:${s.servedPersons}:${s.catchmentRadiusM}`)
       .join('|'),
-    [proposedCalloutItems],
+    [allProposedItems],
   )
+
+  // Reset per-ID hides cleanly when a brand-new proposedShelters batch arrives (and re-enable built shelters when leaving greenfield)
+  useEffect(() => {
+    if (prevProposedResetSigRef.current === rawProposedSig) return
+    const hadPrev = prevProposedResetSigRef.current.length > 0
+    prevProposedResetSigRef.current = rawProposedSig
+    if (rawProposedSig.length > 0) {
+      setShowVirtualPerm(true)
+      setShowVirtualTemp(true)
+      setHiddenVenueIds(new Set())
+    } else if (hadPrev) {
+      setShowBuiltMaster(true)
+    }
+  }, [rawProposedSig])
+
+  // Guardrail 1 & 2: External flyToTarget auto-unhides filtered-out shelter/site BEFORE auto-clear runs;
+  // otherwise auto-clear selectedShelterId if user filters it out so no orphan detail card floats.
+  const ensureVenueVisible = useCallback((targetId: string) => {
+    setHiddenVenueIds((prev) => {
+      if (!prev.has(targetId)) return prev
+      const next = new Set(prev)
+      next.delete(targetId)
+      return next
+    })
+    const vSite = proposedById.get(targetId)
+    if (vSite) {
+      if (vSite.facility_type === 'permanent') setShowVirtualPerm(true)
+      else setShowVirtualTemp(true)
+      const cap = Number.isFinite(vSite.capacity_persons) && vSite.capacity_persons > 0
+        ? vSite.capacity_persons
+        : (vSite.facility_type === 'permanent' ? 5000 : 1800)
+      const sc = scaleTierFor(cap)
+      setVisibleScales((prev) => (prev.has(sc) ? prev : new Set([...prev, sc])))
+      return
+    }
+    const bMeta = builtMetaList.find((m) => m.sid === targetId)
+    if (bMeta) {
+      setShowBuiltMaster(true)
+      setVisibleScales((prev) => (prev.has(bMeta.scale) ? prev : new Set([...prev, bMeta.scale])))
+      if (bMeta.bucket === 'damaged') {
+        setHiddenBuckets((prev) => {
+          if (!prev.has('damaged')) return prev
+          const next = new Set(prev); next.delete('damaged'); return next
+        })
+      } else if (bMeta.isExpanded) {
+        setShowExpandedBucket(true)
+      } else {
+        const bKey = bMeta.bucket === 'unsolved' ? 'ok' : bMeta.bucket
+        setHiddenBuckets((prev) => {
+          if (!prev.has(bKey)) return prev
+          const next = new Set(prev); next.delete(bKey); return next
+        })
+      }
+    }
+  }, [builtMetaList, proposedById])
+
+  useEffect(() => {
+    if (flyToTarget?.shelterId && flyToTarget.seq !== lastUnhideFlySeqRef.current) {
+      lastUnhideFlySeqRef.current = flyToTarget.seq
+      ensureVenueVisible(flyToTarget.shelterId)
+      return
+    }
+    if (!selectedShelterId || loadedRegionId !== region.region_id) return
+    if (shelters.length === 0 && proposedShelters.length === 0) return
+    if (!visibleBuiltIds.has(selectedShelterId) && !visibleProposedIds.has(selectedShelterId)) {
+      setSelectedShelterId(null)
+    }
+  }, [
+    ensureVenueVisible,
+    flyToTarget,
+    loadedRegionId,
+    proposedShelters.length,
+    region.region_id,
+    selectedShelterId,
+    setSelectedShelterId,
+    shelters.length,
+    visibleBuiltIds,
+    visibleProposedIds,
+  ])
 
   // Direct DOM-ref 3D projection + priority-sorted screen-space & UI-chrome de-collision (<0.25ms/frame, 0 React re-renders)
   const syncCalloutPositions = useCallback(() => {
@@ -2316,9 +2592,9 @@ export function MapView({
       // Open floating Built Shelter Card or Virtual Blueprint Detail Card (anchored at left: 400px)
       blockedRects.push(cur.hasSelectedProposed ? [392, 68, 696, 394] : [392, 68, 684, 318])
     }
-    if (cur.layerPanelOpen) {
-      // Open floating Layer Control Popover
-      blockedRects.push([392, Math.max(70, viewH - 612), 710, viewH - 60])
+    if (cur.layerPanelOpen || cur.filterPanelOpen) {
+      // Open floating Layer Control or Shelter Display Filter Popover
+      blockedRects.push([392, Math.max(70, viewH - 612), 728, viewH - 60])
     }
     if (cur.agentOpen) {
       // Open floating AgentDock (400px wide right dock)
@@ -2839,7 +3115,7 @@ export function MapView({
     const cur = interactiveRef.current
     const src2d = map.getSource('sp-source-shelter_capacity') as GeoJSONSource | undefined
     if (src2d) {
-      src2d.setData(enrichShelterFeatures(raw, cur.resultByShelterId, cur.selectedShelterId, cur.stressedSet, cur.expandedSet, cur.visibleBucketSet))
+      src2d.setData(enrichShelterFeatures(raw, cur.resultByShelterId, cur.selectedShelterId, cur.stressedSet, cur.expandedSet, cur.visibleBuiltIds))
     }
     const src3d = map.getSource('sp-source-shelter_3d') as GeoJSONSource | undefined
     if (src3d) {
@@ -2850,7 +3126,7 @@ export function MapView({
           cur.selectedShelterId,
           cur.stressedSet,
           cur.expandedSet,
-          cur.visibleBucketSet,
+          cur.visibleBuiltIds,
           currentHeightsRef.current.size ? currentHeightsRef.current : undefined,
           rippleMapRef.current.size ? rippleMapRef.current : undefined,
           cur.hoveredShelterId,
@@ -2864,7 +3140,16 @@ export function MapView({
   useEffect(() => {
     if (!mapReady || loadedRegionId !== region.region_id) return
     const raw = projectedLayerData.shelter_capacity
-    if (!raw || !calloutItems.length) return
+    if (!raw) return
+    if (!calloutItems.length) {
+      window.cancelAnimationFrame(morphRafRef.current)
+      rippleMapRef.current.clear()
+      morphingIdsRef.current.clear()
+      if (calloutLayerRef.current) calloutLayerRef.current.dataset.morphing = 'false'
+      flushShelterGeoJson()
+      syncCalloutPositions()
+      return
+    }
 
     window.cancelAnimationFrame(morphRafRef.current)
     window.clearTimeout(deltaTimerRef.current)
@@ -2996,18 +3281,17 @@ export function MapView({
     }
   }, [calloutItems, flushShelterGeoJson, loadedRegionId, mapReady, projectedLayerData.shelter_capacity, region.region_id, syncCalloutPositions])
 
-  // Effect B2: Instant zero-flicker update on selection / hover / overlay panels / style / 3D toggle (never interrupts active morph!)
+  // Effect B2: Instant zero-flicker update on selection / hover / filter / overlay panels / style / 3D toggle (never interrupts active morph!)
   useEffect(() => {
     flushShelterGeoJson()
     syncCalloutPositions()
-  }, [agentOpen, flushShelterGeoJson, hoveredShelterId, is3D, layerPanelOpen, selectedShelterId, styleRevision, syncCalloutPositions])
+  }, [agentOpen, filterPanelOpen, flushShelterGeoJson, hoveredShelterId, is3D, layerPanelOpen, selectedShelterId, styleRevision, syncCalloutPositions, visibleBuiltIds])
 
   // Helper to push live virtual blueprint GeoJSON (3D columns + ripples, or all 4 sources when full=true)
   const flushProposedGeoJson = useCallback((includeStatic = false) => {
     const map = mapRef.current
     if (!map || !mapReady || !styleReadyRef.current) return
     const vItems = proposedCalloutItemsRef.current
-    if (!vItems.length) return
     const cur = interactiveRef.current
 
     if (includeStatic) {
@@ -3034,16 +3318,18 @@ export function MapView({
   }, [mapReady])
 
   // Effect P1: Mount / unmount virtual planned blueprint MapLibre sources & layers cleanly
+  // Cool Blueprint Palette: Royal Violet-Indigo (#6D28D9 / #A78BFA) permanent + Electric Cyan (#0284C7 / #38BDF8) temporary
   useEffect(() => {
     const map = mapRef.current
     if (!map || !mapReady || !styleReadyRef.current) return
 
-    if (!proposedCalloutItems.length) {
+    if (!allProposedItems.length) {
       removeProposedMapLayers(map)
       return
     }
 
     const cur = interactiveRef.current
+    const vItems = proposedCalloutItemsRef.current
     const vis3D = cur.is3D ? 'visible' : 'none'
     const vis2D = cur.is3D ? 'none' : 'visible'
     const visCatch = cur.catchmentEnabled ? 'visible' : 'none'
@@ -3051,7 +3337,7 @@ export function MapView({
     if (!map.getSource('sp-proposed-source-catchment')) {
       map.addSource('sp-proposed-source-catchment', {
         type: 'geojson',
-        data: buildProposedCatchmentGeoJson(proposedCalloutItems, cur.selectedShelterId, cur.hoveredShelterId),
+        data: buildProposedCatchmentGeoJson(vItems, cur.selectedShelterId, cur.hoveredShelterId),
       })
       map.addLayer({
         id: 'sp-proposed-layer-catchment-fill',
@@ -3059,7 +3345,7 @@ export function MapView({
         source: 'sp-proposed-source-catchment',
         layout: { visibility: visCatch },
         paint: {
-          'fill-color': ['match', ['get', '__ftype'], 'permanent', '#0284C7', '#D97706'],
+          'fill-color': ['match', ['get', '__ftype'], 'permanent', '#6D28D9', '#0284C7'],
           'fill-opacity': ['case', ['==', ['get', '__is_focus'], true], 0.13, 0.055],
         },
       })
@@ -3069,9 +3355,9 @@ export function MapView({
         source: 'sp-proposed-source-catchment',
         layout: { visibility: visCatch },
         paint: {
-          'line-color': ['match', ['get', '__ftype'], 'permanent', '#0284C7', '#D97706'],
+          'line-color': ['match', ['get', '__ftype'], 'permanent', '#6D28D9', '#0284C7'],
           'line-width': ['case', ['==', ['get', '__is_focus'], true], 2.0, 1.15],
-          'line-opacity': ['case', ['==', ['get', '__is_focus'], true], 0.8, 0.44],
+          'line-opacity': ['case', ['==', ['get', '__is_focus'], true], 0.82, 0.44],
           'line-dasharray': [4, 3],
         },
       })
@@ -3080,7 +3366,7 @@ export function MapView({
     if (!map.getSource('sp-proposed-source-rings')) {
       map.addSource('sp-proposed-source-rings', {
         type: 'geojson',
-        data: buildProposedRingsGeoJson(proposedCalloutItems, cur.selectedShelterId, cur.hoveredShelterId),
+        data: buildProposedRingsGeoJson(vItems, cur.selectedShelterId, cur.hoveredShelterId),
       })
       map.addLayer({
         id: 'sp-proposed-layer-ring-outer',
@@ -3088,9 +3374,9 @@ export function MapView({
         source: 'sp-proposed-source-rings',
         filter: ['==', ['get', '__kind'], 'ring-outer'],
         paint: {
-          'line-color': ['match', ['get', '__ftype'], 'permanent', '#38BDF8', '#FBBF24'],
+          'line-color': ['match', ['get', '__ftype'], 'permanent', '#A78BFA', '#38BDF8'],
           'line-width': 1.75,
-          'line-opacity': 0.9,
+          'line-opacity': 0.92,
           'line-dasharray': [3, 2.5],
         },
       })
@@ -3100,9 +3386,9 @@ export function MapView({
         source: 'sp-proposed-source-rings',
         filter: ['==', ['get', '__kind'], 'ring-inner'],
         paint: {
-          'line-color': ['match', ['get', '__ftype'], 'permanent', '#0284C7', '#D97706'],
+          'line-color': ['match', ['get', '__ftype'], 'permanent', '#6D28D9', '#0284C7'],
           'line-width': 2.0,
-          'line-opacity': 0.94,
+          'line-opacity': 0.95,
         },
       })
       map.addLayer({
@@ -3121,7 +3407,7 @@ export function MapView({
     if (!map.getSource('sp-proposed-source-2d')) {
       map.addSource('sp-proposed-source-2d', {
         type: 'geojson',
-        data: buildProposed2DGeoJson(proposedCalloutItems, cur.selectedShelterId, cur.hoveredShelterId),
+        data: buildProposed2DGeoJson(vItems, cur.selectedShelterId, cur.hoveredShelterId),
       })
       map.addLayer({
         id: 'sp-proposed-layer-2d-halo',
@@ -3130,10 +3416,10 @@ export function MapView({
         layout: { visibility: vis2D },
         paint: {
           'circle-radius': ['get', '__halo_r'],
-          'circle-color': ['match', ['get', '__ftype'], 'permanent', 'rgba(2, 132, 199, 0.12)', 'rgba(217, 119, 6, 0.13)'],
-          'circle-stroke-color': ['match', ['get', '__ftype'], 'permanent', '#38BDF8', '#FBBF24'],
+          'circle-color': ['match', ['get', '__ftype'], 'permanent', 'rgba(109, 40, 217, 0.13)', 'rgba(2, 132, 199, 0.13)'],
+          'circle-stroke-color': ['match', ['get', '__ftype'], 'permanent', '#A78BFA', '#38BDF8'],
           'circle-stroke-width': ['case', ['==', ['get', '__is_focus'], true], 2.2, 1.4],
-          'circle-stroke-opacity': 0.88,
+          'circle-stroke-opacity': 0.9,
         },
       })
       map.addLayer({
@@ -3143,10 +3429,10 @@ export function MapView({
         layout: { visibility: vis2D },
         paint: {
           'circle-radius': ['get', '__r'],
-          'circle-color': ['match', ['get', '__ftype'], 'permanent', 'rgba(2, 132, 199, 0.36)', 'rgba(217, 119, 6, 0.36)'],
-          'circle-stroke-color': ['match', ['get', '__ftype'], 'permanent', '#0284C7', '#D97706'],
+          'circle-color': ['match', ['get', '__ftype'], 'permanent', 'rgba(109, 40, 217, 0.36)', 'rgba(2, 132, 199, 0.36)'],
+          'circle-stroke-color': ['match', ['get', '__ftype'], 'permanent', '#6D28D9', '#0284C7'],
           'circle-stroke-width': 2.3,
-          'circle-opacity': 0.95,
+          'circle-opacity': 0.96,
         },
       })
       map.addLayer({
@@ -3156,7 +3442,7 @@ export function MapView({
         layout: { visibility: vis2D },
         paint: {
           'circle-radius': 3.2,
-          'circle-color': ['match', ['get', '__ftype'], 'permanent', '#38BDF8', '#FBBF24'],
+          'circle-color': ['match', ['get', '__ftype'], 'permanent', '#A78BFA', '#38BDF8'],
           'circle-stroke-color': '#FFFFFF',
           'circle-stroke-width': 1.2,
         },
@@ -3167,7 +3453,7 @@ export function MapView({
       map.addSource('sp-proposed-source-3d', {
         type: 'geojson',
         data: buildProposed3DGeoJson(
-          proposedCalloutItems,
+          vItems,
           proposedHeightsRef.current.size ? proposedHeightsRef.current : undefined,
           proposedRipplesRef.current.size ? proposedRipplesRef.current : undefined,
           cur.hoveredShelterId,
@@ -3184,7 +3470,7 @@ export function MapView({
           'fill-extrusion-height': ['get', '__h'],
           'fill-extrusion-base': ['get', '__base'],
           'fill-extrusion-color': ['get', '__color'],
-          'fill-extrusion-opacity': 0.72,
+          'fill-extrusion-opacity': 0.74,
           'fill-extrusion-vertical-gradient': false,
         },
       })
@@ -3198,7 +3484,7 @@ export function MapView({
           'fill-extrusion-height': ['get', '__h'],
           'fill-extrusion-base': ['get', '__base'],
           'fill-extrusion-color': ['get', '__color'],
-          'fill-extrusion-opacity': 0.88,
+          'fill-extrusion-opacity': 0.92,
           'fill-extrusion-vertical-gradient': false,
         },
       })
@@ -3212,7 +3498,7 @@ export function MapView({
           'fill-extrusion-height': ['get', '__h'],
           'fill-extrusion-base': ['get', '__base'],
           'fill-extrusion-color': ['get', '__color'],
-          'fill-extrusion-opacity': 0.48,
+          'fill-extrusion-opacity': 0.68,
           'fill-extrusion-vertical-gradient': true,
         },
       })
@@ -3226,7 +3512,7 @@ export function MapView({
           'fill-extrusion-height': ['get', '__h'],
           'fill-extrusion-base': ['get', '__base'],
           'fill-extrusion-color': ['get', '__color'],
-          'fill-extrusion-opacity': 0.95,
+          'fill-extrusion-opacity': 0.96,
           'fill-extrusion-vertical-gradient': true,
         },
       })
@@ -3235,19 +3521,19 @@ export function MapView({
     orderProposedLayers(map)
     flushProposedGeoJson(true)
     syncCalloutPositions()
-  }, [flushProposedGeoJson, mapReady, proposedCalloutItems, styleRevision, syncCalloutPositions])
+  }, [allProposedItems.length, flushProposedGeoJson, mapReady, styleRevision, syncCalloutPositions])
 
-  // Effect P2: Smooth 1,050ms 0m -> targetH rising animation + cyan/amber blueprint radar ripples + rolling served_persons
+  // Effect P2: Smooth 1,050ms 0m -> targetH rising animation + violet/cyan blueprint radar ripples + rolling served_persons
+  // Triggers ONLY on new backend greenfield batches (rawProposedSig); selective filtering updates instantaneously via Effect P3!
   useEffect(() => {
     window.cancelAnimationFrame(proposedRafRef.current)
 
-    if (!proposedCalloutItems.length) {
+    if (!allProposedItems.length) {
       proposedHeightsRef.current.clear()
       proposedValuesRef.current.clear()
       proposedRipplesRef.current.clear()
       proposedMorphIdsRef.current.clear()
       lastProposedSigRef.current = ''
-      // Clear selection if it pointed at a virtual site that is no longer active
       const curSel = useWorkspace.getState().selectedShelterId
       if (curSel && !shelterById.has(curSel)) {
         setSelectedShelterId(null)
@@ -3257,12 +3543,12 @@ export function MapView({
     }
 
     if (!mapReady) return
-    if (lastProposedSigRef.current === proposedSig) {
+    if (lastProposedSigRef.current === rawProposedSig) {
       flushProposedGeoJson(true)
       syncCalloutPositions()
       return
     }
-    lastProposedSigRef.current = proposedSig
+    lastProposedSigRef.current = rawProposedSig
 
     const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
     if (reducedMotion) {
@@ -3270,7 +3556,7 @@ export function MapView({
       proposedValuesRef.current.clear()
       proposedRipplesRef.current.clear()
       proposedMorphIdsRef.current.clear()
-      for (const item of proposedCalloutItems) {
+      for (const item of allProposedItems) {
         proposedHeightsRef.current.set(item.siteId, item.targetH)
         proposedValuesRef.current.set(item.siteId, item.servedPersons)
       }
@@ -3282,7 +3568,7 @@ export function MapView({
     const startHeights = new Map<string, number>()
     const startValues = new Map<string, number>()
     const nextIds = new Set<string>()
-    for (const item of proposedCalloutItems) {
+    for (const item of allProposedItems) {
       nextIds.add(item.siteId)
       const prevH = proposedHeightsRef.current.get(item.siteId)
       const prevV = proposedValuesRef.current.get(item.siteId)
@@ -3292,7 +3578,6 @@ export function MapView({
       if (prevV === undefined) proposedValuesRef.current.set(item.siteId, 0)
     }
 
-    // Prune stale IDs from previous runs
     for (const oldId of [...proposedHeightsRef.current.keys()]) {
       if (!nextIds.has(oldId)) {
         proposedHeightsRef.current.delete(oldId)
@@ -3311,11 +3596,11 @@ export function MapView({
       const globalU = Math.min(1, elapsed / MORPH_DURATION_MS)
       proposedRipplesRef.current.clear()
 
-      for (const item of proposedCalloutItems) {
-        // Gentle architectural wave cascade (permanent hubs rise first, temporary beacons trail by <=120ms)
+      for (let idx = 0; idx < allProposedItems.length; idx++) {
+        const item = allProposedItems[idx]
         const staggerMs = item.facilityType === 'permanent'
-          ? Math.min(45, item.overviewRank * 6)
-          : Math.min(120, 40 + item.overviewRank * 4)
+          ? Math.min(45, idx * 6)
+          : Math.min(120, 40 + idx * 3)
         const localU = Math.min(1, Math.max(0, (elapsed - staggerMs) / Math.max(400, MORPH_DURATION_MS - staggerMs)))
         const ease = 1 - Math.pow(1 - localU, 3.2)
         const sH = startHeights.get(item.siteId) ?? 0
@@ -3336,7 +3621,7 @@ export function MapView({
       if (globalU < 1) {
         proposedRafRef.current = window.requestAnimationFrame(step)
       } else {
-        for (const item of proposedCalloutItems) {
+        for (const item of allProposedItems) {
           proposedHeightsRef.current.set(item.siteId, item.targetH)
           proposedValuesRef.current.set(item.siteId, item.servedPersons)
         }
@@ -3353,12 +3638,12 @@ export function MapView({
     return () => {
       window.cancelAnimationFrame(proposedRafRef.current)
     }
-  }, [flushProposedGeoJson, mapReady, proposedCalloutItems, proposedSig, setSelectedShelterId, shelterById, syncCalloutPositions])
+  }, [allProposedItems, flushProposedGeoJson, mapReady, rawProposedSig, setSelectedShelterId, shelterById, syncCalloutPositions])
 
-  // Effect P3: Instant visibility + selection/hover sync for virtual blueprint layers (3D <-> 2D & catchment toggle)
+  // Effect P3: Instant visibility + filter + selection/hover sync for virtual blueprint layers (3D <-> 2D & catchment toggle)
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !mapReady || !styleReadyRef.current || !proposedCalloutItems.length) return
+    if (!map || !mapReady || !styleReadyRef.current || !allProposedItems.length) return
     const vis3D = is3D ? 'visible' : 'none'
     const vis2D = is3D ? 'none' : 'visible'
     const visCatch = catchmentEnabled ? 'visible' : 'none'
@@ -3379,9 +3664,9 @@ export function MapView({
     }
     flushProposedGeoJson(true)
     syncCalloutPositions()
-  }, [catchmentEnabled, flushProposedGeoJson, hoveredShelterId, is3D, mapReady, proposedCalloutItems.length, selectedShelterId, styleRevision, syncCalloutPositions])
+  }, [allProposedItems.length, catchmentEnabled, filterPanelOpen, flushProposedGeoJson, hoveredShelterId, is3D, mapReady, proposedCalloutItems, selectedShelterId, styleRevision, syncCalloutPositions])
 
-  // Effect C: Live 60fps heatmap & 3D terrain opacity adjustment (calm terrain gently when holographic blueprint columns are active)
+  // Effect C: Live 60fps heatmap & 3D terrain opacity adjustment (soften terrain to 0.34 / heatmap 0.25 when visible virtual columns exist)
   useEffect(() => {
     const map = mapRef.current
     if (!map || !mapReady || !styleReadyRef.current) return
@@ -3391,11 +3676,9 @@ export function MapView({
     }
     const pop3dId = 'sp-layer-sp-source-population_3d-extrusion'
     if (map.getLayer(pop3dId)) {
-      const basePopOpacity = Math.min(0.85, Math.max(0.24, heatmapOpacity * 1.6))
-      const nextPopOpacity = proposedCounts.total > 0 ? Math.min(0.44, basePopOpacity * 0.62) : basePopOpacity
-      map.setPaintProperty(pop3dId, 'fill-extrusion-opacity', nextPopOpacity)
+      map.setPaintProperty(pop3dId, 'fill-extrusion-opacity', effectivePop3dOpacity)
     }
-  }, [effectiveHeatOpacity, heatmapOpacity, mapReady, proposedCounts.total, styleRevision])
+  }, [effectiveHeatOpacity, effectivePop3dOpacity, mapReady, styleRevision])
 
   // Effect D: Subtle breathing halo for damaged (stressed) shelters only when present
   useEffect(() => {
@@ -3544,6 +3827,185 @@ export function MapView({
     }
     return counts
   }, [resultByShelterId, shelters, stressedSet])
+
+  const coldScaleCounts = useMemo(() => {
+    let large = 0
+    let midSmall = 0
+    for (const m of builtMetaList) {
+      if (m.bucket === 'damaged') continue
+      if (m.scale === 'large') large += 1
+      else midSmall += 1
+    }
+    return { large, midSmall }
+  }, [builtMetaList])
+
+  const totalVenues = shelters.length + proposedCounts.total
+  const visibleTotal = visibleBuiltIds.size + visibleProposedIds.size
+  const isFiltered = totalVenues > 0 && visibleTotal < totalVenues
+
+  const filterChecklistItems = useMemo(() => {
+    type ChecklistEntry = {
+      id: string
+      kind: 'virtual' | 'built'
+      name: string
+      searchBlob: string
+      visible: boolean
+      metricText: string
+      lon: number
+      lat: number
+      facilityType?: 'permanent' | 'temporary'
+      dotClass?: string
+    }
+    const entries: ChecklistEntry[] = []
+
+    const sortedProposed = [...proposedShelters].sort((a, b) => {
+      if (a.facility_type !== b.facility_type) return a.facility_type === 'permanent' ? -1 : 1
+      return (b.served_persons || 0) - (a.served_persons || 0)
+    })
+    for (const s of sortedProposed) {
+      const isPerm = s.facility_type === 'permanent'
+      entries.push({
+        id: s.site_id,
+        kind: 'virtual',
+        name: s.name || (isPerm ? '拟建永久避难所' : '拟建临时避难所'),
+        searchBlob: `${s.name ?? ''} ${s.nearest_community ?? ''} ${isPerm ? '拟建永久 永久' : '拟建临时 临时'}`.toLowerCase(),
+        visible: visibleProposedIds.has(s.site_id),
+        metricText: `${INT_FMT.format(Math.round(s.served_persons || s.capacity_persons || 0))}人`,
+        lon: s.lon,
+        lat: s.lat,
+        facilityType: isPerm ? 'permanent' : 'temporary',
+      })
+    }
+
+    const sortedBuilt = [...builtMetaList].sort((a, b) => {
+      const rankA = a.isStressed ? 3 : a.isExpanded ? 2 : 0
+      const rankB = b.isStressed ? 3 : b.isExpanded ? 2 : 0
+      if (rankA !== rankB) return rankB - rankA
+      return b.capRaw - a.capRaw
+    })
+    for (const m of sortedBuilt) {
+      const dotClass = m.isStressed
+        ? 'is-stressed-ring'
+        : m.isExpanded
+          ? 'is-double-pine'
+          : m.bucket === 'full'
+            ? 'is-full'
+            : m.bucket === 'amber'
+              ? 'is-ochre'
+              : m.bucket === 'ok'
+                ? 'is-pine'
+                : 'is-unsolved'
+      entries.push({
+        id: m.sid,
+        kind: 'built',
+        name: m.shelter.name,
+        searchBlob: `${m.shelter.name} ${m.shelter.community ?? ''} ${m.shelter.address ?? ''} 现状 已建`.toLowerCase(),
+        visible: visibleBuiltIds.has(m.sid),
+        metricText: `${INT_FMT.format(Math.round(m.loadPersons ?? m.capRaw))}人`,
+        lon: m.shelter.lon,
+        lat: m.shelter.lat,
+        dotClass,
+      })
+    }
+
+    const q = filterQuery.trim().toLowerCase()
+    if (!q) return entries
+    return entries.filter((e) => e.searchBlob.includes(q))
+  }, [builtMetaList, filterQuery, proposedShelters, visibleBuiltIds, visibleProposedIds])
+
+  const toggleVenueCheck = (id: string, currentlyVisible: boolean) => {
+    if (currentlyVisible) {
+      setHiddenVenueIds((prev) => {
+        const next = new Set(prev)
+        next.add(id)
+        return next
+      })
+    } else {
+      ensureVenueVisible(id)
+    }
+  }
+
+  const selectAllMatchedVenues = () => {
+    for (const entry of filterChecklistItems) {
+      ensureVenueVisible(entry.id)
+    }
+  }
+
+  const clearAllMatchedVenues = () => {
+    setHiddenVenueIds((prev) => {
+      const next = new Set(prev)
+      for (const entry of filterChecklistItems) next.add(entry.id)
+      return next
+    })
+  }
+
+  const locateVenueFromFilter = (id: string, lon: number, lat: number) => {
+    ensureVenueVisible(id)
+    setSelectedShelterId(id)
+    const map = mapRef.current
+    if (!map) return
+    const [tx, ty] = useGcj ? wgs84ToGcj02(lon, lat) : [lon, lat]
+    const cur3D = useWorkspace.getState().is3D ?? true
+    map.flyTo({
+      center: [tx, ty],
+      zoom: Math.max(map.getZoom(), 14.6),
+      pitch: cur3D ? 54 : 0,
+      bearing: cur3D ? -16 : 0,
+      offset: [110, 0],
+      duration: 760,
+      essential: true,
+    })
+  }
+
+  const applyPresetOnlyVirtual = () => {
+    setShowBuiltMaster(false)
+    setShowVirtualPerm(true)
+    setShowVirtualTemp(true)
+    setVisibleScales(new Set<ScaleTier>(['large', 'medium', 'small']))
+    setHiddenVenueIds(new Set())
+  }
+
+  const applyPresetOnlyDamageAndExpand = () => {
+    setShowBuiltMaster(true)
+    setHiddenBuckets(new Set(['ok', 'amber', 'full']))
+    setShowExpandedBucket(true)
+    setShowVirtualPerm(false)
+    setShowVirtualTemp(false)
+    setVisibleScales(new Set<ScaleTier>(['large', 'medium', 'small']))
+    setHiddenVenueIds(new Set())
+  }
+
+  const applyPresetOnlyLarge = () => {
+    setShowBuiltMaster(true)
+    setHiddenBuckets(new Set())
+    setShowExpandedBucket(true)
+    setShowVirtualPerm(true)
+    setShowVirtualTemp(true)
+    setVisibleScales(new Set<ScaleTier>(['large']))
+    setHiddenVenueIds(new Set())
+  }
+
+  const isPresetOnlyVirtual = proposedCounts.total > 0
+    && !showBuiltMaster
+    && showVirtualPerm
+    && showVirtualTemp
+    && visibleScales.size === 3
+    && hiddenVenueIds.size === 0
+
+  const isPresetOnlyDamageExpand = (stressedShelterIds.length > 0 || expandedShelterIds.length > 0)
+    && showBuiltMaster
+    && hiddenBuckets.has('ok')
+    && hiddenBuckets.has('amber')
+    && hiddenBuckets.has('full')
+    && !hiddenBuckets.has('damaged')
+    && showExpandedBucket
+    && hiddenVenueIds.size === 0
+
+  const isPresetOnlyLarge = visibleScales.size === 1
+    && visibleScales.has('large')
+    && showBuiltMaster
+    && hiddenBuckets.size === 0
+    && hiddenVenueIds.size === 0
 
   const anyLoading = loadingAssets.length > 0
 
@@ -4091,48 +4553,385 @@ export function MapView({
         </div>
       )}
 
-      {/* Bottom-left single-line floating glass legend + 3D & Layer pills */}
+      {/* Floating glass Selective Shelter Display Filter Popover (mutually exclusive with Layer Control) */}
+      {filterPanelOpen && (
+        <div
+          className={`mp-filter-panel ${selectedProposed ? 'has-vcard-above' : selectedShelter ? 'has-card-above' : ''}`}
+          role="dialog"
+          aria-label="避难所显示筛选"
+        >
+          <div className="mp-lp-head">
+            <div className="mp-fp-head-title">
+              <strong>避难所显示筛选</strong>
+              <span className="mp-fp-count num">{visibleTotal}/{totalVenues} 处</span>
+            </div>
+            <div className="mp-fp-head-actions">
+              {isFiltered && (
+                <button type="button" className="mp-fp-reset" onClick={resetAllFilters}>
+                  重置全部
+                </button>
+              )}
+              <button
+                type="button"
+                className="mp-icon-close"
+                onClick={() => setFilterPanelOpen(false)}
+                aria-label="关闭筛选面板"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div className="mp-fp-body">
+            {/* Section 1: Quick Presets */}
+            <div className="mp-fp-section">
+              <span className="mp-fp-label">快捷视图</span>
+              <div className="mp-fp-chips">
+                <button
+                  type="button"
+                  className={`mp-fp-chip ${!isFiltered ? 'is-active' : ''}`}
+                  onClick={resetAllFilters}
+                >
+                  全部显示
+                </button>
+                {proposedCounts.total > 0 && (
+                  <button
+                    type="button"
+                    className={`mp-fp-chip is-vtemp ${isPresetOnlyVirtual ? 'is-active' : ''}`}
+                    onClick={applyPresetOnlyVirtual}
+                  >
+                    仅看拟建新建
+                  </button>
+                )}
+                {(stressedShelterIds.length > 0 || expandedShelterIds.length > 0) && (
+                  <button
+                    type="button"
+                    className={`mp-fp-chip is-pine ${isPresetOnlyDamageExpand ? 'is-active' : ''}`}
+                    onClick={applyPresetOnlyDamageAndExpand}
+                  >
+                    仅看受灾与扩容
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`mp-fp-chip ${isPresetOnlyLarge ? 'is-active' : ''}`}
+                  onClick={applyPresetOnlyLarge}
+                >
+                  仅看大型骨干 (≥1500人)
+                </button>
+              </div>
+            </div>
+
+            {/* Section 2: Category & Capacity Scale */}
+            <div className="mp-fp-section">
+              <span className="mp-fp-label">类别与容量规模</span>
+              <div className="mp-fp-chips" role="group" aria-label="场所类别筛选">
+                {proposedCounts.total > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={showBuiltMaster}
+                      className={`mp-fp-chip ${showBuiltMaster ? 'is-active' : 'is-off'}`}
+                      onClick={() => setShowBuiltMaster((v) => !v)}
+                    >
+                      <i className="mp-dot is-unsolved" aria-hidden="true" />
+                      <span>现状已建</span>
+                      <b className="num">{shelters.length}</b>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showVirtualPerm}
+                      className={`mp-fp-chip is-vperm ${showVirtualPerm ? 'is-active' : 'is-off'}`}
+                      onClick={() => setShowVirtualPerm((v) => !v)}
+                    >
+                      <i className="mp-vdot is-vperm" aria-hidden="true" />
+                      <span>拟建永久</span>
+                      <b className="num">{proposedCounts.permanent}</b>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showVirtualTemp}
+                      className={`mp-fp-chip is-vtemp ${showVirtualTemp ? 'is-active' : 'is-off'}`}
+                      onClick={() => setShowVirtualTemp((v) => !v)}
+                    >
+                      <i className="mp-vdot is-vtemp" aria-hidden="true" />
+                      <span>拟建临时</span>
+                      <b className="num">{proposedCounts.temporary}</b>
+                    </button>
+                  </>
+                ) : resultRows.length > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={showBuiltMaster && visibleBucketSet.has('ok')}
+                      className={`mp-fp-chip ${showBuiltMaster && visibleBucketSet.has('ok') ? 'is-active' : 'is-off'}`}
+                      onClick={() => toggleBucket('ok')}
+                    >
+                      <i className="mp-dot is-pine" aria-hidden="true" />
+                      <span>余量</span>
+                      <b className="num">{bucketCounts.ok}</b>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showBuiltMaster && visibleBucketSet.has('amber')}
+                      className={`mp-fp-chip ${showBuiltMaster && visibleBucketSet.has('amber') ? 'is-active' : 'is-off'}`}
+                      onClick={() => toggleBucket('amber')}
+                    >
+                      <i className="mp-dot is-ochre" aria-hidden="true" />
+                      <span>紧张</span>
+                      <b className="num">{bucketCounts.amber}</b>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showBuiltMaster && visibleBucketSet.has('full')}
+                      className={`mp-fp-chip ${showBuiltMaster && visibleBucketSet.has('full') ? 'is-active' : 'is-off'}`}
+                      onClick={() => toggleBucket('full')}
+                    >
+                      <i className="mp-dot is-full" aria-hidden="true" />
+                      <span>满载</span>
+                      <b className="num">{bucketCounts.full}</b>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showBuiltMaster && showExpandedBucket}
+                      className={`mp-fp-chip is-pine ${showBuiltMaster && showExpandedBucket ? 'is-active' : 'is-off'}`}
+                      onClick={() => { setShowBuiltMaster(true); setShowExpandedBucket((v) => !v) }}
+                    >
+                      <i className="mp-dot is-double-pine" aria-hidden="true" />
+                      <span>扩容</span>
+                      <b className="num">{expandedSet.size}</b>
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={showBuiltMaster && visibleBucketSet.has('damaged')}
+                      className={`mp-fp-chip is-danger ${showBuiltMaster && visibleBucketSet.has('damaged') ? 'is-active' : 'is-off'}`}
+                      onClick={() => toggleBucket('damaged')}
+                    >
+                      <i className="mp-dot is-stressed-ring" aria-hidden="true" />
+                      <span>受灾</span>
+                      <b className="num">{bucketCounts.damaged}</b>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      aria-pressed={showBuiltMaster && visibleBucketSet.has('ok')}
+                      className={`mp-fp-chip ${showBuiltMaster && visibleBucketSet.has('ok') ? 'is-active' : 'is-off'}`}
+                      onClick={() => toggleBucket('ok')}
+                    >
+                      <i className="mp-dot is-unsolved" aria-hidden="true" />
+                      <span>现状已建</span>
+                      <b className="num">{shelters.length - stressedSet.size}</b>
+                    </button>
+                    {stressedSet.size > 0 && (
+                      <button
+                        type="button"
+                        aria-pressed={showBuiltMaster && visibleBucketSet.has('damaged')}
+                        className={`mp-fp-chip is-danger ${showBuiltMaster && visibleBucketSet.has('damaged') ? 'is-active' : 'is-off'}`}
+                        onClick={() => toggleBucket('damaged')}
+                      >
+                        <i className="mp-dot is-stressed-ring" aria-hidden="true" />
+                        <span>受灾停用</span>
+                        <b className="num">{stressedSet.size}</b>
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="mp-fp-chips" role="group" aria-label="容量规模筛选">
+                <button
+                  type="button"
+                  aria-pressed={visibleScales.size === 3}
+                  className={`mp-fp-chip ${visibleScales.size === 3 ? 'is-active' : ''}`}
+                  onClick={() => setVisibleScales(new Set<ScaleTier>(['large', 'medium', 'small']))}
+                >
+                  全部规模
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={visibleScales.size < 3 && visibleScales.has('large')}
+                  className={`mp-fp-chip ${visibleScales.size < 3 && visibleScales.has('large') ? 'is-active' : ''}`}
+                  onClick={() => toggleScalePill('large')}
+                >
+                  大型 ≥1500
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={visibleScales.size < 3 && visibleScales.has('medium')}
+                  className={`mp-fp-chip ${visibleScales.size < 3 && visibleScales.has('medium') ? 'is-active' : ''}`}
+                  onClick={() => toggleScalePill('medium')}
+                >
+                  中型 300–1499
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={visibleScales.size < 3 && visibleScales.has('small')}
+                  className={`mp-fp-chip ${visibleScales.size < 3 && visibleScales.has('small') ? 'is-active' : ''}`}
+                  onClick={() => toggleScalePill('small')}
+                >
+                  小型 &lt;300
+                </button>
+              </div>
+            </div>
+
+            {/* Section 3: Searchable Individual Venue Checklist */}
+            <div className="mp-fp-section">
+              <div className="mp-fp-label-row">
+                <span className="mp-fp-label">按场所勾选显隐</span>
+                <div className="mp-fp-mini-actions">
+                  <button type="button" onClick={selectAllMatchedVenues}>全选当前</button>
+                  <button type="button" onClick={clearAllMatchedVenues}>清空当前</button>
+                </div>
+              </div>
+
+              <div className="mp-fp-search">
+                <Search size={12} className="mp-fp-search-icon" aria-hidden="true" />
+                <input
+                  type="text"
+                  value={filterQuery}
+                  onChange={(e) => setFilterQuery(e.target.value)}
+                  placeholder="搜索避难所名称或片区…"
+                  aria-label="搜索避难所名称或片区"
+                />
+                {filterQuery && (
+                  <button
+                    type="button"
+                    className="mp-fp-search-clear"
+                    onClick={() => setFilterQuery('')}
+                    aria-label="清空搜索"
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+
+              <div className="mp-fp-list" role="list" aria-label="避难所显隐列表">
+                {filterChecklistItems.length === 0 ? (
+                  <div className="mp-fp-empty">未匹配到相关避难场所</div>
+                ) : (
+                  filterChecklistItems.map((entry) => (
+                    <div
+                      key={entry.id}
+                      role="listitem"
+                      className={`mp-fp-row ${entry.visible ? '' : 'is-hidden'}`}
+                    >
+                      <label className="mp-fp-check-label" title={entry.name}>
+                        <input
+                          type="checkbox"
+                          className="mp-fp-checkbox"
+                          checked={entry.visible}
+                          onChange={() => toggleVenueCheck(entry.id, entry.visible)}
+                        />
+                        {entry.kind === 'virtual' ? (
+                          <span className={`mp-fp-vtag is-${entry.facilityType}`}>
+                            {entry.facilityType === 'permanent' ? '永' : '临'}
+                          </span>
+                        ) : (
+                          <i className={`mp-dot ${entry.dotClass}`} aria-hidden="true" />
+                        )}
+                        <span className="mp-fp-name">{entry.name}</span>
+                        <span className="mp-fp-cap num">{entry.metricText}</span>
+                      </label>
+                      <button
+                        type="button"
+                        className="mp-fp-locate"
+                        title={`定位到 ${entry.name}`}
+                        aria-label={`定位 ${entry.name}`}
+                        onClick={() => locateVenueFromFilter(entry.id, entry.lon, entry.lat)}
+                      >
+                        <LocateFixed size={12} />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-left single-line floating glass interactive legend + 3D, Filter & Layer pills */}
       <div className="map-bottom-left mp-bottom-left">
         <div className="mp-legend-strip">
           {proposedCounts.total > 0 ? (
-            <div className="mp-legend-summary" aria-label="选址新建规划图例">
-              <span className="mp-lg-item">
+            <div className="mp-legend-buckets" role="group" aria-label="选址新建规划图例筛选">
+              <button
+                type="button"
+                aria-pressed={showBuiltMaster}
+                className={`mp-bucket-btn ${!showBuiltMaster ? 'is-muted' : ''}`}
+                onClick={() => setShowBuiltMaster((v) => !v)}
+                title="点击显示或隐藏现状已建避难所"
+              >
                 <i className="mp-dot is-unsolved" />
                 <span>现状已建 <b className="num">{shelters.length}</b></span>
-              </span>
-              <span className={`mp-lg-item ${proposedCounts.permanent > 0 ? 'is-vperm-txt' : 'is-zero'}`}>
+              </button>
+              <button
+                type="button"
+                aria-pressed={showVirtualPerm}
+                className={`mp-bucket-btn ${proposedCounts.permanent > 0 ? 'is-vperm-txt' : 'is-zero'} ${!showVirtualPerm ? 'is-muted' : ''}`}
+                onClick={() => setShowVirtualPerm((v) => !v)}
+                title="点击显示或隐藏拟建永久避难所"
+              >
                 <i className="mp-vdot is-vperm" aria-hidden="true" />
                 <span>拟建永久 <b className="num">{proposedCounts.permanent}</b></span>
-              </span>
-              <span className={`mp-lg-item ${proposedCounts.temporary > 0 ? 'is-vtemp-txt' : 'is-zero'}`}>
+              </button>
+              <button
+                type="button"
+                aria-pressed={showVirtualTemp}
+                className={`mp-bucket-btn ${proposedCounts.temporary > 0 ? 'is-vtemp-txt' : 'is-zero'} ${!showVirtualTemp ? 'is-muted' : ''}`}
+                onClick={() => setShowVirtualTemp((v) => !v)}
+                title="点击显示或隐藏拟建临时避难所"
+              >
                 <i className="mp-vdot is-vtemp" aria-hidden="true" />
                 <span>拟建临时 <b className="num">{proposedCounts.temporary}</b></span>
-              </span>
-              <span className="mp-walk-caption">
-                · <b className="num">{walkMin}</b> 分钟
-              </span>
+              </button>
             </div>
           ) : resultRows.length === 0 ? (
-            <div className="mp-legend-summary" aria-label="避难场所概览">
-              <span className="mp-lg-item">
+            <div className="mp-legend-buckets" role="group" aria-label="避难场所规模筛选">
+              <button
+                type="button"
+                aria-pressed={showBuiltMaster && visibleScales.has('large')}
+                className={`mp-bucket-btn ${!showBuiltMaster || !visibleScales.has('large') ? 'is-muted' : ''}`}
+                onClick={() => toggleColdScaleGroup('large')}
+                title="点击显示或隐藏大型避难所 (≥1500人)"
+              >
                 <i className="mp-dot is-unsolved" />
-                <span>避难场所 <b className="num">{shelters.length}</b></span>
-              </span>
+                <span>大型 ≥1500人 <b className="num">{coldScaleCounts.large}</b></span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={showBuiltMaster && (visibleScales.has('medium') || visibleScales.has('small'))}
+                className={`mp-bucket-btn ${!showBuiltMaster || (!visibleScales.has('medium') && !visibleScales.has('small')) ? 'is-muted' : ''}`}
+                onClick={() => toggleColdScaleGroup('midsmall')}
+                title="点击显示或隐藏中小型避难所 (<1500人)"
+              >
+                <i className="mp-dot is-pine" />
+                <span>中小型 <b className="num">{coldScaleCounts.midSmall}</b></span>
+              </button>
               {stressedShelterIds.length > 0 && (
-                <span className="mp-lg-item is-danger-txt">
+                <button
+                  type="button"
+                  aria-pressed={showBuiltMaster && visibleBucketSet.has('damaged')}
+                  className={`mp-bucket-btn is-danger-txt ${!showBuiltMaster || !visibleBucketSet.has('damaged') ? 'is-muted' : ''}`}
+                  onClick={() => toggleBucket('damaged')}
+                  title="点击显示或隐藏受灾停用场所"
+                >
                   <i className="mp-dot is-stressed-ring" />
                   <span>受灾停用 <b className="num">{stressedShelterIds.length}</b></span>
-                </span>
+                </button>
               )}
               <span className="mp-walk-caption">
-                · <b className="num">{walkMin}</b> 分钟可达
+                · <b className="num">{walkMin}</b>分
               </span>
             </div>
           ) : (
-            <div className="mp-legend-buckets" role="group" aria-label="场所承载状态图例">
+            <div className="mp-legend-buckets" role="group" aria-label="场所承载状态图例筛选">
               <button
                 type="button"
-                className={`mp-bucket-btn ${!visibleBucketSet.has('ok') ? 'is-muted' : ''}`}
+                aria-pressed={showBuiltMaster && visibleBucketSet.has('ok')}
+                className={`mp-bucket-btn ${!showBuiltMaster || !visibleBucketSet.has('ok') ? 'is-muted' : ''}`}
                 onClick={() => toggleBucket('ok')}
                 title="点击筛选余量充裕场所 (<50%)"
               >
@@ -4141,7 +4940,8 @@ export function MapView({
               </button>
               <button
                 type="button"
-                className={`mp-bucket-btn ${!visibleBucketSet.has('amber') ? 'is-muted' : ''}`}
+                aria-pressed={showBuiltMaster && visibleBucketSet.has('amber')}
+                className={`mp-bucket-btn ${!showBuiltMaster || !visibleBucketSet.has('amber') ? 'is-muted' : ''}`}
                 onClick={() => toggleBucket('amber')}
                 title="点击筛选负载紧张场所 (50%–99%)"
               >
@@ -4150,7 +4950,8 @@ export function MapView({
               </button>
               <button
                 type="button"
-                className={`mp-bucket-btn ${!visibleBucketSet.has('full') ? 'is-muted' : ''}`}
+                aria-pressed={showBuiltMaster && visibleBucketSet.has('full')}
+                className={`mp-bucket-btn ${!showBuiltMaster || !visibleBucketSet.has('full') ? 'is-muted' : ''}`}
                 onClick={() => toggleBucket('full')}
                 title="点击筛选满载场所 (100%)"
               >
@@ -4159,20 +4960,24 @@ export function MapView({
               </button>
               <button
                 type="button"
-                className={`mp-bucket-btn ${bucketCounts.damaged > 0 ? 'is-danger-txt' : 'is-zero'} ${!visibleBucketSet.has('damaged') ? 'is-muted' : ''}`}
+                aria-pressed={showBuiltMaster && visibleBucketSet.has('damaged')}
+                className={`mp-bucket-btn ${bucketCounts.damaged > 0 ? 'is-danger-txt' : 'is-zero'} ${!showBuiltMaster || !visibleBucketSet.has('damaged') ? 'is-muted' : ''}`}
                 onClick={() => toggleBucket('damaged')}
                 title="点击筛选受灾停用场所"
               >
                 <i className="mp-dot is-stressed-ring" />
                 <span>受灾停用 <b className="num">{bucketCounts.damaged}</b></span>
               </button>
-              <span
-                className={`mp-lg-item ${expandedShelterIds.length > 0 ? 'is-pine-txt' : 'is-zero'}`}
-                title="恢复方案选中扩容场所"
+              <button
+                type="button"
+                aria-pressed={showBuiltMaster && showExpandedBucket}
+                className={`mp-bucket-btn ${expandedSet.size > 0 ? 'is-pine-txt' : 'is-zero'} ${!showBuiltMaster || !showExpandedBucket ? 'is-muted' : ''}`}
+                onClick={() => { setShowBuiltMaster(true); setShowExpandedBucket((v) => !v) }}
+                title="点击筛选恢复方案选中扩容场所"
               >
                 <i className="mp-dot is-double-pine" />
-                <span>扩容 <b className="num">{expandedShelterIds.length}</b></span>
-              </span>
+                <span>扩容 <b className="num">{expandedSet.size}</b></span>
+              </button>
             </div>
           )}
 
@@ -4191,8 +4996,20 @@ export function MapView({
 
           <button
             type="button"
+            className={`mp-filter-trigger ${filterPanelOpen ? 'is-open' : isFiltered ? 'is-filtered' : ''}`}
+            onClick={toggleFilterPanel}
+            aria-expanded={filterPanelOpen}
+            title="选择性筛选显示避难场所"
+          >
+            <SlidersHorizontal size={12} />
+            <span>筛选</span>
+            {isFiltered && <b className="num">{visibleTotal}/{totalVenues}</b>}
+          </button>
+
+          <button
+            type="button"
             className={`mp-layer-trigger ${layerPanelOpen ? 'is-open' : ''}`}
-            onClick={() => setLayerPanelOpen((v) => !v)}
+            onClick={toggleLayerPanel}
             aria-expanded={layerPanelOpen}
           >
             <Layers size={12} />
