@@ -4,11 +4,22 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 import App from './App'
 import { useWorkspace } from './state/workspace'
-import { buildRecoveryPrompt, parseOptionTier, pickCandidates, stripOptionPrefix } from './utils/plan'
+import {
+  buildDiagnoseReliefPrompt, buildRecoveryPrompt, isOptimizeOrInterveneTurn,
+  parseOptionTier, pickCandidates, stripOptionPrefix,
+} from './utils/plan'
 
 vi.mock('./components/MapView', () => ({
-  MapView: ({ region, shelters }: { region: { town: string }; shelters: Array<{ name: string }> }) => (
-    <div data-testid="map-view">
+  MapView: ({
+    region,
+    shelters,
+    expandedShelterIds,
+  }: {
+    region: { town: string }
+    shelters: Array<{ name: string }>
+    expandedShelterIds?: string[]
+  }) => (
+    <div data-testid="map-view" data-expanded={(expandedShelterIds ?? []).join(',')}>
       真实底图与热力图 · {region.town} · {shelters.length} 处场所
     </div>
   ),
@@ -520,5 +531,208 @@ describe('ShelterPlan defense UI (plan + results pages)', () => {
     expect(prompt).toContain('停用场所 zs_7c10257791、zs_ba9e4c3236')
     expect(prompt).toContain('方案 RECOVERY_zs_f1e6d13f73_T1：zs_f1e6d13f73（Ⅰ档）扩容680人，成本为3，不可叠加')
     expect(prompt).toContain('方案 RECOVERY_zs_f1e6d13f73_T2：zs_f1e6d13f73（Ⅱ档）扩容1200人，成本为5，不可叠加')
+  })
+
+  it('builds diagnose-relief prompts, supports baseline candidates, and detects optimize/intervene turns', () => {
+    const mockShelters = shelterGeoJson.features.map((f) => ({
+      shelter_id: f.properties.shelter_id,
+      name: f.properties.shelter_name_demo,
+      address: f.properties.address_demo,
+      community: f.properties.community_name,
+      capacity: f.properties.capacity_persons_effective,
+      area_sqm: f.properties.area_sqm,
+      phone: null,
+      capacity_level: 'high',
+      lon: f.geometry.coordinates[0],
+      lat: f.geometry.coordinates[1],
+    }))
+
+    // Cold-start baseline (no damaged shelters) prioritizes urban hubs <= 5000 over spare mega-campuses
+    const coldCands = pickCandidates(mockShelters, [])
+    expect(coldCands.length).toBe(6)
+    expect(coldCands[0]).toMatchObject({ optionId: 'RECOVERY_zs_f1e6d13f73_T1', tier: 1, capacity: 680, cost: 3 })
+
+    const basePrompt = buildDiagnoseReliefPrompt('石岐街道', 12, coldCands.slice(0, 2), 15, 0.2)
+    expect(basePrompt).toBe(
+      '请诊断石岐街道当前避难未覆盖需求的瓶颈原因并给出扩容干预方案，预算为 12，需求比例为 0.2，步行时间为 15 分钟。候选项目：方案 RECOVERY_zs_f1e6d13f73_T1：zs_f1e6d13f73（Ⅰ档）扩容680人，成本为3，不可叠加；方案 RECOVERY_zs_f1e6d13f73_T2：zs_f1e6d13f73（Ⅱ档）扩容1200人，成本为5，不可叠加。',
+    )
+
+    const disabledPrompt = buildDiagnoseReliefPrompt('石岐街道', 16, coldCands.slice(0, 1), 20, 0.25, ['zs_7c10257791', 'zs_ba9e4c3236'])
+    expect(disabledPrompt).toContain('停用场所 zs_7c10257791、zs_ba9e4c3236，预算为 16，需求比例为 0.25，步行时间为 20 分钟。')
+
+    expect(stripOptionPrefix('CAP_zs_f1e6d13f73_T2')).toBe('zs_f1e6d13f73')
+    expect(isOptimizeOrInterveneTurn({
+      turn_id: 't-opt',
+      session_id: 's',
+      status: 'SUCCEEDED',
+      task_type: 'diagnose_intervene',
+      metrics: { served_demand: 11958, optimized_served_demand: 14498 },
+    })).toBe(true)
+    expect(isOptimizeOrInterveneTurn({
+      turn_id: 't-diag-only',
+      session_id: 's',
+      status: 'SUCCEEDED',
+      task_type: 'diagnose_intervene',
+      metrics: { served_demand: 11958 },
+    })).toBe(false)
+    expect(isOptimizeOrInterveneTurn({
+      turn_id: 't-opt2',
+      session_id: 's',
+      status: 'SUCCEEDED',
+      task_type: 'optimize_budget',
+    })).toBe(true)
+  })
+
+  it('preserves recovery 3-state layers and map/KPI state across follow-up diagnose_intervene on the same damaged state', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/c/v1/results/res-rec/layers')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-rec',
+          variant: 'auto',
+          layers: [
+            { layer_id: 'shelter_utilization_baseline', variant: 'auto', kind: 'table', rows: [{ shelter_id: 'zs_7c10257791', load_persons: 4800, utilization: 0.6 }] },
+            { layer_id: 'shelter_utilization_damaged', variant: 'auto', kind: 'table', rows: [{ shelter_id: 'zs_7c10257791', load_persons: 0, utilization: 0 }] },
+            { layer_id: 'shelter_utilization_recovered', variant: 'auto', kind: 'table', rows: [{ shelter_id: 'zs_ba9e4c3236', load_persons: 550, utilization: 1 }] },
+          ],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
+      }
+      if (url.startsWith('/api/c/v1/results/res-diag/layers')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-diag',
+          variant: 'auto',
+          layers: [
+            { layer_id: 'shelter_utilization', variant: 'auto', kind: 'table', rows: [{ shelter_id: 'zs_ba9e4c3236', load_persons: 550, utilization: 1 }] },
+          ],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    useWorkspace.setState({
+      sessionId: 'session-test',
+      page: 'plan',
+      stressedShelterIds: ['zs_7c10257791'],
+      activeResultId: 'res-diag',
+      messages: [
+        {
+          id: 't-rec',
+          role: 'assistant',
+          text: '',
+          createdAt: '2026-12-05T00:00:00Z',
+          turn: {
+            turn_id: 't-rec',
+            session_id: 'session-test',
+            status: 'SUCCEEDED',
+            task_type: 'disaster_recovery',
+            result_id: 'res-rec',
+            composite: {
+              status: 'COMPLETED',
+              constraint_checks: [{ check_id: 'a', passed: true }],
+              comparison: {
+                baseline: { served_demand: 11958, total_demand: 120343 },
+                damaged: { served_demand: 7158 },
+                recovered: { optimized_served_demand: 10718, total_demand: 120343, total_cost_units: 16 },
+                budget_units: 16,
+                selected_option_ids: ['RECOVERY_zs_ba9e4c3236_T2'],
+              },
+            },
+          },
+        },
+        {
+          id: 't-diag',
+          role: 'assistant',
+          text: '',
+          createdAt: '2026-12-05T00:01:00Z',
+          turn: {
+            turn_id: 't-diag',
+            session_id: 'session-test',
+            status: 'SUCCEEDED',
+            task_type: 'diagnose_intervene',
+            result_id: 'res-diag',
+            user_text: '请诊断石岐街道当前避难未覆盖需求的瓶颈原因并给出扩容干预方案，停用场所 zs_7c10257791，预算为 16。',
+            message: '【干预优化】选中措施：RECOVERY_zs_f1e6d13f73_T1。',
+            metrics: { served_demand: 7158, optimized_served_demand: 10718, total_demand: 120343 },
+          },
+        },
+      ],
+    })
+
+    renderApp()
+
+    // Tri-state switcher remains active via recoveryLayersQuery despite activeResultId pointing to res-diag
+    expect(await screen.findByRole('group', { name: '地图状态切换' })).toBeInTheDocument()
+    expect(screen.getByTestId('map-view')).toHaveAttribute('data-expanded', 'RECOVERY_zs_ba9e4c3236_T2')
+    expect(screen.getByText('恢复新增')).toBeInTheDocument()
+  })
+
+  it('syncs FloatingKpiCards and 3D expandedShelterIds for baseline diagnose_intervene turns without recovery', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/c/v1/results/res-int/layers')) {
+        return new Response(JSON.stringify({
+          result_id: 'res-int',
+          variant: 'auto',
+          layers: [{ layer_id: 'shelter_utilization', variant: 'auto', kind: 'table', rows: [] }],
+          deficits: { count: 0, sample: [] },
+          data_version: '',
+          data_status: '',
+        }), { status: 200 })
+      }
+      const result = mockFetch(url, init)
+      return new Response(JSON.stringify(result), { status: 200, headers: { 'content-type': 'application/json' } })
+    }))
+
+    useWorkspace.setState({
+      sessionId: 'session-test',
+      page: 'plan',
+      stressedShelterIds: [],
+      activeResultId: 'res-int',
+      messages: [
+        {
+          id: 't-int',
+          role: 'assistant',
+          text: '',
+          createdAt: '2026-12-05T00:00:00Z',
+          turn: {
+            turn_id: 't-int',
+            session_id: 'session-test',
+            status: 'SUCCEEDED',
+            task_type: 'diagnose_intervene',
+            result_id: 'res-int',
+            message: [
+              '【结论】瓶颈诊断完成。',
+              '【干预优化】选中措施：RECOVERY_zs_f1e6d13f73_T2、RECOVERY_zs_ba9e4c3236_T1。总成本 8.00 / 预算 12.00。',
+              '【Greedy对照】Greedy 已服务 14200 人（RECOVERY_zs_7c10257791_T2）；MIP 差值 298 人。',
+            ].join('\n'),
+            metrics: {
+              served_demand: 11958,
+              optimized_served_demand: 14498,
+              total_demand: 120343,
+              optimized_coverage_ratio: 0.12047,
+            },
+          },
+        },
+      ],
+    })
+
+    renderApp()
+
+    const mapView = await screen.findByTestId('map-view')
+    // Extracts ONLY MIP selected options (never Greedy options)
+    expect(mapView).toHaveAttribute('data-expanded', 'RECOVERY_zs_f1e6d13f73_T2,RECOVERY_zs_ba9e4c3236_T1')
+    expect(screen.getByText('扩容新增')).toBeInTheDocument()
+    expect(screen.getByText('瓶颈干预净增')).toBeInTheDocument()
+    expect(screen.getByText('扩容后 · 15分钟')).toBeInTheDocument()
+    expect(screen.getByText('+2,540')).toBeInTheDocument()
+    expect(screen.getByText('14,498')).toBeInTheDocument()
   })
 })

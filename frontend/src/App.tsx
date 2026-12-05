@@ -12,9 +12,38 @@ import { DemoDirectorBar, useDemoDirector } from './components/DemoDirector'
 import { useWorkspace, type WorkspaceMessage } from './state/workspace'
 import {
   BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt,
-  intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num,
-  pickCandidates, pickMostLoadedShelter, stripOptionPrefix,
+  intFmt, isAssessTurn, isOptimizeOrInterveneTurn, isRecoveryTurn, isStressTurn,
+  latestTurn, num, pickCandidates, pickMostLoadedShelter, stripOptionPrefix,
 } from './utils/plan'
+
+const OPTION_ID_RE = /(?:RECOVERY|OPT|CAP)_[a-zA-Z0-9_-]+/gi
+
+function extractSelectedOptionIds(turn: TurnEnvelope): string[] {
+  const comp = turn.composite?.comparison
+  const direct = comp?.selected_option_ids
+    ?? comp?.recovered?.selected_option_ids
+    ?? turn.greedy_comparison?.mip_selected_option_ids
+  let raw: string[] = Array.isArray(direct) && direct.length ? direct : []
+  if (!raw.length && turn.message) {
+    const targeted = turn.message.match(/【(?:干预优化|优化结果)】选中措施：([^\n。]+)/)
+      ?? turn.message.match(/【干预建议】([^\n。]+)/)
+    if (targeted?.[1]) {
+      raw = targeted[1].match(OPTION_ID_RE) ?? []
+    } else {
+      const nonGreedy = turn.message
+        .split(/\r?\n/)
+        .filter((line) => !/Greedy|贪心/i.test(line))
+        .join('\n')
+      raw = nonGreedy.match(OPTION_ID_RE) ?? []
+    }
+  }
+  const byShelter = new Map<string, string>()
+  for (const optId of raw) {
+    const sid = stripOptionPrefix(optId)
+    if (sid && !byShelter.has(sid)) byShelter.set(sid, optId)
+  }
+  return Array.from(byShelter.values())
+}
 
 const BASE_LAYERS = ['boundary', 'population_heatmap', 'shelter_capacity']
 
@@ -374,6 +403,7 @@ export default function App() {
   const evidenceOpen = useWorkspace((s) => s.evidenceOpen)
   const setEvidenceOpen = useWorkspace((s) => s.setEvidenceOpen)
   const clearSessionMessages = useWorkspace((s) => s.clearSessionMessages)
+  const stressedShelterIds = useWorkspace((s) => s.stressedShelterIds)
   const setStressedShelterIds = useWorkspace((s) => s.setStressedShelterIds)
   const setSelectedShelterId = useWorkspace((s) => s.setSelectedShelterId)
 
@@ -419,17 +449,56 @@ export default function App() {
       ?? []
   }, [queryClient, sessionId])
 
+  const assessTurn = latestTurn(messages, isAssessTurn)
+  const recoveryTurn = latestTurn(messages, isRecoveryTurn)
+  const lastCoreTurn = latestTurn(messages, (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t))
+  const lastSpatialTurn = latestTurn(
+    messages,
+    (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t) || isOptimizeOrInterveneTurn(t),
+  )
+
+  const isFollowUpInterveneOnRecovery = Boolean(
+    recoveryTurn
+    && lastCoreTurn?.turn_id === recoveryTurn.turn_id
+    && lastSpatialTurn
+    && lastSpatialTurn.turn_id !== recoveryTurn.turn_id
+    && isOptimizeOrInterveneTurn(lastSpatialTurn)
+    && (stressedShelterIds.length > 0 || /停用场所/.test(lastSpatialTurn.user_text ?? '')),
+  )
+  const isLatestRecovery = Boolean(
+    recoveryTurn
+    && (
+      lastSpatialTurn?.turn_id === recoveryTurn.turn_id
+      || isFollowUpInterveneOnRecovery
+    ),
+  )
+  const isLatestIntervene = Boolean(
+    !isLatestRecovery
+    && lastSpatialTurn
+    && isOptimizeOrInterveneTurn(lastSpatialTurn),
+  )
+
   const resultLayersQuery = useQuery({
     queryKey: ['result-layers', sessionId, activeResultId],
     queryFn: () => api.resultLayers(sessionId!, activeResultId!),
     enabled: Boolean(sessionId && activeResultId),
     retry: false,
   })
+  const recoveryLayersQuery = useQuery({
+    queryKey: ['result-layers', sessionId, recoveryTurn?.result_id],
+    queryFn: () => api.resultLayers(sessionId!, recoveryTurn!.result_id!),
+    enabled: Boolean(sessionId && recoveryTurn?.result_id),
+    retry: false,
+  })
+
+  const effectiveLayers = (isLatestRecovery ? recoveryLayersQuery.data?.layers : undefined)
+    ?? resultLayersQuery.data?.layers
+
   const layerMap = useMemo(() => {
     const m: Record<string, NonNullable<typeof resultLayersQuery.data>['layers'][number]> = {}
-    for (const l of resultLayersQuery.data?.layers ?? []) m[l.layer_id] = l
+    for (const l of effectiveLayers ?? []) m[l.layer_id] = l
     return m
-  }, [resultLayersQuery.data])
+  }, [effectiveLayers])
 
   const hasThreeState = Boolean(
     layerMap.shelter_utilization_baseline?.rows?.length
@@ -439,7 +508,7 @@ export default function App() {
 
   useEffect(() => {
     if (hasThreeState) setSnapshotView('recovered')
-  }, [activeResultId, hasThreeState])
+  }, [recoveryTurn?.result_id, hasThreeState])
 
   const resultRows = useMemo(() => {
     if (hasThreeState) {
@@ -450,22 +519,16 @@ export default function App() {
     return layerMap.shelter_utilization?.rows ?? []
   }, [hasThreeState, layerMap, snapshotView])
 
-  const assessTurn = latestTurn(messages, isAssessTurn)
-  const recoveryTurn = latestTurn(messages, isRecoveryTurn)
-  const lastSpatialTurn = latestTurn(messages, (t) => isRecoveryTurn(t) || isStressTurn(t) || isAssessTurn(t))
-  const isLatestRecovery = Boolean(lastSpatialTurn && isRecoveryTurn(lastSpatialTurn))
-
   const expandedShelterIds = useMemo(() => {
-    if (!isLatestRecovery || !recoveryTurn || snapshotView !== 'recovered') return []
-    const comp = recoveryTurn.composite?.comparison
-    const raw = comp?.selected_option_ids ?? comp?.recovered?.selected_option_ids ?? []
-    const byShelter = new Map<string, string>()
-    for (const optId of raw) {
-      const sid = stripOptionPrefix(optId)
-      if (!byShelter.has(sid)) byShelter.set(sid, optId)
+    if (isLatestRecovery && recoveryTurn) {
+      if (snapshotView !== 'recovered') return []
+      return extractSelectedOptionIds(recoveryTurn)
     }
-    return Array.from(byShelter.values())
-  }, [isLatestRecovery, recoveryTurn, snapshotView])
+    if (isLatestIntervene && lastSpatialTurn) {
+      return extractSelectedOptionIds(lastSpatialTurn)
+    }
+    return []
+  }, [isLatestIntervene, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView])
 
   // Real-data top-right KPI cards synchronized with active scenario / 3-state view
   const kpi = useMemo<FloatingKpisProps>(() => {
@@ -516,6 +579,26 @@ export default function App() {
       }
     }
 
+    if (isLatestIntervene && lastSpatialTurn) {
+      const optServed = num(lastSpatialTurn.metrics?.optimized_served_demand)
+      const baseServed = num(lastSpatialTurn.metrics?.served_demand)
+      const total = num(lastSpatialTurn.metrics?.total_demand)
+      const optCov = num(lastSpatialTurn.metrics?.optimized_coverage_ratio)
+        ?? (optServed !== null && total ? optServed / total : num(lastSpatialTurn.metrics?.coverage_ratio))
+      const gain = optServed !== null && baseServed !== null ? optServed - baseServed : null
+      return {
+        coverage: optCov,
+        served: optServed ?? baseServed,
+        total,
+        delta: gain,
+        deltaTone: gain !== null && gain > 0 ? 'recovery' : 'neutral',
+        deltaLabel: '扩容新增',
+        deltaSub: '瓶颈干预净增',
+        stageLabel: '扩容后',
+        walkMin,
+      }
+    }
+
     if (lastSpatialTurn && isStressTurn(lastSpatialTurn)) {
       const dmgServed = num(lastSpatialTurn.metrics?.served_demand)
       const dmgTotal = num(lastSpatialTurn.metrics?.total_demand)
@@ -560,7 +643,7 @@ export default function App() {
       stageLabel: '现状',
       walkMin,
     }
-  }, [assessTurn, hasThreeState, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView, walkMin])
+  }, [assessTurn, hasThreeState, isLatestIntervene, isLatestRecovery, lastSpatialTurn, recoveryTurn, snapshotView, walkMin])
 
   const regionOptions = useMemo(() => {
     const all = localRegions.data?.regions ?? []
@@ -794,7 +877,7 @@ export default function App() {
           <ResultsPage
             region={region}
             shelters={shelters}
-            layers={resultLayersQuery.data?.layers}
+            layers={(recoveryTurn ? recoveryLayersQuery.data?.layers : undefined) ?? resultLayersQuery.data?.layers}
             onOpenEvidence={(rid) => {
               setEvidenceResultId(rid)
               setEvidenceOpen(true)

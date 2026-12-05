@@ -58,6 +58,19 @@ export function isRecoveryTurn(turn: TurnEnvelope): boolean {
     && (turn.task_type === 'disaster_recovery' || Boolean(turn.composite?.comparison))
 }
 
+export function isOptimizeOrInterveneTurn(t?: TurnEnvelope | null): boolean {
+  if (!t || t.status !== 'SUCCEEDED') return false
+  return (
+    t.task_type === 'optimize'
+    || t.task_type === 'optimize_budget'
+    || (
+      t.task_type === 'diagnose_intervene'
+      && typeof t.metrics?.optimized_served_demand === 'number'
+      && Number.isFinite(t.metrics.optimized_served_demand)
+    )
+  )
+}
+
 /** Budget presets calibrated with Module B HiGHS MILP vs Greedy multi-tier runs. */
 export const BUDGET_PRESETS: Array<{ id: BudgetId; label: string; value: number }> = [
   { id: 'low', label: '较少', value: 6 },
@@ -93,15 +106,18 @@ export function pickCandidates(
   const damaged = damagedIds
     .map((id) => shelters.find((s) => s.shelter_id === id))
     .filter((s): s is ShelterRecord => Boolean(s))
-  if (!damaged.length) return []
 
   const open = shelters.filter((s) => !damagedSet.has(s.shelter_id) && s.capacity > 0)
   if (!open.length) return []
 
   const utilById = new Map<string, number>()
+  const loadById = new Map<string, number>()
   if (resultRows?.length) {
     const capById = new Map(shelters.map((s) => [s.shelter_id, s.capacity]))
     for (const r of resultRows) {
+      if (typeof r.load_persons === 'number' && Number.isFinite(r.load_persons)) {
+        loadById.set(r.shelter_id, r.load_persons)
+      }
       if (typeof r.utilization === 'number' && Number.isFinite(r.utilization)) {
         utilById.set(r.shelter_id, r.utilization)
       } else if (typeof r.load_persons === 'number' && Number.isFinite(r.load_persons)) {
@@ -112,45 +128,68 @@ export function pickCandidates(
   }
   const hasUtil = utilById.size > 0
 
-  // Build per-hub locally sorted neighbor lists
-  const queues = damaged.map((hub) => {
-    const cosLat = Math.cos((hub.lat * Math.PI) / 180)
-    return [...open]
-      .map((s) => {
-        const util = utilById.get(s.shelter_id)
-        const saturated = hasUtil && util !== undefined && util >= 0.85
-        const dist = Math.hypot((s.lon - hub.lon) * cosLat, s.lat - hub.lat)
-        return { s, saturated, dist }
-      })
-      .sort((a, b) => {
-        if (a.saturated !== b.saturated) return a.saturated ? -1 : 1
-        return a.dist - b.dist
-      })
-      .map((x) => x.s)
-  })
-
-  // Round-robin across each damaged hub's catchment up to 5 unique shelters
   const maxSites = Math.min(TIER_SPECS.length, open.length)
   const picked: ShelterRecord[] = []
-  const pickedIds = new Set<string>()
-  const cursors = queues.map(() => 0)
 
-  while (picked.length < maxSites) {
-    let progressed = false
-    for (let q = 0; q < queues.length && picked.length < maxSites; q += 1) {
-      const list = queues[q]
-      while (cursors[q] < list.length && pickedIds.has(list[cursors[q]].shelter_id)) {
-        cursors[q] += 1
+  if (!damaged.length) {
+    // Undamaged baseline / cold-start relief: prioritize saturated high-load sites when live rows exist;
+    // on pure cold start without rows, prefer high-impact urban hubs (<= 5,000 cap) over mega-campuses
+    // that typically carry spare capacity, so HiGHS MILP gets real marginal capacity gains.
+    const rankedBaseline = [...open].sort((a, b) => {
+      if (hasUtil) {
+        const satA = (utilById.get(a.shelter_id) ?? 0) >= 0.85
+        const satB = (utilById.get(b.shelter_id) ?? 0) >= 0.85
+        if (satA !== satB) return satA ? -1 : 1
+        const la = loadById.get(a.shelter_id) ?? a.capacity
+        const lb = loadById.get(b.shelter_id) ?? b.capacity
+        if (Math.abs(lb - la) > 0.5) return lb - la
+        return b.capacity - a.capacity
       }
-      if (cursors[q] < list.length) {
-        const chosen = list[cursors[q]]
-        cursors[q] += 1
-        pickedIds.add(chosen.shelter_id)
-        picked.push(chosen)
-        progressed = true
+      const coreA = a.capacity <= 5000
+      const coreB = b.capacity <= 5000
+      if (coreA !== coreB) return coreA ? -1 : 1
+      return b.capacity - a.capacity
+    })
+    picked.push(...rankedBaseline.slice(0, maxSites))
+  } else {
+    // Build per-hub locally sorted neighbor lists
+    const queues = damaged.map((hub) => {
+      const cosLat = Math.cos((hub.lat * Math.PI) / 180)
+      return [...open]
+        .map((s) => {
+          const util = utilById.get(s.shelter_id)
+          const saturated = hasUtil && util !== undefined && util >= 0.85
+          const dist = Math.hypot((s.lon - hub.lon) * cosLat, s.lat - hub.lat)
+          return { s, saturated, dist }
+        })
+        .sort((a, b) => {
+          if (a.saturated !== b.saturated) return a.saturated ? -1 : 1
+          return a.dist - b.dist
+        })
+        .map((x) => x.s)
+    })
+
+    // Round-robin across each damaged hub's catchment up to 5 unique shelters
+    const pickedIds = new Set<string>()
+    const cursors = queues.map(() => 0)
+
+    while (picked.length < maxSites) {
+      let progressed = false
+      for (let q = 0; q < queues.length && picked.length < maxSites; q += 1) {
+        const list = queues[q]
+        while (cursors[q] < list.length && pickedIds.has(list[cursors[q]].shelter_id)) {
+          cursors[q] += 1
+        }
+        if (cursors[q] < list.length) {
+          const chosen = list[cursors[q]]
+          cursors[q] += 1
+          pickedIds.add(chosen.shelter_id)
+          picked.push(chosen)
+          progressed = true
+        }
       }
+      if (!progressed) break
     }
-    if (!progressed) break
   }
 
   // Emit mutually-exclusive Ⅰ档 & Ⅱ档 options per picked site
@@ -265,15 +304,8 @@ export function buildStressPrompt(
   return `请对${town}执行受灾压力测试：停用场所 ${damagedIds.join('、')}，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟。`
 }
 
-export function buildRecoveryPrompt(
-  town: string,
-  damagedIds: string[],
-  budget: number,
-  candidates: RecoveryCandidate[],
-  walkMin: number = DEFAULT_WALK_MIN,
-  demandRatio: number = DEFAULT_DEMAND_RATIO,
-): string {
-  const items = candidates.map((c) => {
+function formatCandidateItems(candidates: RecoveryCandidate[]): string {
+  return candidates.map((c) => {
     const policyText = c.policy === 'stackable'
       ? '，可叠加'
       : c.policy === 'exclusive_group' && c.exclusiveGroup
@@ -285,13 +317,39 @@ export function buildRecoveryPrompt(
     }
     return `${c.shelterId}${tierTag}扩容${c.capacity}人，成本为${c.cost}${policyText}`
   }).join('；')
+}
+
+export function buildRecoveryPrompt(
+  town: string,
+  damagedIds: string[],
+  budget: number,
+  candidates: RecoveryCandidate[],
+  walkMin: number = DEFAULT_WALK_MIN,
+  demandRatio: number = DEFAULT_DEMAND_RATIO,
+): string {
+  const items = formatCandidateItems(candidates)
   return `请分析${town}灾后恢复规划。停用场所 ${damagedIds.join('、')}。恢复预算为${budget}个单位，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟。候选项目：${items}。`
+}
+
+export function buildDiagnoseReliefPrompt(
+  town: string,
+  budget: number,
+  candidates: RecoveryCandidate[],
+  walkMin: number = DEFAULT_WALK_MIN,
+  demandRatio: number = DEFAULT_DEMAND_RATIO,
+  disabledIds: string[] = [],
+): string {
+  const candText = formatCandidateItems(candidates)
+  const disabledClause = disabledIds.length ? `停用场所 ${disabledIds.join('、')}，` : ''
+  const candClause = candText ? `候选项目：${candText}。` : ''
+  return `请诊断${town}当前避难未覆盖需求的瓶颈原因并给出扩容干预方案，${disabledClause}预算为 ${budget}，需求比例为 ${formatRatio(demandRatio)}，步行时间为 ${walkMin} 分钟。${candClause}`
 }
 
 export function stripOptionPrefix(optionId: string): string {
   return optionId
     .replace(/^RECOVERY_/i, '')
     .replace(/^OPT_/i, '')
+    .replace(/^CAP_/i, '')
     .replace(/_(?:T|TIER)\d+$/i, '')
 }
 
