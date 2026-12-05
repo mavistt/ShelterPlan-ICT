@@ -772,6 +772,26 @@ export function humanizeAuditText(
   return cleanNumericNoise(out)
 }
 
+export function humanizeSemanticSummary(
+  text: string,
+  shelterMap: Map<string, ShelterRecord>,
+  region: RegionMetadata,
+  proposedSiteMap?: Map<string, ProposedShelterSite>,
+): string {
+  const ratioNormalized = text
+    .replace(/(需求比例\s*(?:为|是|[:：=])?\s*)(0?\.\d+)(?!\s*%)/g, (_, prefix: string, raw: string) => {
+      const parsed = Number(raw)
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1) return `${prefix}${raw}`
+      return `${prefix}${formatCleanNumber(parsed * 100, { maxDecimals: 1 })}%`
+    })
+    .replace(/(目标覆盖(?:率)?\s*(?:为|是|[:：=])?\s*)(0?\.\d+)(?!\s*%)/g, (_, prefix: string, raw: string) => {
+      const parsed = Number(raw)
+      if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1) return `${prefix}${raw}`
+      return `${prefix}${formatCleanNumber(parsed * 100, { maxDecimals: 1 })}%`
+    })
+  return humanizeAuditText(ratioNormalized, shelterMap, region, proposedSiteMap)
+}
+
 function formatDurationMs(ms?: number | null): string | null {
   if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return null
   if (ms < 1) return `${ms.toFixed(2)}ms`
@@ -2399,9 +2419,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
                         className={`ev-meta-chip ${
                           greenfield.facility_mode === 'permanent'
                             ? 'is-virtual-perm'
-                            : greenfield.facility_mode === 'temporary'
-                              ? 'is-virtual-temp'
-                              : 'is-virtual-perm'
+                            : 'is-virtual-temp'
                         }`}
                       >
                         {FACILITY_MODE_LABELS[greenfield.facility_mode] ?? '智能混合'}
@@ -2693,7 +2711,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
                     const modeMeta = getSemanticModeMeta(semanticParse.mode)
                     const toolTitle = SEMANTIC_TOOL_LABELS[semanticParse.tool_name] ?? semanticParse.tool_name
                     const summaryText = semanticParse.summary_zh
-                      ? humanizeAuditText(semanticParse.summary_zh, shelterMap, region, proposedSiteMap)
+                      ? humanizeSemanticSummary(semanticParse.summary_zh, shelterMap, region, proposedSiteMap)
                       : null
                     return (
                       <section className="ev-semantic-card" aria-label="语义解析与工具调用溯源">

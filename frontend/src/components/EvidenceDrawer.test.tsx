@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AssignmentRow, GreenfieldSummary, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 import { useWorkspace } from '../state/workspace'
-import { EvidenceDrawer, cleanNumericNoise, formatCleanNumber, formatOptionLabel, humanizeAuditText } from './EvidenceDrawer'
+import { EvidenceDrawer, cleanNumericNoise, formatCleanNumber, formatOptionLabel, humanizeAuditText, humanizeSemanticSummary } from './EvidenceDrawer'
 
 const mockRegion: RegionMetadata = {
   region_id: 'shiqi',
@@ -619,7 +619,7 @@ describe('EvidenceDrawer (visionOS Deterministic Audit Sheet)', () => {
           max_walk_time_min: 15,
           population_demand_ratio: 0.2,
         },
-        summary_zh: '为石岐街道规划 90% 覆盖率的临时/永久混合避难所选址方案',
+        summary_zh: '选址新建规划 · 目标覆盖 0.9 · 建制 智能混合 · 步行 15 分钟 · 需求比例 0.2',
       },
     }
 
@@ -736,6 +736,11 @@ describe('EvidenceDrawer (visionOS Deterministic Audit Sheet)', () => {
     expect(screen.getByText('plan_new_shelters')).toBeInTheDocument()
     expect(screen.getByText('目标覆盖 90%')).toBeInTheDocument()
     expect(screen.getByText('建制 智能混合')).toBeInTheDocument()
+    expect(screen.getByText(/需求比例 20%/)).toBeInTheDocument()
+    expect(screen.queryByText(/需求比例 0\.2\b/)).not.toBeInTheDocument()
+    expect(humanizeSemanticSummary('选址新建规划 · 需求比例 0.25 · 目标覆盖率 0.9', new Map(), mockRegion)).toBe(
+      '选址新建规划 · 需求比例 25% · 目标覆盖率 90%',
+    )
     expect(await screen.findByText('盲区空间聚类与候选选址')).toBeInTheDocument()
     expect(screen.getByText('临时/永久混合选址 MILP')).toBeInTheDocument()
     expect(screen.getByText('帕累托边际效用扫描')).toBeInTheDocument()
