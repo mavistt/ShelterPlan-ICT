@@ -6,26 +6,41 @@ import {
   AlertTriangle, Box, Compass, Layers, LoaderCircle, LocateFixed, Minus, Plus, X,
 } from 'lucide-react'
 import { api } from '../api/client'
-import type { AssignmentRow, BasemapStyle, LayerInfo, RegionMetadata, ShelterRecord } from '../api/types'
+import type {
+  AssignmentRow,
+  BasemapStyle,
+  LayerInfo,
+  ProposedShelterSite,
+  RegionMetadata,
+  ShelterRecord,
+} from '../api/types'
 import { useWorkspace } from '../state/workspace'
 import { transformGeoJsonToGcj02, wgs84ToGcj02 } from '../utils/coordTransform'
 
 maplibregl.setWorkerUrl('/__module_d/maplibre-worker.mjs')
 
-type Props = {
+export type MapViewProps = {
   region: RegionMetadata
   shelters: ShelterRecord[]
   activeLayers: string[]
   onActiveLayersChange: (layers: string[]) => void
   resultRows?: AssignmentRow[]
   expandedShelterIds?: string[]
+  proposedShelters?: ProposedShelterSite[]
 }
+
+type Props = MapViewProps
 
 type StatusBucket = 'ok' | 'amber' | 'full' | 'damaged' | 'unsolved'
 
 type RippleSpec = {
   progress: number
   tone: 'damaged' | 'expanded' | 'restored'
+}
+
+type ProposedRippleSpec = {
+  progress: number
+  ftype: 'permanent' | 'temporary'
 }
 
 type CalloutItem = {
@@ -49,11 +64,53 @@ type CalloutItem = {
   radius2d: number
 }
 
+type ProposedCalloutItem = {
+  siteId: string
+  lon: number
+  lat: number
+  name: string
+  shortName: string
+  facilityType: 'permanent' | 'temporary'
+  capacityPersons: number
+  servedPersons: number
+  utilization: number
+  costUnits: number
+  coveredNodes: number
+  catchmentRadiusM: number
+  nearestCommunity: string | null
+  targetH: number
+  radiusM: number
+  radius2d: number
+  overviewRank: number
+}
+
 const DEFAULT_3D_PITCH = 50
 const DEFAULT_3D_BEARING = -18
 const MORPH_DURATION_MS = 1050
 const DELTA_FLASH_HOLD_MS = 2200
-const FIT_PADDING = { top: 96, bottom: 92, left: 404, right: 88 }
+const FIT_PADDING = { top: 96, bottom: 92, left: 416, right: 88 }
+
+const PROPOSED_SOURCE_IDS = [
+  'sp-proposed-source-catchment',
+  'sp-proposed-source-rings',
+  'sp-proposed-source-2d',
+  'sp-proposed-source-3d',
+] as const
+
+const PROPOSED_LAYER_IDS = [
+  'sp-proposed-layer-catchment-fill',
+  'sp-proposed-layer-catchment-stroke',
+  'sp-proposed-layer-ring-outer',
+  'sp-proposed-layer-ring-inner',
+  'sp-proposed-layer-ring-focus',
+  'sp-proposed-layer-2d-halo',
+  'sp-proposed-layer-2d-circle',
+  'sp-proposed-layer-2d-core',
+  'sp-proposed-layer-3d-ripple',
+  'sp-proposed-layer-3d-plinth',
+  'sp-proposed-layer-3d-body',
+  'sp-proposed-layer-3d-cap',
+] as const
 
 const INT_FMT = new Intl.NumberFormat('zh-CN')
 
@@ -98,6 +155,55 @@ function compactShelterName(rawName: string): string {
   if (cleaned === '体育馆' && s.includes('石岐')) cleaned = '石岐体育馆'
   if (!cleaned) cleaned = s
   return cleaned.length > 6 ? `${cleaned.slice(0, 6)}` : cleaned
+}
+
+function compactProposedName(rawName: string, community?: string | null): string {
+  const s = (rawName || '').trim()
+  const idxMatch = s.match(/(\d{1,2})\s*$/)
+  const idx = idxMatch ? idxMatch[1] : ''
+  let base = s
+    .replace(/[·\s-]*拟建(?:永久|临时)(?:固定|应急)?(?:避难)?(?:场所|所|点)?\d*\s*$/, '')
+    .replace(/^中山市?石岐街道?/, '')
+    .replace(/^中山市?东区街道?/, '')
+    .replace(/^石岐街道?/, '')
+    .replace(/^东区街道?/, '')
+    .replace(/^中山市?/, '')
+    .trim()
+  if (!base && community) {
+    base = community
+      .replace(/^中山市?(?:石岐|东区)街道?/, '')
+      .replace(/^(?:石岐|东区)街道?/, '')
+      .trim()
+  }
+  if (base.endsWith('社区') && base.length > 3) {
+    base = base.slice(0, -2)
+  }
+  if (!base) base = '规划点'
+  const maxBase = idx ? 4 : 5
+  const clipped = base.length > maxBase ? base.slice(0, maxBase) : base
+  return idx ? `${clipped}${idx}` : clipped
+}
+
+function proposedColumnRadius(facilityType: 'permanent' | 'temporary', util: number): number {
+  const u = Number.isFinite(util) ? Math.min(1, Math.max(0, util)) : 0.8
+  return facilityType === 'permanent' ? Math.round(44 + u * 3) : Math.round(33 + u * 3)
+}
+
+function proposedTargetHeight(facilityType: 'permanent' | 'temporary', util: number, served: number): number {
+  const u = Number.isFinite(util) ? Math.min(1, Math.max(0, util)) : 0.8
+  const sNorm = facilityType === 'permanent'
+    ? Math.min(1, Math.max(0, served / 5000))
+    : Math.min(1, Math.max(0, served / 1800))
+  const mix = u * 0.55 + sNorm * 0.45
+  return facilityType === 'permanent' ? Math.round(470 + mix * 60) : Math.round(355 + mix * 55)
+}
+
+function estimateVirtualPillWidth(shortName: string, valText: string, compact: boolean): number {
+  const valW = valText.length * 6.8
+  if (compact) return Math.max(38, 18 + valW)
+  const badgeW = 54
+  const nameW = shortName.length * 11.4
+  return Math.max(122, 24 + badgeW + nameW + valW)
 }
 
 function formatCompactVal(val: number, isStressed: boolean, rolling: boolean): string {
@@ -635,6 +741,225 @@ function buildShelterExtrusionGeoJson(
   return { type: 'FeatureCollection', features }
 }
 
+function buildProposedCatchmentGeoJson(
+  items: ProposedCalloutItem[],
+  selectedId: string | null,
+  hoveredId: string | null,
+): FeatureCollection {
+  const features: Feature<Polygon>[] = items.map((item) => ({
+    type: 'Feature',
+    properties: {
+      site_id: item.siteId,
+      __ftype: item.facilityType,
+      __is_focus: item.siteId === selectedId || item.siteId === hoveredId,
+    },
+    geometry: makeCirclePolygon(item.lon, item.lat, Math.max(120, item.catchmentRadiusM), 36),
+  }))
+  return { type: 'FeatureCollection', features }
+}
+
+function buildProposedRingsGeoJson(
+  items: ProposedCalloutItem[],
+  selectedId: string | null,
+  hoveredId: string | null,
+): FeatureCollection {
+  const features: Feature<Polygon>[] = []
+  for (const item of items) {
+    const isSel = item.siteId === selectedId
+    const isHov = item.siteId === hoveredId
+    const rm = item.radiusM
+    features.push({
+      type: 'Feature',
+      properties: { site_id: item.siteId, __kind: 'ring-outer', __ftype: item.facilityType },
+      geometry: makeCirclePolygon(item.lon, item.lat, rm + 42, 28),
+    })
+    features.push({
+      type: 'Feature',
+      properties: { site_id: item.siteId, __kind: 'ring-inner', __ftype: item.facilityType },
+      geometry: makeCirclePolygon(item.lon, item.lat, rm + 20, 28),
+    })
+    if (isSel || isHov) {
+      features.push({
+        type: 'Feature',
+        properties: {
+          site_id: item.siteId,
+          __kind: 'ring-focus',
+          __color: isSel ? '#111827' : '#2F6BFF',
+        },
+        geometry: makeCirclePolygon(item.lon, item.lat, rm + 58, 28),
+      })
+    }
+  }
+  return { type: 'FeatureCollection', features }
+}
+
+function buildProposed2DGeoJson(
+  items: ProposedCalloutItem[],
+  selectedId: string | null,
+  hoveredId: string | null,
+): FeatureCollection {
+  return {
+    type: 'FeatureCollection',
+    features: items.map((item) => ({
+      type: 'Feature',
+      properties: {
+        site_id: item.siteId,
+        __ftype: item.facilityType,
+        __r: item.radius2d,
+        __halo_r: item.radius2d + 5.8,
+        __is_focus: item.siteId === selectedId || item.siteId === hoveredId,
+      },
+      geometry: {
+        type: 'Point',
+        coordinates: [item.lon, item.lat],
+      },
+    })),
+  }
+}
+
+function buildProposed3DGeoJson(
+  items: ProposedCalloutItem[],
+  heightOverrides?: Map<string, number>,
+  rippleMap?: Map<string, ProposedRippleSpec>,
+  hoveredId?: string | null,
+  selectedId?: string | null,
+): FeatureCollection {
+  const features: Feature<Polygon>[] = []
+  for (const item of items) {
+    const isHovered = item.siteId === hoveredId
+    const isSelected = item.siteId === selectedId
+    const isPerm = item.facilityType === 'permanent'
+    const rm = item.radiusM
+    const rawH = heightOverrides?.get(item.siteId) ?? item.targetH
+    const shaftColor = isPerm ? '#0284C7' : '#D97706'
+    const ringBright = isPerm ? '#38BDF8' : '#FBBF24'
+    const capColor = isHovered
+      ? (isPerm ? '#7DD3FC' : '#FDE68A')
+      : ringBright
+    const jewelColor = isPerm ? '#E0F2FE' : '#FEF3C7'
+
+    // Expanding hollow cyan/amber blueprint radar ripple during 0 -> targetH rise
+    const ripple = rippleMap?.get(item.siteId)
+    if (ripple && ripple.progress > 0.01 && ripple.progress < 0.99) {
+      const rippleOuter = rm + 32 + ripple.progress * 124
+      const ringThickness = Math.max(6, 18 * (1 - ripple.progress * 0.58))
+      const rippleInner = Math.max(rm + 18, rippleOuter - ringThickness)
+      const rippleH = Math.max(5, Math.round(24 * (1 - ripple.progress * 0.72)))
+      features.push({
+        type: 'Feature',
+        properties: { site_id: item.siteId, __part: 'ripple', __base: 0, __h: rippleH, __color: ringBright },
+        geometry: makeRingPolygon(item.lon, item.lat, rippleInner, rippleOuter, 20),
+      })
+    }
+
+    // Selection or hover 3D ground ring
+    if (isSelected) {
+      features.push({
+        type: 'Feature',
+        properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 12, __color: '#111827' },
+        geometry: makeRingPolygon(item.lon, item.lat, rm + 46, rm + 58, 24),
+      })
+    } else if (isHovered) {
+      features.push({
+        type: 'Feature',
+        properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 12, __color: '#2F6BFF' },
+        geometry: makeRingPolygon(item.lon, item.lat, rm + 44, rm + 55, 24),
+      })
+    }
+
+    // Double concentric luminous blueprint ground rings at column base
+    features.push({
+      type: 'Feature',
+      properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 11, __color: ringBright },
+      geometry: makeRingPolygon(item.lon, item.lat, rm + 30, rm + 39, 24),
+    })
+    features.push({
+      type: 'Feature',
+      properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 15, __color: shaftColor },
+      geometry: makeRingPolygon(item.lon, item.lat, rm + 12, rm + 20, 24),
+    })
+
+    if (rawH < 8) continue
+
+    const h = Math.max(26, Math.round(rawH + (isHovered ? 24 : 0)))
+    const shaftTop = Math.max(14, Math.round(h * 0.87))
+    // Levitating air gap (h*0.87 -> h*0.90) makes virtual holographic columns read unmistakably as planned blueprints
+    const capBase = Math.max(shaftTop + (h >= 80 ? 5 : 2), Math.round(h * 0.9))
+    const capTop = Math.max(capBase + 10, h)
+    const jewelBase = Math.max(capBase, capTop - 7)
+
+    features.push({
+      type: 'Feature',
+      properties: { site_id: item.siteId, __part: 'body', __base: 6, __h: shaftTop, __color: shaftColor },
+      geometry: makeCirclePolygon(item.lon, item.lat, rm, 24),
+    })
+    features.push({
+      type: 'Feature',
+      properties: { site_id: item.siteId, __part: 'cap', __base: capBase, __h: capTop, __color: capColor },
+      geometry: makeCirclePolygon(item.lon, item.lat, rm + 2, 24),
+    })
+    features.push({
+      type: 'Feature',
+      properties: { site_id: item.siteId, __part: 'cap', __base: jewelBase, __h: capTop + 3, __color: jewelColor },
+      geometry: makeCirclePolygon(item.lon, item.lat, Math.max(14, rm - 7), 20),
+    })
+  }
+  return { type: 'FeatureCollection', features }
+}
+
+function removeProposedMapLayers(map: MapLibreMap) {
+  for (const lid of PROPOSED_LAYER_IDS) {
+    if (map.getLayer(lid)) map.removeLayer(lid)
+  }
+  for (const sid of PROPOSED_SOURCE_IDS) {
+    if (map.getSource(sid)) map.removeSource(sid)
+  }
+}
+
+function orderProposedLayers(map: MapLibreMap) {
+  const groundAnchor = [
+    'sp-layer-sp-source-shelter_capacity-pulse',
+    'sp-layer-sp-source-shelter_capacity-circle',
+    'sp-layer-sp-source-population_3d-extrusion',
+    'sp-layer-sp-source-shelter_3d-extrusion',
+  ].find((id) => Boolean(map.getLayer(id)))
+
+  for (const lid of ['sp-proposed-layer-catchment-fill', 'sp-proposed-layer-catchment-stroke']) {
+    if (map.getLayer(lid)) {
+      if (groundAnchor) map.moveLayer(lid, groundAnchor)
+      else map.moveLayer(lid)
+    }
+  }
+
+  const extrusionAnchor = [
+    'sp-layer-sp-source-population_3d-extrusion',
+    'sp-layer-sp-source-shelter_3d-extrusion',
+  ].find((id) => Boolean(map.getLayer(id)))
+
+  for (const lid of [
+    'sp-proposed-layer-ring-outer',
+    'sp-proposed-layer-ring-inner',
+    'sp-proposed-layer-ring-focus',
+    'sp-proposed-layer-2d-halo',
+    'sp-proposed-layer-2d-circle',
+    'sp-proposed-layer-2d-core',
+  ]) {
+    if (map.getLayer(lid)) {
+      if (extrusionAnchor) map.moveLayer(lid, extrusionAnchor)
+      else map.moveLayer(lid)
+    }
+  }
+
+  for (const lid of [
+    'sp-proposed-layer-3d-ripple',
+    'sp-proposed-layer-3d-plinth',
+    'sp-proposed-layer-3d-body',
+    'sp-proposed-layer-3d-cap',
+  ]) {
+    if (map.getLayer(lid)) map.moveLayer(lid)
+  }
+}
+
 function buildBasemapStyle(style: BasemapStyle, tiandituToken: string): maplibregl.StyleSpecification {
   if (style === 'tianditu' && tiandituToken.trim()) {
     const tk = encodeURIComponent(tiandituToken.trim())
@@ -1087,6 +1412,7 @@ export function MapView({
   onActiveLayersChange,
   resultRows = [],
   expandedShelterIds = [],
+  proposedShelters = [],
 }: Props) {
   const container = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
@@ -1099,6 +1425,7 @@ export function MapView({
   const [tileFallbackNotice, setTileFallbackNotice] = useState(false)
   const [layerPanelOpen, setLayerPanelOpen] = useState(false)
   const [pop3dEnabled, setPop3dEnabled] = useState(true)
+  const [catchmentEnabled, setCatchmentEnabled] = useState(true)
   const [heatmapOpacity, setHeatmapOpacity] = useState(0.45)
   const [hiddenBuckets, setHiddenBuckets] = useState<Set<StatusBucket>>(() => new Set())
   const [pillHoveredId, setPillHoveredId] = useState<string | null>(null)
@@ -1120,6 +1447,13 @@ export function MapView({
   const morphRafRef = useRef<number>(0)
   const deltaTimerRef = useRef<number>(0)
   const lastMorphedRegionRef = useRef<string | null>(null)
+
+  const proposedHeightsRef = useRef<Map<string, number>>(new Map())
+  const proposedValuesRef = useRef<Map<string, number>>(new Map())
+  const proposedRipplesRef = useRef<Map<string, ProposedRippleSpec>>(new Map())
+  const proposedMorphIdsRef = useRef<Set<string>>(new Set())
+  const proposedRafRef = useRef<number>(0)
+  const lastProposedSigRef = useRef<string>('')
   const syncCalloutPositionsRef = useRef<() => void>(() => {})
 
   const visibleBucketSet = useMemo(() => {
@@ -1159,6 +1493,16 @@ export function MapView({
   const availableLayerIds = useMemo(() => new Set(layers.map((l) => l.layer_id)), [layers])
   const resultByShelterId = useMemo(() => new Map(resultRows.map((row) => [row.shelter_id, row])), [resultRows])
   const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
+  const proposedById = useMemo(() => new Map(proposedShelters.map((s) => [s.site_id, s])), [proposedShelters])
+  const proposedCounts = useMemo(() => {
+    let permanent = 0
+    let temporary = 0
+    for (const s of proposedShelters) {
+      if (s.facility_type === 'permanent') permanent += 1
+      else temporary += 1
+    }
+    return { permanent, temporary, total: proposedShelters.length }
+  }, [proposedShelters])
   const expandedSet = useMemo(
     () => new Set(expandedShelterIds.map(normalizeOptionToShelterId)),
     [expandedShelterIds],
@@ -1255,6 +1599,7 @@ export function MapView({
 
   const showPop3D = is3D && pop3dEnabled && availableLayerIds.has('population_heatmap')
   const showShelter3D = is3D && (activeLayers.includes('shelter_capacity') || activeLayers.includes('shelters'))
+  const hasSelectedProposed = Boolean(selectedShelterId && !shelterById.has(selectedShelterId) && proposedById.has(selectedShelterId))
 
   const effectiveHeatOpacity = showPop3D ? Math.min(0.16, heatmapOpacity * 0.32) : heatmapOpacity
 
@@ -1271,6 +1616,8 @@ export function MapView({
     is3D,
     agentOpen,
     layerPanelOpen,
+    catchmentEnabled,
+    hasSelectedProposed,
   })
   interactiveRef.current = {
     resultByShelterId,
@@ -1285,6 +1632,8 @@ export function MapView({
     is3D,
     agentOpen,
     layerPanelOpen,
+    catchmentEnabled,
+    hasSelectedProposed,
   }
 
   const effectiveLayers = useMemo(() => {
@@ -1304,6 +1653,7 @@ export function MapView({
   // Reset cached region layers on region change
   useEffect(() => {
     window.cancelAnimationFrame(morphRafRef.current)
+    window.cancelAnimationFrame(proposedRafRef.current)
     window.clearTimeout(deltaTimerRef.current)
     currentHeightsRef.current.clear()
     currentValuesRef.current.clear()
@@ -1313,6 +1663,11 @@ export function MapView({
     deltaFlashRef.current.clear()
     morphingIdsRef.current.clear()
     lastMorphedRegionRef.current = null
+    proposedHeightsRef.current.clear()
+    proposedValuesRef.current.clear()
+    proposedRipplesRef.current.clear()
+    proposedMorphIdsRef.current.clear()
+    lastProposedSigRef.current = ''
     setPillHoveredId(null)
     setCanvasHoveredId(null)
     setLayerData({})
@@ -1366,10 +1721,18 @@ export function MapView({
         [event.point.x - 6, event.point.y - 6],
         [event.point.x + 6, event.point.y + 6],
       ]
-      const hitFeature = map.queryRenderedFeatures(bbox).find(
-        (f) => f.layer.id.includes('shelter') && Boolean(f.properties?.shelter_id),
+      const features = map.queryRenderedFeatures(bbox)
+      const proposedHit = features.find(
+        (f) => f.layer.id.startsWith('sp-proposed-layer-') && !f.layer.id.includes('catchment') && Boolean(f.properties?.site_id),
       )
-      const hitId = hitFeature?.properties?.shelter_id ? String(hitFeature.properties.shelter_id) : null
+      const shelterHit = !proposedHit
+        ? features.find((f) => f.layer.id.includes('shelter') && Boolean(f.properties?.shelter_id))
+        : undefined
+      const hitId = proposedHit?.properties?.site_id
+        ? String(proposedHit.properties.site_id)
+        : shelterHit?.properties?.shelter_id
+          ? String(shelterHit.properties.shelter_id)
+          : null
       map.getCanvas().style.cursor = hitId ? 'pointer' : ''
       setCanvasHoveredId((prev) => (prev === hitId ? prev : hitId))
     })
@@ -1388,6 +1751,13 @@ export function MapView({
         [event.point.x + 6, event.point.y + 6],
       ]
       const features = map.queryRenderedFeatures(bbox)
+      const proposedHit = features.find(
+        (item) => item.layer.id.startsWith('sp-proposed-layer-') && !item.layer.id.includes('catchment') && Boolean(item.properties?.site_id),
+      )
+      if (proposedHit?.properties?.site_id) {
+        setSelectedShelterId(String(proposedHit.properties.site_id))
+        return
+      }
       const feature = features.find((item) => item.layer.id.includes('shelter') && Boolean(item.properties?.shelter_id))
       if (!feature?.properties?.shelter_id) {
         if (!shiftPressed) setSelectedShelterId(null)
@@ -1402,6 +1772,7 @@ export function MapView({
     })
     return () => {
       window.cancelAnimationFrame(morphRafRef.current)
+      window.cancelAnimationFrame(proposedRafRef.current)
       window.clearTimeout(deltaTimerRef.current)
       map.getCanvas().removeEventListener('mouseleave', onCanvasLeave)
       map.off('render', onMapFrame)
@@ -1700,6 +2071,7 @@ export function MapView({
     if (map.getLayer('sp-layer-sp-source-shelter_3d-extrusion')) {
       map.moveLayer('sp-layer-sp-source-shelter_3d-extrusion')
     }
+    orderProposedLayers(map)
 
     const readyForRegionFit = loadedRegionId === region.region_id && (
       Boolean(projectedLayerData.shelter_capacity) || !availableLayerIds.has('shelter_capacity')
@@ -1815,11 +2187,83 @@ export function MapView({
   const calloutItemsRef = useRef(calloutItems)
   calloutItemsRef.current = calloutItems
 
+  // Build GCJ-02 projected virtual planned shelter items with balanced overview ranking
+  // (guarantees both permanent and temporary beacons appear in top 7 at overview zoom in hybrid mode)
+  const proposedCalloutItems = useMemo<ProposedCalloutItem[]>(() => {
+    if (!proposedShelters.length) return []
+    const rawItems = proposedShelters
+      .filter((s) => Number.isFinite(s.lon) && Number.isFinite(s.lat) && Boolean(s.site_id))
+      .map((s) => {
+        const [lon, lat] = useGcj ? wgs84ToGcj02(s.lon, s.lat) : [s.lon, s.lat]
+        const ftype: 'permanent' | 'temporary' = s.facility_type === 'permanent' ? 'permanent' : 'temporary'
+        const served = Math.max(0, Math.round(Number(s.served_persons) || 0))
+        const cap = Math.max(1, Math.round(Number(s.capacity_persons) || (ftype === 'permanent' ? 5000 : 1800)))
+        const util = Number.isFinite(s.utilization) ? Math.max(0, Math.min(1.5, s.utilization)) : served / cap
+        const radiusM = proposedColumnRadius(ftype, util)
+        const targetH = proposedTargetHeight(ftype, util, served)
+        return {
+          siteId: s.site_id,
+          lon,
+          lat,
+          name: s.name || (ftype === 'permanent' ? '拟建永久避难所' : '拟建临时避难所'),
+          shortName: compactProposedName(s.name, s.nearest_community),
+          facilityType: ftype,
+          capacityPersons: cap,
+          servedPersons: served,
+          utilization: util,
+          costUnits: Number.isFinite(s.cost_units) ? s.cost_units : (ftype === 'permanent' ? 5 : 2),
+          coveredNodes: Math.max(0, Math.round(Number(s.covered_nodes) || 0)),
+          catchmentRadiusM: Math.max(120, Math.round(Number(s.catchment_radius_m) || 680)),
+          nearestCommunity: s.nearest_community ?? null,
+          targetH,
+          radiusM,
+          radius2d: ftype === 'permanent' ? 9.8 : 7.6,
+          overviewRank: 999,
+        }
+      })
+
+    const byServed = [...rawItems].sort((a, b) => b.servedPersons - a.servedPersons)
+    const perms = byServed.filter((x) => x.facilityType === 'permanent')
+    const temps = byServed.filter((x) => x.facilityType === 'temporary')
+
+    const rankedIds: string[] = []
+    const pushUnique = (id: string) => {
+      if (!rankedIds.includes(id)) rankedIds.push(id)
+    }
+
+    if (perms.length > 0 && temps.length > 0) {
+      // Hybrid balance: lead with top 4 highest-served, guarantee >=2 permanent and >=2 temporary in top 7
+      for (const it of byServed.slice(0, 4)) pushUnique(it.siteId)
+      for (const it of perms.slice(0, 2)) pushUnique(it.siteId)
+      for (const it of temps.slice(0, 2)) pushUnique(it.siteId)
+      for (const it of byServed) pushUnique(it.siteId)
+    } else {
+      for (const it of byServed) pushUnique(it.siteId)
+    }
+
+    const rankById = new Map(rankedIds.map((id, idx) => [id, idx]))
+    return rawItems.map((it) => ({
+      ...it,
+      overviewRank: rankById.get(it.siteId) ?? 999,
+    }))
+  }, [proposedShelters, useGcj])
+
+  const proposedCalloutItemsRef = useRef(proposedCalloutItems)
+  proposedCalloutItemsRef.current = proposedCalloutItems
+
+  const proposedSig = useMemo(
+    () => proposedCalloutItems
+      .map((s) => `${s.siteId}:${s.facilityType}:${s.servedPersons}:${s.catchmentRadiusM}`)
+      .join('|'),
+    [proposedCalloutItems],
+  )
+
   // Direct DOM-ref 3D projection + priority-sorted screen-space & UI-chrome de-collision (<0.25ms/frame, 0 React re-renders)
   const syncCalloutPositions = useCallback(() => {
     const map = mapRef.current
     const items = calloutItemsRef.current
-    if (!map || !items.length) return
+    const vItems = proposedCalloutItemsRef.current
+    if (!map || (!items.length && !vItems.length)) return
     const canvas = map.getCanvas()
     const viewW = canvas.clientWidth || window.innerWidth
     const viewH = canvas.clientHeight || window.innerHeight
@@ -1838,8 +2282,8 @@ export function MapView({
     const blockedRects: Array<[number, number, number, number]> = [
       // Top navigation capsule band
       [0, 0, viewW, 70],
-      // Left PlanPanel (covers multi-select 3+ damaged list & expanded candidates)
-      [0, 68, 384, Math.min(viewH - 72, 668)],
+      // Left PlanPanel (368px wide + 16px left + 12px margin = 396px)
+      [0, 68, 396, Math.min(viewH - 72, 668)],
       // Top-right KPI strip
       [viewW - 496, 68, viewW, 172],
       // Right camera & zoom rail
@@ -1848,12 +2292,12 @@ export function MapView({
       [0, viewH - 76, viewW, viewH],
     ]
     if (selId) {
-      // Open floating Shelter Info Card (includes multi-select hint line)
-      blockedRects.push([380, 68, 672, 318])
+      // Open floating Built Shelter Card or Virtual Blueprint Detail Card (anchored at left: 400px)
+      blockedRects.push(cur.hasSelectedProposed ? [392, 68, 696, 394] : [392, 68, 684, 318])
     }
     if (cur.layerPanelOpen) {
       // Open floating Layer Control Popover
-      blockedRects.push([380, Math.max(70, viewH - 612), 698, viewH - 60])
+      blockedRects.push([392, Math.max(70, viewH - 612), 710, viewH - 60])
     }
     if (cur.agentOpen) {
       // Open floating AgentDock (400px wide right dock)
@@ -1863,15 +2307,49 @@ export function MapView({
       blockedRects.push([viewW - 284, viewH - 82, viewW, viewH])
     }
 
-    const sorted = [...items].sort((a, b) => {
-      const score = (it: CalloutItem) =>
-        (it.sid === hovId ? 100000 : 0)
-        + (it.sid === selId ? 50000 : 0)
-        + (it.isStressed ? 30000 : 0)
-        + (it.isExpanded ? 25000 : 0)
-        + Math.min(10000, it.capRaw)
-      return score(b) - score(a)
-    })
+    const maxVirtualPills = zoom >= 14.2 ? 12 : 7
+
+    type UnifiedEntry =
+      | { kind: 'built'; item: CalloutItem; score: number }
+      | { kind: 'virtual'; item: ProposedCalloutItem; score: number }
+
+    const unified: UnifiedEntry[] = []
+    for (const it of items) {
+      unified.push({
+        kind: 'built',
+        item: it,
+        score:
+          (it.sid === hovId ? 100000 : 0)
+          + (it.sid === selId ? 50000 : 0)
+          + (it.isStressed ? 30000 : 0)
+          + (it.isExpanded ? 25000 : 0)
+          + Math.min(10000, it.capRaw),
+      })
+    }
+    for (const vit of vItems) {
+      const isHov = vit.siteId === hovId
+      const isSel = vit.siteId === selId
+      const eligible = isHov || isSel || vit.overviewRank < maxVirtualPills
+      if (!eligible) {
+        const dom = calloutRefs.current.get(vit.siteId)
+        if (dom) {
+          dom.root.style.visibility = 'hidden'
+          if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
+        }
+        continue
+      }
+      unified.push({
+        kind: 'virtual',
+        item: vit,
+        score:
+          (isHov ? 100000 : 0)
+          + (isSel ? 50000 : 0)
+          + 22000
+          - vit.overviewRank * 60
+          + Math.min(500, vit.servedPersons / 10),
+      })
+    }
+    unified.sort((a, b) => b.score - a.score)
 
     const placed: Array<[number, number, number, number]> = []
     const hitsAny = (rects: Array<[number, number, number, number]>, l: number, t: number, r: number, b: number) => {
@@ -1881,9 +2359,179 @@ export function MapView({
       }
       return false
     }
+    const fitsInFrame = (l: number, t: number, r: number, b: number) =>
+      l >= 10 && r <= viewW - 10 && t >= 10 && b <= viewH - 10
 
-    for (let i = 0; i < sorted.length; i++) {
-      const item = sorted[i]
+    for (let i = 0; i < unified.length; i++) {
+      const entry = unified[i]
+      if (entry.kind === 'virtual') {
+        const vItem = entry.item
+        const dom = calloutRefs.current.get(vItem.siteId)
+        if (!dom) continue
+        const root = dom.root
+        const isHovered = vItem.siteId === hovId
+        const isSelected = vItem.siteId === selId
+
+        const pt = map.project([vItem.lon, vItem.lat])
+        const cosLat = Math.max(0.25, Math.cos((vItem.lat * Math.PI) / 180))
+        const dxLon = (100 * cosB) / (111320 * cosLat)
+        const dxLat = (-100 * sinB) / 111320
+        const ptSide = map.project([vItem.lon + dxLon, vItem.lat + dxLat])
+        const pxPerMeter = Math.hypot(ptSide.x - pt.x, ptSide.y - pt.y) / 100
+
+        const liveH = proposedHeightsRef.current.get(vItem.siteId) ?? vItem.targetH
+        const crownRimLift = pitchDeg > 1 ? 12 : (vItem.radius2d + 8)
+        const liftPx = pitchDeg > 1 ? liveH * pxPerMeter * sinPitch + crownRimLift : crownRimLift
+        const tipX = pt.x
+        const tipY = pt.y - liftPx
+
+        if (tipX < 28 || tipX > viewW - 28 || tipY < 58 || tipY > viewH - 54) {
+          root.style.visibility = 'hidden'
+          if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
+          continue
+        }
+
+        const liveVal = proposedValuesRef.current.get(vItem.siteId) ?? vItem.servedPersons
+        const isRolling = proposedMorphIdsRef.current.has(vItem.siteId)
+        const fullValText = formatFullVal(liveVal, false, isRolling)
+        const compactValText = formatCompactVal(liveVal, false, isRolling)
+        const fullW = estimateVirtualPillWidth(vItem.shortName, fullValText, false)
+        const compactW = estimateVirtualPillWidth(vItem.shortName, compactValText, true) + 4
+        const fullH = 26
+        const compactH = 19
+
+        let mode: 'full' | 'compact' = 'full'
+        let stemH = pitchDeg > 1 ? 18 : 12
+        let pillDx = 0
+        let placedBox: [number, number, number, number] | null = null
+
+        if (isHovered) {
+          mode = 'full'
+          stemH = lastStemBySidRef.current.get(vItem.siteId) ?? (pitchDeg > 1 ? 18 : 12)
+          pillDx = lastDxBySidRef.current.get(vItem.siteId) ?? 0
+          const cx = tipX + pillDx
+          placedBox = [cx - fullW / 2 - 4, tipY - stemH - fullH - 3, cx + fullW / 2 + 4, tipY - stemH + 3]
+        } else {
+          const lowStems = pitchDeg > 1 ? [18, 44] : [12, 38]
+          const highStems = pitchDeg > 1 ? [70, 96] : [64, 90]
+          const allStems = [...lowStems, ...highStems]
+          const maxNudge = Math.max(30, Math.min(96, Math.floor(fullW / 2) - 8))
+          const dxCandidates = [...new Set([
+            0,
+            -Math.min(44, maxNudge), Math.min(44, maxNudge),
+            -Math.min(74, maxNudge), Math.min(74, maxNudge),
+            -maxNudge, maxNudge,
+          ])]
+          const stemCrossesPlaced = (s: number) => hitsAny(placed, tipX - 3, tipY - s + 2, tipX + 3, tipY - 2)
+          const tipBuriedInChrome = hitsAny(blockedRects, tipX - 6, tipY - 6, tipX + 6, tipY + 6)
+
+          if (!tipBuriedInChrome) {
+            outerVLow: for (const s of lowStems) {
+              if (stemCrossesPlaced(s)) continue
+              for (const dx of dxCandidates) {
+                const cx = tipX + dx
+                const l = cx - fullW / 2 - 4
+                const r = cx + fullW / 2 + 4
+                const b = tipY - s + 3
+                const t = tipY - s - fullH - 3
+                if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+                  mode = 'full'
+                  stemH = s
+                  pillDx = dx
+                  placedBox = [l, t, r, b]
+                  break outerVLow
+                }
+              }
+            }
+            if (!placedBox) {
+              outerVHigh: for (const s of highStems) {
+                if (stemCrossesPlaced(s)) continue
+                for (const dx of dxCandidates) {
+                  const cx = tipX + dx
+                  const l = cx - fullW / 2 - 4
+                  const r = cx + fullW / 2 + 4
+                  const b = tipY - s + 3
+                  const t = tipY - s - fullH - 3
+                  if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+                    mode = 'full'
+                    stemH = s
+                    pillDx = dx
+                    placedBox = [l, t, r, b]
+                    break outerVHigh
+                  }
+                }
+              }
+            }
+            if (!placedBox) {
+              outerVAny: for (const s of allStems) {
+                for (const dx of dxCandidates) {
+                  const cx = tipX + dx
+                  const l = cx - fullW / 2 - 4
+                  const r = cx + fullW / 2 + 4
+                  const b = tipY - s + 3
+                  const t = tipY - s - fullH - 3
+                  if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+                    mode = 'full'
+                    stemH = s
+                    pillDx = dx
+                    placedBox = [l, t, r, b]
+                    break outerVAny
+                  }
+                }
+              }
+            }
+            if (!placedBox) {
+              const cMaxNudge = Math.max(12, Math.floor(compactW / 2) - 6)
+              const cDx = [...new Set([0, -cMaxNudge, cMaxNudge])]
+              outerVCompact: for (const s of allStems) {
+                for (const dx of cDx) {
+                  const cx = tipX + dx
+                  const l = cx - compactW / 2 - 3
+                  const r = cx + compactW / 2 + 3
+                  const b = tipY - s + 2
+                  const t = tipY - s - compactH - 2
+                  if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+                    mode = 'compact'
+                    stemH = s
+                    pillDx = dx
+                    placedBox = [l, t, r, b]
+                    break outerVCompact
+                  }
+                }
+              }
+            }
+          }
+          if (!placedBox) {
+            root.style.visibility = 'hidden'
+            if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
+            continue
+          }
+        }
+
+        if (placedBox) placed.push(placedBox)
+        if (!isHovered) {
+          lastStemBySidRef.current.set(vItem.siteId, stemH)
+          lastDxBySidRef.current.set(vItem.siteId, pillDx)
+        }
+
+        root.style.visibility = 'visible'
+        if (dom.pillEl) dom.pillEl.style.pointerEvents = 'auto'
+        root.style.transform = `translate3d(${tipX.toFixed(1)}px, ${tipY.toFixed(1)}px, 0) translate(-50%, -100%)`
+        root.style.zIndex = String(isHovered ? 66 : isSelected ? 54 : vItem.facilityType === 'permanent' ? 40 : 37)
+        root.classList.toggle('is-compact', mode === 'compact')
+        root.classList.remove('is-dot')
+        root.classList.toggle('is-rolling', isRolling)
+        root.classList.toggle('is-tall-stem', stemH > 52)
+        if (dom.pillEl) dom.pillEl.style.setProperty('--pill-dx', `${pillDx}px`)
+        if (dom.stemEl) dom.stemEl.style.height = `${stemH}px`
+        if (dom.valEl) {
+          const nextValStr = mode === 'compact' ? compactValText : fullValText
+          if (dom.valEl.textContent !== nextValStr) dom.valEl.textContent = nextValStr
+        }
+        continue
+      }
+
+      const item = entry.item
       const dom = calloutRefs.current.get(item.sid)
       if (!dom) continue
       const root = dom.root
@@ -1928,9 +2576,6 @@ export function MapView({
       const compactW = estimatePillWidth(item.shortName, compactValText, '', true) + 4
       const fullH = isMajor ? 26 : 22
       const compactH = 19
-
-      const fitsInFrame = (l: number, t: number, r: number, b: number) =>
-        l >= 10 && r <= viewW - 10 && t >= 10 && b <= viewH - 10
 
       let mode: 'full' | 'compact' | 'dot' = 'full'
       let stemH = pitchDeg > 1 ? (isHero ? 20 : 11) : (isHero ? 12 : 7)
@@ -2336,6 +2981,385 @@ export function MapView({
     syncCalloutPositions()
   }, [agentOpen, flushShelterGeoJson, hoveredShelterId, is3D, layerPanelOpen, selectedShelterId, styleRevision, syncCalloutPositions])
 
+  // Helper to push live virtual blueprint GeoJSON (3D columns + ripples, or all 4 sources when full=true)
+  const flushProposedGeoJson = useCallback((includeStatic = false) => {
+    const map = mapRef.current
+    if (!map || !mapReady || !styleReadyRef.current) return
+    const vItems = proposedCalloutItemsRef.current
+    if (!vItems.length) return
+    const cur = interactiveRef.current
+
+    if (includeStatic) {
+      const catchSrc = map.getSource('sp-proposed-source-catchment') as GeoJSONSource | undefined
+      if (catchSrc) catchSrc.setData(buildProposedCatchmentGeoJson(vItems, cur.selectedShelterId, cur.hoveredShelterId))
+      const ringSrc = map.getSource('sp-proposed-source-rings') as GeoJSONSource | undefined
+      if (ringSrc) ringSrc.setData(buildProposedRingsGeoJson(vItems, cur.selectedShelterId, cur.hoveredShelterId))
+      const src2d = map.getSource('sp-proposed-source-2d') as GeoJSONSource | undefined
+      if (src2d) src2d.setData(buildProposed2DGeoJson(vItems, cur.selectedShelterId, cur.hoveredShelterId))
+    }
+
+    const src3d = map.getSource('sp-proposed-source-3d') as GeoJSONSource | undefined
+    if (src3d) {
+      src3d.setData(
+        buildProposed3DGeoJson(
+          vItems,
+          proposedHeightsRef.current.size ? proposedHeightsRef.current : undefined,
+          proposedRipplesRef.current.size ? proposedRipplesRef.current : undefined,
+          cur.hoveredShelterId,
+          cur.selectedShelterId,
+        ),
+      )
+    }
+  }, [mapReady])
+
+  // Effect P1: Mount / unmount virtual planned blueprint MapLibre sources & layers cleanly
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady || !styleReadyRef.current) return
+
+    if (!proposedCalloutItems.length) {
+      removeProposedMapLayers(map)
+      return
+    }
+
+    const cur = interactiveRef.current
+    const vis3D = cur.is3D ? 'visible' : 'none'
+    const vis2D = cur.is3D ? 'none' : 'visible'
+    const visCatch = cur.catchmentEnabled ? 'visible' : 'none'
+
+    if (!map.getSource('sp-proposed-source-catchment')) {
+      map.addSource('sp-proposed-source-catchment', {
+        type: 'geojson',
+        data: buildProposedCatchmentGeoJson(proposedCalloutItems, cur.selectedShelterId, cur.hoveredShelterId),
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-catchment-fill',
+        type: 'fill',
+        source: 'sp-proposed-source-catchment',
+        layout: { visibility: visCatch },
+        paint: {
+          'fill-color': ['match', ['get', '__ftype'], 'permanent', '#0284C7', '#D97706'],
+          'fill-opacity': ['case', ['==', ['get', '__is_focus'], true], 0.13, 0.055],
+        },
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-catchment-stroke',
+        type: 'line',
+        source: 'sp-proposed-source-catchment',
+        layout: { visibility: visCatch },
+        paint: {
+          'line-color': ['match', ['get', '__ftype'], 'permanent', '#0284C7', '#D97706'],
+          'line-width': ['case', ['==', ['get', '__is_focus'], true], 2.0, 1.15],
+          'line-opacity': ['case', ['==', ['get', '__is_focus'], true], 0.8, 0.44],
+          'line-dasharray': [4, 3],
+        },
+      })
+    }
+
+    if (!map.getSource('sp-proposed-source-rings')) {
+      map.addSource('sp-proposed-source-rings', {
+        type: 'geojson',
+        data: buildProposedRingsGeoJson(proposedCalloutItems, cur.selectedShelterId, cur.hoveredShelterId),
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-ring-outer',
+        type: 'line',
+        source: 'sp-proposed-source-rings',
+        filter: ['==', ['get', '__kind'], 'ring-outer'],
+        paint: {
+          'line-color': ['match', ['get', '__ftype'], 'permanent', '#38BDF8', '#FBBF24'],
+          'line-width': 1.75,
+          'line-opacity': 0.9,
+          'line-dasharray': [3, 2.5],
+        },
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-ring-inner',
+        type: 'line',
+        source: 'sp-proposed-source-rings',
+        filter: ['==', ['get', '__kind'], 'ring-inner'],
+        paint: {
+          'line-color': ['match', ['get', '__ftype'], 'permanent', '#0284C7', '#D97706'],
+          'line-width': 2.0,
+          'line-opacity': 0.94,
+        },
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-ring-focus',
+        type: 'line',
+        source: 'sp-proposed-source-rings',
+        filter: ['==', ['get', '__kind'], 'ring-focus'],
+        paint: {
+          'line-color': ['get', '__color'],
+          'line-width': 2.4,
+          'line-opacity': 0.95,
+        },
+      })
+    }
+
+    if (!map.getSource('sp-proposed-source-2d')) {
+      map.addSource('sp-proposed-source-2d', {
+        type: 'geojson',
+        data: buildProposed2DGeoJson(proposedCalloutItems, cur.selectedShelterId, cur.hoveredShelterId),
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-2d-halo',
+        type: 'circle',
+        source: 'sp-proposed-source-2d',
+        layout: { visibility: vis2D },
+        paint: {
+          'circle-radius': ['get', '__halo_r'],
+          'circle-color': ['match', ['get', '__ftype'], 'permanent', 'rgba(2, 132, 199, 0.12)', 'rgba(217, 119, 6, 0.13)'],
+          'circle-stroke-color': ['match', ['get', '__ftype'], 'permanent', '#38BDF8', '#FBBF24'],
+          'circle-stroke-width': ['case', ['==', ['get', '__is_focus'], true], 2.2, 1.4],
+          'circle-stroke-opacity': 0.88,
+        },
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-2d-circle',
+        type: 'circle',
+        source: 'sp-proposed-source-2d',
+        layout: { visibility: vis2D },
+        paint: {
+          'circle-radius': ['get', '__r'],
+          'circle-color': ['match', ['get', '__ftype'], 'permanent', 'rgba(2, 132, 199, 0.36)', 'rgba(217, 119, 6, 0.36)'],
+          'circle-stroke-color': ['match', ['get', '__ftype'], 'permanent', '#0284C7', '#D97706'],
+          'circle-stroke-width': 2.3,
+          'circle-opacity': 0.95,
+        },
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-2d-core',
+        type: 'circle',
+        source: 'sp-proposed-source-2d',
+        layout: { visibility: vis2D },
+        paint: {
+          'circle-radius': 3.2,
+          'circle-color': ['match', ['get', '__ftype'], 'permanent', '#38BDF8', '#FBBF24'],
+          'circle-stroke-color': '#FFFFFF',
+          'circle-stroke-width': 1.2,
+        },
+      })
+    }
+
+    if (!map.getSource('sp-proposed-source-3d')) {
+      map.addSource('sp-proposed-source-3d', {
+        type: 'geojson',
+        data: buildProposed3DGeoJson(
+          proposedCalloutItems,
+          proposedHeightsRef.current.size ? proposedHeightsRef.current : undefined,
+          proposedRipplesRef.current.size ? proposedRipplesRef.current : undefined,
+          cur.hoveredShelterId,
+          cur.selectedShelterId,
+        ),
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-3d-ripple',
+        type: 'fill-extrusion',
+        source: 'sp-proposed-source-3d',
+        filter: ['==', ['get', '__part'], 'ripple'],
+        layout: { visibility: vis3D },
+        paint: {
+          'fill-extrusion-height': ['get', '__h'],
+          'fill-extrusion-base': ['get', '__base'],
+          'fill-extrusion-color': ['get', '__color'],
+          'fill-extrusion-opacity': 0.72,
+          'fill-extrusion-vertical-gradient': false,
+        },
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-3d-plinth',
+        type: 'fill-extrusion',
+        source: 'sp-proposed-source-3d',
+        filter: ['==', ['get', '__part'], 'plinth'],
+        layout: { visibility: vis3D },
+        paint: {
+          'fill-extrusion-height': ['get', '__h'],
+          'fill-extrusion-base': ['get', '__base'],
+          'fill-extrusion-color': ['get', '__color'],
+          'fill-extrusion-opacity': 0.88,
+          'fill-extrusion-vertical-gradient': false,
+        },
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-3d-body',
+        type: 'fill-extrusion',
+        source: 'sp-proposed-source-3d',
+        filter: ['==', ['get', '__part'], 'body'],
+        layout: { visibility: vis3D },
+        paint: {
+          'fill-extrusion-height': ['get', '__h'],
+          'fill-extrusion-base': ['get', '__base'],
+          'fill-extrusion-color': ['get', '__color'],
+          'fill-extrusion-opacity': 0.48,
+          'fill-extrusion-vertical-gradient': true,
+        },
+      })
+      map.addLayer({
+        id: 'sp-proposed-layer-3d-cap',
+        type: 'fill-extrusion',
+        source: 'sp-proposed-source-3d',
+        filter: ['==', ['get', '__part'], 'cap'],
+        layout: { visibility: vis3D },
+        paint: {
+          'fill-extrusion-height': ['get', '__h'],
+          'fill-extrusion-base': ['get', '__base'],
+          'fill-extrusion-color': ['get', '__color'],
+          'fill-extrusion-opacity': 0.95,
+          'fill-extrusion-vertical-gradient': true,
+        },
+      })
+    }
+
+    orderProposedLayers(map)
+    flushProposedGeoJson(true)
+    syncCalloutPositions()
+  }, [flushProposedGeoJson, mapReady, proposedCalloutItems, styleRevision, syncCalloutPositions])
+
+  // Effect P2: Smooth 1,050ms 0m -> targetH rising animation + cyan/amber blueprint radar ripples + rolling served_persons
+  useEffect(() => {
+    window.cancelAnimationFrame(proposedRafRef.current)
+
+    if (!proposedCalloutItems.length) {
+      proposedHeightsRef.current.clear()
+      proposedValuesRef.current.clear()
+      proposedRipplesRef.current.clear()
+      proposedMorphIdsRef.current.clear()
+      lastProposedSigRef.current = ''
+      // Clear selection if it pointed at a virtual site that is no longer active
+      const curSel = useWorkspace.getState().selectedShelterId
+      if (curSel && !shelterById.has(curSel)) {
+        setSelectedShelterId(null)
+      }
+      syncCalloutPositions()
+      return
+    }
+
+    if (!mapReady) return
+    if (lastProposedSigRef.current === proposedSig) {
+      flushProposedGeoJson(true)
+      syncCalloutPositions()
+      return
+    }
+    lastProposedSigRef.current = proposedSig
+
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    if (reducedMotion) {
+      proposedHeightsRef.current.clear()
+      proposedValuesRef.current.clear()
+      proposedRipplesRef.current.clear()
+      proposedMorphIdsRef.current.clear()
+      for (const item of proposedCalloutItems) {
+        proposedHeightsRef.current.set(item.siteId, item.targetH)
+        proposedValuesRef.current.set(item.siteId, item.servedPersons)
+      }
+      flushProposedGeoJson(true)
+      syncCalloutPositions()
+      return
+    }
+
+    const startHeights = new Map<string, number>()
+    const startValues = new Map<string, number>()
+    const nextIds = new Set<string>()
+    for (const item of proposedCalloutItems) {
+      nextIds.add(item.siteId)
+      const prevH = proposedHeightsRef.current.get(item.siteId)
+      const prevV = proposedValuesRef.current.get(item.siteId)
+      startHeights.set(item.siteId, prevH !== undefined ? prevH : 0)
+      startValues.set(item.siteId, prevV !== undefined ? prevV : 0)
+      if (prevH === undefined) proposedHeightsRef.current.set(item.siteId, 0)
+      if (prevV === undefined) proposedValuesRef.current.set(item.siteId, 0)
+    }
+
+    // Prune stale IDs from previous runs
+    for (const oldId of [...proposedHeightsRef.current.keys()]) {
+      if (!nextIds.has(oldId)) {
+        proposedHeightsRef.current.delete(oldId)
+        proposedValuesRef.current.delete(oldId)
+        proposedRipplesRef.current.delete(oldId)
+      }
+    }
+
+    proposedMorphIdsRef.current = nextIds
+    if (calloutLayerRef.current) calloutLayerRef.current.dataset.proposedMorphing = 'true'
+    const startTs = performance.now()
+    let lastGeoPush = 0
+
+    const step = (ts: number) => {
+      const elapsed = ts - startTs
+      const globalU = Math.min(1, elapsed / MORPH_DURATION_MS)
+      proposedRipplesRef.current.clear()
+
+      for (const item of proposedCalloutItems) {
+        // Gentle architectural wave cascade (permanent hubs rise first, temporary beacons trail by <=120ms)
+        const staggerMs = item.facilityType === 'permanent'
+          ? Math.min(45, item.overviewRank * 6)
+          : Math.min(120, 40 + item.overviewRank * 4)
+        const localU = Math.min(1, Math.max(0, (elapsed - staggerMs) / Math.max(400, MORPH_DURATION_MS - staggerMs)))
+        const ease = 1 - Math.pow(1 - localU, 3.2)
+        const sH = startHeights.get(item.siteId) ?? 0
+        const sV = startValues.get(item.siteId) ?? 0
+        proposedHeightsRef.current.set(item.siteId, sH + (item.targetH - sH) * ease)
+        proposedValuesRef.current.set(item.siteId, Math.round(sV + (item.servedPersons - sV) * ease))
+        if (localU > 0.01 && localU < 0.99) {
+          proposedRipplesRef.current.set(item.siteId, { progress: ease, ftype: item.facilityType })
+        }
+      }
+
+      if (globalU >= 1 || ts - lastGeoPush >= 32) {
+        lastGeoPush = ts
+        flushProposedGeoJson(false)
+      }
+      syncCalloutPositions()
+
+      if (globalU < 1) {
+        proposedRafRef.current = window.requestAnimationFrame(step)
+      } else {
+        for (const item of proposedCalloutItems) {
+          proposedHeightsRef.current.set(item.siteId, item.targetH)
+          proposedValuesRef.current.set(item.siteId, item.servedPersons)
+        }
+        proposedRipplesRef.current.clear()
+        proposedMorphIdsRef.current.clear()
+        if (calloutLayerRef.current) calloutLayerRef.current.dataset.proposedMorphing = 'false'
+        flushProposedGeoJson(true)
+        syncCalloutPositions()
+      }
+    }
+
+    flushProposedGeoJson(true)
+    proposedRafRef.current = window.requestAnimationFrame(step)
+    return () => {
+      window.cancelAnimationFrame(proposedRafRef.current)
+    }
+  }, [flushProposedGeoJson, mapReady, proposedCalloutItems, proposedSig, setSelectedShelterId, shelterById, syncCalloutPositions])
+
+  // Effect P3: Instant visibility + selection/hover sync for virtual blueprint layers (3D <-> 2D & catchment toggle)
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !mapReady || !styleReadyRef.current || !proposedCalloutItems.length) return
+    const vis3D = is3D ? 'visible' : 'none'
+    const vis2D = is3D ? 'none' : 'visible'
+    const visCatch = catchmentEnabled ? 'visible' : 'none'
+
+    for (const lid of ['sp-proposed-layer-catchment-fill', 'sp-proposed-layer-catchment-stroke']) {
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, 'visibility', visCatch)
+    }
+    for (const lid of ['sp-proposed-layer-2d-halo', 'sp-proposed-layer-2d-circle', 'sp-proposed-layer-2d-core']) {
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, 'visibility', vis2D)
+    }
+    for (const lid of [
+      'sp-proposed-layer-3d-ripple',
+      'sp-proposed-layer-3d-plinth',
+      'sp-proposed-layer-3d-body',
+      'sp-proposed-layer-3d-cap',
+    ]) {
+      if (map.getLayer(lid)) map.setLayoutProperty(lid, 'visibility', vis3D)
+    }
+    flushProposedGeoJson(true)
+    syncCalloutPositions()
+  }, [catchmentEnabled, flushProposedGeoJson, hoveredShelterId, is3D, mapReady, proposedCalloutItems.length, selectedShelterId, styleRevision, syncCalloutPositions])
+
   // Effect C: Live 60fps heatmap & 3D terrain opacity adjustment
   useEffect(() => {
     const map = mapRef.current
@@ -2414,7 +3438,16 @@ export function MapView({
   const gapsOn = activeLayers.some((id) => id.startsWith('access_gaps_'))
   const roadsOn = effectiveLayers.includes('road_edges')
 
-  const activeOverlayCount = [showPop3D, heatmapOn, popGridOn, coverageOn, gapsOn, roadsOn, boundaryOn].filter(Boolean).length
+  const activeOverlayCount = [
+    showPop3D,
+    heatmapOn,
+    popGridOn,
+    coverageOn,
+    gapsOn,
+    roadsOn,
+    boundaryOn,
+    proposedCounts.total > 0 && catchmentEnabled,
+  ].filter(Boolean).length
 
   const zoom = (delta: number) => mapRef.current?.easeTo({ zoom: mapRef.current.getZoom() + delta, duration: 200 })
   const resetBearing = () => mapRef.current?.easeTo({
@@ -2424,6 +3457,7 @@ export function MapView({
   })
 
   const selectedShelter = selectedShelterId ? shelterById.get(selectedShelterId) : null
+  const selectedProposed = selectedShelterId && !selectedShelter ? (proposedById.get(selectedShelterId) ?? null) : null
   const selectedResult = selectedShelterId ? resultByShelterId.get(selectedShelterId) : undefined
   const isStressed = selectedShelter ? stressedSet.has(selectedShelter.shelter_id) : false
   const isExpanded = selectedShelter ? expandedSet.has(selectedShelter.shelter_id) : false
@@ -2495,11 +3529,12 @@ export function MapView({
       <div className="map-canvas" ref={container} />
 
       {/* Floating visionOS micro-callouts anchored above every 3D shelter crown (0-lag DOM-ref projection) */}
-      {mapReady && calloutItems.length > 0 && (
+      {mapReady && (calloutItems.length > 0 || proposedCalloutItems.length > 0) && (
         <div
           ref={calloutLayerRef}
           className={`mp-callouts-layer ${is3D ? 'is-3d' : 'is-2d'}`}
           data-morphing="false"
+          data-proposed-morphing="false"
           aria-label="避难场所实时标注"
         >
           {calloutItems.map((item) => {
@@ -2554,6 +3589,57 @@ export function MapView({
                   <span className="mp-co-name">{item.shortName}</span>
                   <span className="mp-co-val num">{initialVal}</span>
                   <span className="mp-co-delta num" aria-hidden="true" />
+                </span>
+                <span className="mp-co-stem" aria-hidden="true" />
+              </button>
+            )
+          })}
+          {proposedCalloutItems.map((vItem) => {
+            const isPerm = vItem.facilityType === 'permanent'
+            const tone = isPerm ? 'vperm' : 'vtemp'
+            const isSel = vItem.siteId === selectedShelterId
+            const isHov = vItem.siteId === hoveredShelterId
+            const initialVal = formatFullVal(
+              proposedValuesRef.current.get(vItem.siteId) ?? vItem.servedPersons,
+              false,
+              false,
+            )
+            const badgeLabel = isPerm ? '拟建永久' : '拟建临时'
+            return (
+              <button
+                key={vItem.siteId}
+                type="button"
+                data-proposed-id={vItem.siteId}
+                data-facility-type={vItem.facilityType}
+                className={`mp-callout is-major is-virtual tone-${tone} ${isSel ? 'is-selected' : ''} ${isHov ? 'is-hovered' : ''}`}
+                title={`${vItem.name}（虚拟规划点位 · 尚未建设）· 点击查看选址参数`}
+                aria-label={`${badgeLabel} ${vItem.name} ${initialVal}`}
+                style={{ visibility: 'hidden' }}
+                ref={(el) => {
+                  if (el) {
+                    calloutRefs.current.set(vItem.siteId, {
+                      root: el,
+                      pillEl: el.querySelector('.mp-co-pill'),
+                      valEl: el.querySelector('.mp-co-val'),
+                      deltaEl: null,
+                      stemEl: el.querySelector('.mp-co-stem'),
+                    })
+                  } else {
+                    calloutRefs.current.delete(vItem.siteId)
+                  }
+                }}
+                onMouseEnter={() => setPillHoveredId(vItem.siteId)}
+                onMouseLeave={() => setPillHoveredId((prev) => (prev === vItem.siteId ? null : prev))}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setSelectedShelterId(vItem.siteId)
+                }}
+              >
+                <span className="mp-co-pill">
+                  <i className="mp-co-dot" aria-hidden="true" />
+                  <span className={`mp-co-vbadge is-${vItem.facilityType}`}>{badgeLabel}</span>
+                  <span className="mp-co-name">{vItem.shortName}</span>
+                  <span className="mp-co-val num">{initialVal}</span>
                 </span>
                 <span className="mp-co-stem" aria-hidden="true" />
               </button>
@@ -2674,9 +3760,85 @@ export function MapView({
         </aside>
       )}
 
+      {/* Floating visionOS Blueprint Detail Card for clickable planned virtual shelters */}
+      {selectedProposed && (() => {
+        const isPerm = selectedProposed.facility_type === 'permanent'
+        const vTone = isPerm ? 'vperm' : 'vtemp'
+        const utilPct = Math.round(Math.max(0, selectedProposed.utilization) * 100)
+        return (
+          <aside className={`mp-shelter-card is-virtual tone-${vTone}`} role="dialog" aria-label="虚拟规划点位详情">
+            <div className="mp-sc-topline">
+              <span className={`mp-sc-badge tone-${vTone}`}>
+                <i className={`mp-vdot is-${vTone}`} aria-hidden="true" />
+                虚拟规划点位 · 尚未建设
+              </span>
+              <button
+                type="button"
+                className="mp-icon-close"
+                onClick={() => setSelectedShelterId(null)}
+                aria-label="关闭虚拟规划卡片"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="mp-sc-header">
+              <strong>{selectedProposed.name}</strong>
+              <div className="mp-vc-type-row">
+                <span className={`mp-vc-type-pill is-${selectedProposed.facility_type}`}>
+                  {isPerm ? '拟建永久固定避难所' : '拟建临时应急避难所'}
+                </span>
+                {selectedProposed.nearest_community && (
+                  <span className="mp-vc-community">{selectedProposed.nearest_community}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="mp-vc-grid">
+              <div className="mp-vc-cell">
+                <span>规划容量</span>
+                <b><span className="num">{Math.round(selectedProposed.capacity_persons).toLocaleString('zh-CN')}</span> <small>人</small></b>
+              </div>
+              <div className="mp-vc-cell is-right">
+                <span>预计承接</span>
+                <b><span className="num">{Math.round(selectedProposed.served_persons).toLocaleString('zh-CN')}</span> <small>人</small></b>
+              </div>
+              <div className="mp-vc-cell">
+                <span>设施利用率</span>
+                <b><span className="num">{utilPct}%</span></b>
+              </div>
+              <div className="mp-vc-cell is-right">
+                <span>建设成本</span>
+                <b><span className="num">{selectedProposed.cost_units}</span> <small>单位</small></b>
+              </div>
+            </div>
+
+            <div className="mp-sc-track" aria-hidden="true">
+              <div
+                className={`mp-sc-fill tone-${vTone}`}
+                style={{ width: `${Math.min(100, Math.max(4, utilPct))}%` }}
+              />
+            </div>
+
+            <div className="mp-vc-meta-row">
+              <span>覆盖半径 <b className="num">{Math.round(selectedProposed.catchment_radius_m)} m</b></span>
+              <span>惠及 <b className="num">{selectedProposed.covered_nodes}</b> 个 100m 网格</span>
+            </div>
+
+            <div className={`mp-vc-rationale is-${selectedProposed.facility_type}`}>
+              <span>消除片区步行盲区 · 虚拟蓝图态</span>
+            </div>
+          </aside>
+        )
+      })()}
+
       {/* Floating glass Layer Control Popover (offset to clear left PlanPanel & bottom switcher) */}
       {layerPanelOpen && (
-        <div className={`mp-layer-panel ${selectedShelter ? 'has-card-above' : ''}`} role="dialog" aria-label="图层与地形">
+        <div
+          className={`mp-layer-panel ${selectedProposed ? 'has-vcard-above' : selectedShelter ? 'has-card-above' : ''}`}
+          role="dialog"
+          aria-label="图层与地形"
+        >
           <div className="mp-lp-head">
             <strong>图层与地形</strong>
             <button
@@ -2815,6 +3977,25 @@ export function MapView({
                     </span>
                   </button>
                 )}
+
+                {proposedCounts.total > 0 && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={catchmentEnabled}
+                    className={`mp-layer-item ${catchmentEnabled ? 'is-on' : ''}`}
+                    onClick={() => setCatchmentEnabled((v) => !v)}
+                  >
+                    <span className="mp-swatch is-catchment" aria-hidden="true" />
+                    <span className="mp-layer-copy">
+                      <strong>规划覆盖半径圈</strong>
+                      <small>拟建点位步行服务覆盖网</small>
+                    </span>
+                    <span className={`mp-ios-switch ${catchmentEnabled ? 'is-on' : ''}`} aria-hidden="true">
+                      <i />
+                    </span>
+                  </button>
+                )}
               </div>
             )}
 
@@ -2890,7 +4071,25 @@ export function MapView({
       {/* Bottom-left single-line floating glass legend + 3D & Layer pills */}
       <div className="map-bottom-left mp-bottom-left">
         <div className="mp-legend-strip">
-          {resultRows.length === 0 ? (
+          {proposedCounts.total > 0 ? (
+            <div className="mp-legend-summary" aria-label="选址新建规划图例">
+              <span className="mp-lg-item">
+                <i className="mp-dot is-unsolved" />
+                <span>现状已建 <b className="num">{shelters.length}</b></span>
+              </span>
+              <span className={`mp-lg-item ${proposedCounts.permanent > 0 ? 'is-vperm-txt' : 'is-zero'}`}>
+                <i className="mp-vdot is-vperm" aria-hidden="true" />
+                <span>拟建永久 <b className="num">{proposedCounts.permanent}</b></span>
+              </span>
+              <span className={`mp-lg-item ${proposedCounts.temporary > 0 ? 'is-vtemp-txt' : 'is-zero'}`}>
+                <i className="mp-vdot is-vtemp" aria-hidden="true" />
+                <span>拟建临时 <b className="num">{proposedCounts.temporary}</b></span>
+              </span>
+              <span className="mp-walk-caption">
+                · <b className="num">{walkMin}</b> 分钟
+              </span>
+            </div>
+          ) : resultRows.length === 0 ? (
             <div className="mp-legend-summary" aria-label="避难场所概览">
               <span className="mp-lg-item">
                 <i className="mp-dot is-unsolved" />
