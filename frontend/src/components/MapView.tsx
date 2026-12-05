@@ -168,15 +168,23 @@ function compactProposedName(rawName: string, community?: string | null): string
     .replace(/^石岐街道?/, '')
     .replace(/^东区街道?/, '')
     .replace(/^中山市?/, '')
+    .replace(/片区$/, '')
     .trim()
   if (!base && community) {
     base = community
       .replace(/^中山市?(?:石岐|东区)街道?/, '')
       .replace(/^(?:石岐|东区)街道?/, '')
+      .replace(/片区$/, '')
       .trim()
   }
-  if (base.endsWith('社区') && base.length > 3) {
-    base = base.slice(0, -2)
+  if (base.includes('华侨中学初中部')) base = '华侨初中'
+  else if (base.includes('华侨中学高中部')) base = '华侨高中'
+  else if (base.includes('孙中山纪念堂')) base = '纪念堂'
+
+  if (base.endsWith('社区') && base.length > 3) base = base.slice(0, -2)
+  if (base.length > 4 && /(?:小学|中学|学校|公园|广场|中心)$/.test(base)) {
+    const stem = base.slice(0, -2)
+    if (stem.length >= 2) base = stem
   }
   if (!base) base = '规划点'
   const maxBase = idx ? 4 : 5
@@ -186,7 +194,7 @@ function compactProposedName(rawName: string, community?: string | null): string
 
 function proposedColumnRadius(facilityType: 'permanent' | 'temporary', util: number): number {
   const u = Number.isFinite(util) ? Math.min(1, Math.max(0, util)) : 0.8
-  return facilityType === 'permanent' ? Math.round(44 + u * 3) : Math.round(33 + u * 3)
+  return facilityType === 'permanent' ? Math.round(45 + u * 3) : Math.round(35 + u * 3)
 }
 
 function proposedTargetHeight(facilityType: 'permanent' | 'temporary', util: number, served: number): number {
@@ -195,7 +203,7 @@ function proposedTargetHeight(facilityType: 'permanent' | 'temporary', util: num
     ? Math.min(1, Math.max(0, served / 5000))
     : Math.min(1, Math.max(0, served / 1800))
   const mix = u * 0.55 + sNorm * 0.45
-  return facilityType === 'permanent' ? Math.round(470 + mix * 60) : Math.round(355 + mix * 55)
+  return facilityType === 'permanent' ? Math.round(475 + mix * 55) : Math.round(365 + mix * 45)
 }
 
 function estimateVirtualPillWidth(shortName: string, valText: string, compact: boolean): number {
@@ -867,35 +875,48 @@ function buildProposed3DGeoJson(
       })
     }
 
-    // Double concentric luminous blueprint ground rings at column base
+    // Double concentric luminous blueprint ground rings + crisp white contrast rim at column base
     features.push({
       type: 'Feature',
       properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 11, __color: ringBright },
-      geometry: makeRingPolygon(item.lon, item.lat, rm + 30, rm + 39, 24),
+      geometry: makeRingPolygon(item.lon, item.lat, rm + 30, rm + 40, 24),
     })
     features.push({
       type: 'Feature',
-      properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 15, __color: shaftColor },
-      geometry: makeRingPolygon(item.lon, item.lat, rm + 12, rm + 20, 24),
+      properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 13, __color: '#FFFFFF' },
+      geometry: makeRingPolygon(item.lon, item.lat, rm + 20, rm + 29, 24),
+    })
+    features.push({
+      type: 'Feature',
+      properties: { site_id: item.siteId, __part: 'plinth', __base: 0, __h: 17, __color: shaftColor },
+      geometry: makeRingPolygon(item.lon, item.lat, rm + 10, rm + 20, 24),
     })
 
     if (rawH < 8) continue
 
     const h = Math.max(26, Math.round(rawH + (isHovered ? 24 : 0)))
-    const shaftTop = Math.max(14, Math.round(h * 0.87))
-    // Levitating air gap (h*0.87 -> h*0.90) makes virtual holographic columns read unmistakably as planned blueprints
-    const capBase = Math.max(shaftTop + (h >= 80 ? 5 : 2), Math.round(h * 0.9))
-    const capTop = Math.max(capBase + 10, h)
-    const jewelBase = Math.max(capBase, capTop - 7)
+    const shaftTop = Math.max(14, Math.round(h * 0.86))
+    // Levitating air gap (h*0.86 -> h*0.90) + luminous white-rimmed floating crown cap so both cyan & amber virtual beacons pop cleanly off urban terrain
+    const capBase = Math.max(shaftTop + (h >= 80 ? 6 : 2), Math.round(h * 0.9))
+    const capRimTop = Math.min(h - 6, capBase + 10)
+    const capTop = Math.max(capRimTop + 10, h)
+    const jewelBase = Math.max(capRimTop, capTop - 8)
 
     features.push({
       type: 'Feature',
       properties: { site_id: item.siteId, __part: 'body', __base: 6, __h: shaftTop, __color: shaftColor },
       geometry: makeCirclePolygon(item.lon, item.lat, rm, 24),
     })
+    if (h >= 80) {
+      features.push({
+        type: 'Feature',
+        properties: { site_id: item.siteId, __part: 'cap', __base: capBase, __h: capRimTop, __color: '#FFFFFF' },
+        geometry: makeCirclePolygon(item.lon, item.lat, rm + 5, 24),
+      })
+    }
     features.push({
       type: 'Feature',
-      properties: { site_id: item.siteId, __part: 'cap', __base: capBase, __h: capTop, __color: capColor },
+      properties: { site_id: item.siteId, __part: 'cap', __base: h >= 80 ? capRimTop : capBase, __h: capTop, __color: capColor },
       geometry: makeCirclePolygon(item.lon, item.lat, rm + 2, 24),
     })
     features.push({
@@ -3360,7 +3381,7 @@ export function MapView({
     syncCalloutPositions()
   }, [catchmentEnabled, flushProposedGeoJson, hoveredShelterId, is3D, mapReady, proposedCalloutItems.length, selectedShelterId, styleRevision, syncCalloutPositions])
 
-  // Effect C: Live 60fps heatmap & 3D terrain opacity adjustment
+  // Effect C: Live 60fps heatmap & 3D terrain opacity adjustment (calm terrain gently when holographic blueprint columns are active)
   useEffect(() => {
     const map = mapRef.current
     if (!map || !mapReady || !styleReadyRef.current) return
@@ -3370,9 +3391,11 @@ export function MapView({
     }
     const pop3dId = 'sp-layer-sp-source-population_3d-extrusion'
     if (map.getLayer(pop3dId)) {
-      map.setPaintProperty(pop3dId, 'fill-extrusion-opacity', Math.min(0.85, Math.max(0.24, heatmapOpacity * 1.6)))
+      const basePopOpacity = Math.min(0.85, Math.max(0.24, heatmapOpacity * 1.6))
+      const nextPopOpacity = proposedCounts.total > 0 ? Math.min(0.44, basePopOpacity * 0.62) : basePopOpacity
+      map.setPaintProperty(pop3dId, 'fill-extrusion-opacity', nextPopOpacity)
     }
-  }, [effectiveHeatOpacity, heatmapOpacity, mapReady, styleRevision])
+  }, [effectiveHeatOpacity, heatmapOpacity, mapReady, proposedCounts.total, styleRevision])
 
   // Effect D: Subtle breathing halo for damaged (stressed) shelters only when present
   useEffect(() => {
@@ -3801,7 +3824,7 @@ export function MapView({
               </div>
               <div className="mp-vc-cell is-right">
                 <span>预计承接</span>
-                <b><span className="num">{Math.round(selectedProposed.served_persons).toLocaleString('zh-CN')}</span> <small>人</small></b>
+                <b className={`tone-${vTone}`}><span className="num">{Math.round(selectedProposed.served_persons).toLocaleString('zh-CN')}</span> <small>人</small></b>
               </div>
               <div className="mp-vc-cell">
                 <span>设施利用率</span>
