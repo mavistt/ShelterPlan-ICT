@@ -15,11 +15,12 @@ import {
   DiagnosticVisualDashboard,
   ExpansionLeapChart,
   GreenfieldPlanDashboard,
+  mergeSheltersWithProposed,
   RegionalBaselineDashboard,
   ShelterSystemStructureChart,
   StrategyMechanismChart,
 } from './ResultsCharts'
-import { ResultsPage } from './ResultsPage'
+import { BriefingStageSwitch, ResultsPage, type SwitchThumbRect } from './ResultsPage'
 
 type CapturedChartProps = {
   option: Record<string, unknown>
@@ -953,18 +954,29 @@ describe('ResultsCharts visualization suite', () => {
     expect(screen.getByRole('tab', { name: '现状评估' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('tab', { name: '选址新建' })).toHaveAttribute('aria-selected', 'false')
 
+    // Round 11: BriefingStageSwitch renders persistent gliding .rp-briefing-thumb & pre-warms all available stage layers while keeping 现状评估 isolated to built shelters
+    const switchEl = screen.getByRole('tablist', { name: '切换规划阶段简报' })
+    expect(switchEl.querySelector('.rp-briefing-thumb')).not.toBeNull()
     await waitFor(() => expect(requestedLayerUrls.some((u) => u.includes('res-assess'))).toBe(true))
-    expect(requestedLayerUrls.some((u) => u.includes('res-gf'))).toBe(false)
+    await waitFor(() => expect(requestedLayerUrls.some((u) => u.includes('res-gf'))).toBe(true))
+    expect(screen.getByText(/全区 8 处场所负荷状态/)).toBeInTheDocument()
 
-    // Switch to 选址新建 via switcher -> fetches res-gf layers & renders GreenfieldPlanDashboard without 虚拟未建
+    // Switch to 选址新建 via switcher -> directional transition mounts outgoing/incoming and settles cleanly
     fireEvent.click(screen.getByRole('tab', { name: '选址新建' }))
     expect(await screen.findByText('全域选址新建规划')).toBeInTheDocument()
     expect(screen.queryByText(/虚拟未建/)).not.toBeInTheDocument()
-    await waitFor(() => expect(requestedLayerUrls.some((u) => u.includes('res-gf'))).toBe(true))
+    const gridEl = document.querySelector('.rp-stage-transition-grid')
+    expect(gridEl).toHaveAttribute('data-transitioning', 'true')
+    expect(gridEl?.querySelector('.rp-stage-pane.is-outgoing.dir-forward')).not.toBeNull()
+    expect(gridEl?.querySelector('.rp-stage-pane.is-incoming.dir-forward')).not.toBeNull()
+    await waitFor(() => expect(gridEl).toHaveAttribute('data-transitioning', 'false'), { timeout: 1000 })
+    expect(gridEl?.querySelector('.rp-stage-pane.is-outgoing')).toBeNull()
 
-    // Switch back to 现状评估 and click 撤回本阶段 -> removes t-assess, keeps t-gf, reverts smoothly to 选址新建
+    // Switch back to 现状评估 (backward direction) and click 撤回本阶段 -> removes t-assess, keeps t-gf, reverts smoothly to 选址新建
     fireEvent.click(screen.getByRole('tab', { name: '现状评估' }))
     expect(screen.getByRole('heading', { name: '现状评估' })).toBeInTheDocument()
+    expect(gridEl?.querySelector('.rp-stage-pane.is-incoming.dir-backward')).not.toBeNull()
+    await waitFor(() => expect(gridEl).toHaveAttribute('data-transitioning', 'false'), { timeout: 1000 })
     fireEvent.click(screen.getByRole('button', { name: /撤回本阶段/ }))
 
     expect(await screen.findByText('全域选址新建规划')).toBeInTheDocument()
@@ -976,5 +988,125 @@ describe('ResultsCharts visualization suite', () => {
     expect(await screen.findByRole('heading', { name: /石岐街道\s*应急避难空间基线/ })).toBeInTheDocument()
     await waitFor(() => expect(rollbackPayloads).toHaveLength(2))
     expect(rollbackPayloads[1].keep_turn_ids).toEqual([])
+  })
+
+  it('resolves virtual GF_PERM_*/GF_TEMP_* labels to Chinese with real capacities (never / 0 人) across DiagnosticVisualDashboard and ShelterSystemStructureChart', () => {
+    expect(compactLabel('杨仙逸小学片区·拟建永久所02')).toBe('杨仙逸·永02')
+    expect(compactLabel('民权路片区·拟建临时所05')).toBe('民权路·临05')
+    expect(compactLabel('拟建永久避难所02')).toBe('拟建永02')
+    expect(compactLabel('拟建临时避难所05')).toBe('拟建临05')
+    expect(compactLabel('GF_PERM_02')).toBe('拟建永02')
+    expect(compactLabel('GF_TEMP_05')).toBe('拟建临05')
+
+    const layers: ResultLayer[] = [
+      {
+        layer_id: 'shelter_utilization_damaged',
+        variant: 'damaged',
+        kind: 'table',
+        rows: [
+          { shelter_id: 'GF_PERM_02', load_persons: 4907, utilization: 0.9814 },
+          { shelter_id: 'GF_TEMP_05', load_persons: 1620, utilization: 0.9 },
+          { shelter_id: 'zs_hub_1', load_persons: 0, utilization: 0, capacity_persons: 0, status: 'disabled' },
+        ],
+      },
+      {
+        layer_id: 'proposed_shelters',
+        variant: 'auto',
+        kind: 'sites',
+        sites: [
+          {
+            site_id: 'GF_PERM_02',
+            name: '杨仙逸小学片区·拟建永久所02',
+            facility_type: 'permanent',
+            lon: 113.3845,
+            lat: 22.5261,
+            capacity_persons: 5000,
+            served_persons: 4907,
+            utilization: 0.9814,
+            cost_units: 5,
+            covered_nodes: 210,
+            catchment_radius_m: 726,
+            nearest_community: '杨仙逸小学片区',
+          },
+        ],
+      },
+    ]
+
+    const merged = mergeSheltersWithProposed(sampleShelters.slice(0, 2), layers)
+    const permRec = merged.find((s) => s.shelter_id === 'GF_PERM_02')
+    const tempRec = merged.find((s) => s.shelter_id === 'GF_TEMP_05')
+    expect(permRec).toMatchObject({ name: '杨仙逸小学片区·拟建永久所02', capacity: 5000, lon: 113.3845, lat: 22.5261 })
+    expect(tempRec).toMatchObject({ name: '拟建临时避难所05', capacity: 1800 })
+
+    const onLocateShelter = vi.fn()
+    const stressTurn: TurnEnvelope = {
+      turn_id: 't-stress-gf',
+      session_id: 's-1',
+      status: 'SUCCEEDED',
+      task_type: 'stress_test',
+      result_id: 'res-stress-gf',
+      metrics: {
+        served_demand: 6527,
+        total_demand: 120343,
+        coverage_ratio: 0.0542,
+        weighted_walk_time_min: 8.4,
+      },
+    }
+
+    render(
+      <DiagnosticVisualDashboard
+        turn={stressTurn}
+        isStress
+        shelters={sampleShelters.slice(0, 2)}
+        layers={layers}
+        conditionsLabel="15 分钟步行 · 20% 需求"
+        onOpenEvidence={vi.fn()}
+        onLocateShelter={onLocateShelter}
+      />,
+    )
+
+    // Chart index 1 is the horizontal top-loaded bar chart
+    const barOption = capturedCharts[1].option as {
+      yAxis: { data: string[] }
+      tooltip: { formatter: (params: Array<{ dataIndex: number }>) => string }
+    }
+    expect(barOption.yAxis.data).toEqual(['拟建临05', '杨仙逸·永02'])
+    expect(JSON.stringify(barOption.yAxis.data)).not.toMatch(/GF_PERM|GF_TEMP/i)
+
+    const permTip = barOption.tooltip.formatter([{ dataIndex: 1 }])
+    const tempTip = barOption.tooltip.formatter([{ dataIndex: 0 }])
+    expect(permTip).toContain('杨仙逸小学片区·拟建永久所02')
+    expect(permTip).toContain('4,907')
+    expect(permTip).toContain('/ 5,000 人')
+    expect(permTip).not.toContain('/ 0 人')
+    expect(tempTip).toContain('拟建临时避难所05')
+    expect(tempTip).toContain('1,620')
+    expect(tempTip).toContain('/ 1,800 人')
+    expect(tempTip).not.toContain('/ 0 人')
+
+    // Click top-loaded bar (mock clicks dataIndex 0 -> GF_TEMP_05 has NaN lon/lat, so safely ignored; GF_PERM_02 has real coords)
+    capturedCharts[1].onEvents?.click?.({ dataIndex: 0 })
+    expect(onLocateShelter).not.toHaveBeenCalled()
+    capturedCharts[1].onEvents?.click?.({ dataIndex: 1 })
+    expect(onLocateShelter).toHaveBeenCalledWith(expect.objectContaining({
+      shelter_id: 'GF_PERM_02',
+      lon: 113.3845,
+      lat: 22.5261,
+    }))
+
+    // Verify BriefingStageSwitch standalone mounts .rp-briefing-thumb and invokes onSelect
+    const thumbRef = { current: null as SwitchThumbRect | null }
+    const onSelect = vi.fn()
+    const { container } = render(
+      <BriefingStageSwitch
+        availableStages={['assess', 'damage', 'recover', 'greenfield']}
+        activeStage="damage"
+        onSelect={onSelect}
+        lastThumbRef={thumbRef}
+      />,
+    )
+    expect(container.querySelector('.rp-briefing-thumb')).not.toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: '选址新建' }))
+    expect(onSelect).toHaveBeenCalledWith('greenfield')
   })
 })

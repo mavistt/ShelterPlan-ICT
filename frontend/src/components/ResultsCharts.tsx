@@ -172,9 +172,171 @@ function splitPopulationDisplay(n: number): { value: string; unit: string } {
   return { value: intFmt.format(Math.round(n)), unit: '人' }
 }
 
+export function resolveVirtualShelterFallback(
+  id: string,
+): { name: string; capacity: number; facilityType: 'permanent' | 'temporary' } | null {
+  const perm = id.match(/^GF_PERM_(\d+)$/i)
+  if (perm) return { name: `拟建永久避难所${perm[1]}`, capacity: 5000, facilityType: 'permanent' }
+  const temp = id.match(/^GF_TEMP_(\d+)$/i)
+  if (temp) return { name: `拟建临时避难所${temp[1]}`, capacity: 1800, facilityType: 'temporary' }
+  return null
+}
+
+export function extractProposedSitesFromLayers(layers: ResultLayer[] | undefined): ProposedShelterSite[] {
+  if (!layers?.length) return []
+  const layer = layers.find((l) => l.layer_id === 'proposed_shelters')
+  if (!layer) return []
+  const raw = Array.isArray(layer.sites) && layer.sites.length > 0
+    ? layer.sites
+    : Array.isArray(layer.rows)
+      ? (layer.rows as unknown[])
+      : []
+  return raw.filter((item): item is ProposedShelterSite => Boolean(
+    item
+    && typeof item === 'object'
+    && typeof (item as ProposedShelterSite).site_id === 'string'
+    && typeof (item as ProposedShelterSite).lon === 'number'
+    && typeof (item as ProposedShelterSite).lat === 'number',
+  ))
+}
+
+export function mergeSheltersWithProposed(
+  shelters: ShelterRecord[],
+  layers?: ResultLayer[],
+  fallbackSites?: ProposedShelterSite[],
+  extraReferencedIds?: string[],
+): ShelterRecord[] {
+  const map = new Map<string, ShelterRecord>()
+  for (const s of shelters) {
+    map.set(s.shelter_id, s)
+  }
+
+  const rowIds = new Set<string>(extraReferencedIds ?? [])
+  const rowCapById = new Map<string, number>()
+  let hasUtilRows = false
+  if (layers?.length) {
+    for (const layer of layers) {
+      if (layer.layer_id === 'proposed_shelters') continue
+      for (const row of layer.rows ?? []) {
+        if (!row?.shelter_id) continue
+        hasUtilRows = true
+        rowIds.add(row.shelter_id)
+        const c = num(row.capacity_persons)
+        if (c !== null && c > 0 && !rowCapById.has(row.shelter_id)) {
+          rowCapById.set(row.shelter_id, Math.round(c))
+        }
+      }
+    }
+  }
+
+  const upsertProposedSite = (site: ProposedShelterSite) => {
+    const existing = map.get(site.site_id)
+    const fb = resolveVirtualShelterFallback(site.site_id)
+    const isPerm = site.facility_type === 'permanent' || fb?.facilityType === 'permanent'
+    const fallbackCap = fb?.capacity ?? (isPerm ? 5000 : 1800)
+    const cap = Number.isFinite(site.capacity_persons) && site.capacity_persons > 0
+      ? Math.round(site.capacity_persons)
+      : (rowCapById.get(site.site_id) ?? fallbackCap)
+    const rawName = (site.name ?? '').trim()
+    const displayName = rawName && !/^(?:GF_PERM|GF_TEMP|zs)_/i.test(rawName)
+      ? rawName
+      : (fb?.name ?? (isPerm ? '拟建永久避难所' : '拟建临时避难所'))
+    const shouldReplace = !existing
+      || existing.capacity <= 0
+      || /^(?:GF_PERM|GF_TEMP|zs)_/i.test(existing.name)
+    if (!shouldReplace) return
+    map.set(site.site_id, {
+      shelter_id: site.site_id,
+      name: displayName,
+      address: site.nearest_community ? `${site.nearest_community}（拟建点位）` : '拟建避难所规划点位',
+      community: site.nearest_community ?? '拟建规划点位',
+      capacity: cap,
+      area_sqm: null,
+      phone: null,
+      capacity_level: isPerm ? 'high' : 'medium',
+      lon: site.lon,
+      lat: site.lat,
+    })
+  }
+
+  // 1. Always merge proposed_shelters carried directly on the active layers
+  for (const site of extractProposedSitesFromLayers(layers)) {
+    upsertProposedSite(site)
+  }
+
+  // 2. Merge fallback proposed sites (e.g. from greenfieldTurn) only when referenced by this stage's rows (or when no rows exist)
+  if (fallbackSites?.length) {
+    for (const site of fallbackSites) {
+      if (!hasUtilRows || rowIds.has(site.site_id)) {
+        upsertProposedSite(site)
+      }
+    }
+  }
+
+  // 3. Regex fallback for any remaining unmatched GF_PERM_xx / GF_TEMP_xx IDs
+  for (const id of rowIds) {
+    if (map.has(id)) continue
+    const fb = resolveVirtualShelterFallback(id)
+    if (!fb) continue
+    map.set(id, {
+      shelter_id: id,
+      name: fb.name,
+      address: '拟建避难所规划点位',
+      community: '拟建规划点位',
+      capacity: rowCapById.get(id) ?? fb.capacity,
+      area_sqm: null,
+      phone: null,
+      capacity_level: fb.facilityType === 'permanent' ? 'high' : 'medium',
+      lon: Number.NaN,
+      lat: Number.NaN,
+    })
+  }
+
+  return Array.from(map.values())
+}
+
 export function compactLabel(name: string, maxLen = 7): string {
   const raw = (name ?? '').trim()
   if (!raw || /^zs_[a-z0-9]+$/i.test(raw)) return '避难场所'
+  const permId = raw.match(/^GF_PERM_(\d+)$/i)
+  if (permId) return `拟建永${permId[1]}`
+  const tempId = raw.match(/^GF_TEMP_(\d+)$/i)
+  if (tempId) return `拟建临${tempId[1]}`
+  const permStandalone = raw.match(/^拟建永久(?:固定)?(?:应急)?避[难护](?:场所|所|中心)?(\d+)$/)
+  if (permStandalone) return `拟建永${permStandalone[1]}`
+  const tempStandalone = raw.match(/^拟建临时(?:应急)?避[难护](?:场所|所|中心)?(\d+)$/)
+  if (tempStandalone) return `拟建临${tempStandalone[1]}`
+  if (/拟建(?:永久|临时)/.test(raw)) {
+    let vClean = raw
+      .replace(/^广东省/, '')
+      .replace(/^中山市/, '')
+      .replace(/^石岐街道|^石岐区|^东区街道|^东区|^小榄镇/, '')
+      .replace(/孙中山纪念堂(?:前广场)?/, '纪念堂')
+      .replace(/华侨中学初中部/, '华侨初中')
+      .replace(/华侨中学高中部/, '华侨高中')
+      .replace(/(?:社区|片区|周边)[·・\-]拟建永久(?:避难)?(?:场所|所|中心)?/, '·永')
+      .replace(/(?:社区|片区|周边)[·・\-]拟建临时(?:避难)?(?:场所|所|中心)?/, '·临')
+      .replace(/[·・\-]拟建永久(?:避难)?(?:场所|所|中心)?/, '·永')
+      .replace(/[·・\-]拟建临时(?:避难)?(?:场所|所|中心)?/, '·临')
+      .replace(/拟建永久(?:固定)?(?:应急)?避[难护](?:场所|所|中心)?/, '拟建永')
+      .replace(/拟建临时(?:应急)?避[难护](?:场所|所|中心)?/, '拟建临')
+      .replace(/(?:社区|片区|周边)(?=·)/, '')
+      .replace(/^中山石岐/, '')
+      .trim()
+    if (vClean.length > maxLen) {
+      vClean = vClean.replace(/(?:小学|中学|学校)(?=·[永临])/, '')
+    }
+    if (vClean.length > maxLen) {
+      const suf = vClean.match(/(·[永临]\d+)$/)
+      if (suf) {
+        const keep = maxLen - suf[1].length
+        if (keep >= 1) return `${vClean.slice(0, keep)}${suf[1]}`
+        return suf[1].slice(1)
+      }
+      return `${vClean.slice(0, maxLen - 1)}…`
+    }
+    return vClean || raw
+  }
   const cleaned = raw
     .replace(/^广东省/, '')
     .replace(/^中山市/, '')
@@ -1077,9 +1239,14 @@ export function DiagnosticVisualDashboard({
   const walk = num(turn.metrics?.weighted_walk_time_min)
   const unserved = total !== null ? Math.max(0, total - served) : 0
 
+  const mergedShelters = useMemo(
+    () => mergeSheltersWithProposed(shelters, layers),
+    [layers, shelters],
+  )
+
   const shelterById = useMemo(
-    () => new Map(shelters.map((s) => [s.shelter_id, s])),
-    [shelters],
+    () => new Map(mergedShelters.map((s) => [s.shelter_id, s])),
+    [mergedShelters],
   )
 
   const utilRows = useMemo(
@@ -1108,21 +1275,25 @@ export function DiagnosticVisualDashboard({
     const items: LoadedRow[] = []
 
     const allIds = new Set<string>([
-      ...shelters.map((s) => s.shelter_id),
+      ...mergedShelters.map((s) => s.shelter_id),
       ...utilRows.map((r) => r.shelter_id),
     ])
 
     for (const id of allIds) {
       const s = shelterById.get(id)
+      const fb = !s ? resolveVirtualShelterFallback(id) : null
       const r = rowById.get(id)
       const rowCap = num(r?.capacity_persons)
-      const cap = rowCap !== null ? rowCap : (s?.capacity ?? 0)
+      const fallbackCap = s?.capacity ?? fb?.capacity ?? 0
       const load = num(r?.load_persons) ?? 0
       const rawUtil = num(r?.utilization)
       const statusStr = typeof r?.status === 'string' ? r.status.toLowerCase() : ''
       const isDisabled = statusStr === 'disabled'
         || statusStr === 'damaged'
-        || (rowCap !== null && rowCap <= 0 && (s?.capacity ?? 0) > 0)
+        || (rowCap !== null && rowCap <= 0 && fallbackCap > 0 && load <= 0)
+      const cap = isDisabled
+        ? 0
+        : (rowCap !== null && rowCap > 0 ? rowCap : fallbackCap)
 
       let bucket: Exclude<UtilBucket, 'expanded'>
       let utilPct = 0
@@ -1151,7 +1322,7 @@ export function DiagnosticVisualDashboard({
         items.push({
           id,
           shelter: s,
-          name: s?.name ?? id,
+          name: s?.name ?? fb?.name ?? id,
           load: Math.round(load),
           capacity: Math.round(cap),
           utilPct,
@@ -1174,7 +1345,7 @@ export function DiagnosticVisualDashboard({
       disabled,
       topLoaded,
     }
-  }, [shelterById, shelters, utilRows])
+  }, [mergedShelters, shelterById, utilRows])
 
   const coveragePct = coverage !== null ? (coverage <= 1 ? coverage * 100 : coverage) : 0
   const gaugeOption = useMemo(() => {
@@ -1270,7 +1441,7 @@ export function DiagnosticVisualDashboard({
       },
       yAxis: {
         type: 'category',
-        data: topLoadedRev.map((i) => compactLabel(i.name, 7)),
+        data: topLoadedRev.map((i) => compactLabel(i.name, 8)),
         axisTick: { show: false },
         axisLine: { lineStyle: { color: HAIRLINE } },
         axisLabel: { color: INK_2, fontSize: 11.5, fontWeight: 600, fontFamily: UI_FONT },
@@ -1308,7 +1479,9 @@ export function DiagnosticVisualDashboard({
       if (!onLocateShelter) return
       const idx = typeof params.dataIndex === 'number' ? params.dataIndex : -1
       const target = topLoadedRev[idx]?.shelter
-      if (target) onLocateShelter(target)
+      if (target && Number.isFinite(target.lon) && Number.isFinite(target.lat)) {
+        onLocateShelter(target)
+      }
     },
     [onLocateShelter, topLoadedRev],
   )
@@ -1942,9 +2115,13 @@ export function ShelterSystemStructureChart({
 }: ShelterSystemStructureChartProps) {
   const damagedSet = useMemo(() => new Set(damagedIds), [damagedIds])
   const expandedSet = useMemo(() => new Set(expandedIds), [expandedIds])
+  const mergedShelters = useMemo(
+    () => mergeSheltersWithProposed(shelters, layers, undefined, [...damagedIds, ...expandedIds]),
+    [damagedIds, expandedIds, layers, shelters],
+  )
   const shelterById = useMemo(
-    () => new Map(shelters.map((s) => [s.shelter_id, s])),
-    [shelters],
+    () => new Map(mergedShelters.map((s) => [s.shelter_id, s])),
+    [mergedShelters],
   )
 
   const keptVal = Math.max(0, Math.round(Math.min(damagedServed, recoveredServed)))
@@ -1974,7 +2151,7 @@ export function ShelterSystemStructureChart({
   const statusCounts = useMemo(() => {
     const rowById = new Map(recoveredRows.map((r) => [r.shelter_id, r]))
     const allIds = new Set<string>([
-      ...shelters.map((s) => s.shelter_id),
+      ...mergedShelters.map((s) => s.shelter_id),
       ...recoveredRows.map((r) => r.shelter_id),
       ...damagedIds,
       ...expandedIds,
@@ -1989,10 +2166,13 @@ export function ShelterSystemStructureChart({
     for (const id of allIds) {
       const r = rowById.get(id)
       const s = shelterById.get(id)
+      const fb = !s ? resolveVirtualShelterFallback(id) : null
       const rowCap = num(r?.capacity_persons)
+      const fallbackCap = s?.capacity ?? fb?.capacity ?? 0
+      const load = num(r?.load_persons) ?? 0
       const isDisabled = damagedSet.has(id)
         || (typeof r?.status === 'string' && /disabled|damaged/i.test(r.status))
-        || (rowCap !== null && rowCap <= 0 && (s?.capacity ?? 0) > 0)
+        || (rowCap !== null && rowCap <= 0 && fallbackCap > 0 && load <= 0)
 
       if (isDisabled) {
         disabled += 1
@@ -2006,8 +2186,7 @@ export function ShelterSystemStructureChart({
         spare += 1
         continue
       }
-      const cap = rowCap ?? (s?.capacity ?? 0)
-      const load = num(r.load_persons) ?? 0
+      const cap = rowCap !== null && rowCap > 0 ? rowCap : fallbackCap
       const rawUtil = num(r.utilization)
       const utilPct = rawUtil !== null ? rawUtil * 100 : cap > 0 ? (load / cap) * 100 : 0
       if (utilPct >= 99.5) full += 1
@@ -2024,7 +2203,7 @@ export function ShelterSystemStructureChart({
       spare,
       disabled,
     }
-  }, [damagedIds, damagedSet, expandedIds, expandedSet, recoveredRows, shelterById, shelters])
+  }, [damagedIds, damagedSet, expandedIds, expandedSet, mergedShelters, recoveredRows, shelterById])
 
   // Real multi-site impact & absorption breakdown from baseline / damaged / recovered utilization layers
   const impactAnalysis = useMemo<{ isSiteLevel: boolean; rows: SiteImpactRow[] }>(() => {
@@ -2042,7 +2221,7 @@ export function ShelterSystemStructureChart({
         const bLoad = num(baseMap.get(id)?.load_persons) ?? 0
         const dLoad = num(dmgMap.get(id)?.load_persons) ?? 0
         const lost = Math.max(0, Math.round(bLoad - dLoad))
-        const fullName = shelterById.get(id)?.name ?? id
+        const fullName = shelterById.get(id)?.name ?? resolveVirtualShelterFallback(id)?.name ?? id
         if (lost > 0) {
           lossRows.push({
             id,
@@ -2065,7 +2244,7 @@ export function ShelterSystemStructureChart({
         const rLoad = num(recMap.get(id)?.load_persons) ?? 0
         const deltaGain = Math.round(rLoad - dLoad)
         if (deltaGain <= 0) continue
-        const fullName = shelterById.get(id)?.name ?? id
+        const fullName = shelterById.get(id)?.name ?? resolveVirtualShelterFallback(id)?.name ?? id
         gainRows.push({
           id,
           fullName,

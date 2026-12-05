@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react'
+import { useQueries } from '@tanstack/react-query'
 import ReactECharts from 'echarts-for-react'
 import { ArrowLeft, ArrowUpRight, Box, Clock, ShieldCheck, Undo2 } from 'lucide-react'
 import { api } from '../api/client'
@@ -33,8 +42,11 @@ import {
 import {
   DiagnosticVisualDashboard,
   ExpansionLeapChart,
+  extractProposedSitesFromLayers,
   GreenfieldPlanDashboard,
+  mergeSheltersWithProposed,
   RegionalBaselineDashboard,
+  resolveVirtualShelterFallback,
   ShelterSystemStructureChart,
   StrategyMechanismChart,
   type ExpansionLeapItem,
@@ -66,7 +78,47 @@ const ratioFmt = new Intl.NumberFormat('zh-CN', {
 })
 
 function compactShelterLabel(name: string, maxLen = 6): string {
-  const trimmed = name
+  const raw = (name ?? '').trim()
+  if (!raw || /^zs_[a-z0-9]+$/i.test(raw)) return '避难场所'
+  const permId = raw.match(/^GF_PERM_(\d+)$/i)
+  if (permId) return `拟建永${permId[1]}`
+  const tempId = raw.match(/^GF_TEMP_(\d+)$/i)
+  if (tempId) return `拟建临${tempId[1]}`
+  const permStandalone = raw.match(/^拟建永久(?:固定)?(?:应急)?避[难护](?:场所|所|中心)?(\d+)$/)
+  if (permStandalone) return `拟建永${permStandalone[1]}`
+  const tempStandalone = raw.match(/^拟建临时(?:应急)?避[难护](?:场所|所|中心)?(\d+)$/)
+  if (tempStandalone) return `拟建临${tempStandalone[1]}`
+  if (/拟建(?:永久|临时)/.test(raw)) {
+    let vClean = raw
+      .replace(/^广东省/, '')
+      .replace(/^中山市/, '')
+      .replace(/^石岐街道|^石岐区|^东区街道|^东区|^小榄镇/, '')
+      .replace(/孙中山纪念堂(?:前广场)?/, '纪念堂')
+      .replace(/华侨中学初中部/, '华侨初中')
+      .replace(/华侨中学高中部/, '华侨高中')
+      .replace(/(?:社区|片区|周边)[·・\-]拟建永久(?:避难)?(?:场所|所|中心)?/, '·永')
+      .replace(/(?:社区|片区|周边)[·・\-]拟建临时(?:避难)?(?:场所|所|中心)?/, '·临')
+      .replace(/[·・\-]拟建永久(?:避难)?(?:场所|所|中心)?/, '·永')
+      .replace(/[·・\-]拟建临时(?:避难)?(?:场所|所|中心)?/, '·临')
+      .replace(/拟建永久(?:固定)?(?:应急)?避[难护](?:场所|所|中心)?/, '拟建永')
+      .replace(/拟建临时(?:应急)?避[难护](?:场所|所|中心)?/, '拟建临')
+      .replace(/(?:社区|片区|周边)(?=·)/, '')
+      .trim()
+    if (vClean.length > maxLen) {
+      vClean = vClean.replace(/(?:小学|中学|学校)(?=·[永临])/, '')
+    }
+    if (vClean.length > maxLen) {
+      const suf = vClean.match(/(·[永临]\d+)$/)
+      if (suf) {
+        const keep = maxLen - suf[1].length
+        if (keep >= 1) return `${vClean.slice(0, keep)}${suf[1]}`
+        return suf[1].slice(1)
+      }
+      return `${vClean.slice(0, maxLen - 1)}…`
+    }
+    return vClean || raw
+  }
+  const trimmed = raw
     .replace(/^广东省/, '')
     .replace(/^中山市/, '')
     .replace(/^石岐街道|^石岐区|^东区街道|^东区|^小榄镇/, '')
@@ -77,7 +129,7 @@ function compactShelterLabel(name: string, maxLen = 6): string {
     .replace(/^石岐实验小学$/, '石岐实验')
     .replace(/^石岐(第一城小学|张溪郑二小学|厚兴郑伟权学校|中心小学)/, '$1')
     .trim()
-  const base = trimmed || name
+  const base = trimmed || raw
   return base.length > maxLen ? `${base.slice(0, maxLen - 1)}…` : base
 }
 
@@ -273,7 +325,7 @@ function extractShelterShifts(
     const rec = num(recMap.get(id)?.load_persons) ?? 0
     const absDelta = Math.abs(rec - dmg)
     if (absDelta < 1 && !selectedOrder.has(id)) continue
-    const fullName = shelterById.get(id)?.name ?? id
+    const fullName = shelterById.get(id)?.name ?? resolveVirtualShelterFallback(id)?.name ?? id
     items.push({
       id,
       fullName,
@@ -288,7 +340,7 @@ function extractShelterShifts(
   const top = items
     .sort((a, b) => (a.selRank - b.selRank) || (b.absDelta - a.absDelta))
     .slice(0, 5)
-  const labelLimit = top.length >= 4 ? 5 : 6
+  const labelLimit = top.length >= 4 ? 6 : 7
   return top.map(({ id, fullName, damagedLoad, recoveredLoad }) => ({
     id,
     fullName,
@@ -674,21 +726,27 @@ function build25DFallbackOption(
 function ThreeDPrismCard({
   shifts,
   stages,
+  skipWebGL = false,
 }: {
   shifts: ShelterShiftItem[]
   stages: [number, number, number]
+  skipWebGL?: boolean
 }) {
-  const [glReady, setGlReady] = useState<boolean | null>(null)
+  const [glReady, setGlReady] = useState<boolean | null>(skipWebGL ? false : null)
   const stageRef = useRef<HTMLDivElement | null>(null)
   const chartInstRef = useRef<{ resize: () => void; getZr?: () => { refresh?: () => void } } | null>(null)
 
   useEffect(() => {
+    if (skipWebGL) {
+      setGlReady(false)
+      return
+    }
     let active = true
     void ensureEChartsGL().then((ok) => {
       if (active) setGlReady(ok)
     })
     return () => { active = false }
-  }, [])
+  }, [skipWebGL])
 
   useEffect(() => {
     if (glReady === null) return
@@ -816,6 +874,7 @@ function RecoveryResults({
   headerExtra,
   compactPillsLevel = 0,
   onRollbackStage,
+  isOutgoingSnapshot = false,
 }: {
   turn: TurnEnvelope
   shelters: ShelterRecord[]
@@ -825,12 +884,24 @@ function RecoveryResults({
   headerExtra?: ReactNode
   compactPillsLevel?: 0 | 1 | 2
   onRollbackStage?: () => void
+  isOutgoingSnapshot?: boolean
 }) {
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
   const setPage = useWorkspace((s) => s.setPage)
   const flyTo = useWorkspace((s) => s.flyTo)
 
-  const shelterById = useMemo(() => new Map(shelters.map((s) => [s.shelter_id, s])), [shelters])
+  const mergedShelters = useMemo(
+    () => mergeSheltersWithProposed(shelters, layers),
+    [layers, shelters],
+  )
+  const shelterById = useMemo(
+    () => new Map(mergedShelters.map((s) => [s.shelter_id, s])),
+    [mergedShelters],
+  )
+  const resolveShelterName = useCallback(
+    (id: string) => shelterById.get(id)?.name ?? resolveVirtualShelterFallback(id)?.name ?? id,
+    [shelterById],
+  )
   const comp = turn.composite?.comparison ?? {}
   const compRec = comp as Record<string, unknown>
   const recoveredRec = (comp.recovered ?? {}) as Record<string, unknown>
@@ -922,8 +993,8 @@ function RecoveryResults({
   }, [checks, layers, promptParsed.damagedIds, recoveryPlan?.damagedIds])
 
   const damagedNames = useMemo(
-    () => damagedIds.map((id) => shelterById.get(id)?.name ?? id),
-    [damagedIds, shelterById],
+    () => damagedIds.map((id) => resolveShelterName(id)),
+    [damagedIds, resolveShelterName],
   )
   const damagedPillText = useMemo(() => {
     if (!damagedNames.length) return ''
@@ -981,18 +1052,18 @@ function RecoveryResults({
   const mipSelectedNames = useMemo(
     () => rawSelectedOptionIds.map((optId) => {
       const sid = backendMipByOptionId.get(optId)?.shelter_id ?? stripOptionPrefix(optId)
-      return shelterById.get(sid)?.name ?? sid
+      return resolveShelterName(sid)
     }),
-    [backendMipByOptionId, rawSelectedOptionIds, shelterById],
+    [backendMipByOptionId, rawSelectedOptionIds, resolveShelterName],
   )
   const greedySelectedNames = useMemo(
     () => (backendGreedyOptions.length > 0
-      ? backendGreedyOptions.map((o) => shelterById.get(o.shelter_id)?.name ?? o.shelter_id)
+      ? backendGreedyOptions.map((o) => resolveShelterName(o.shelter_id))
       : rawGreedyOptionIds.map((optId) => {
           const sid = stripOptionPrefix(optId)
-          return shelterById.get(sid)?.name ?? sid
+          return resolveShelterName(sid)
         })),
-    [backendGreedyOptions, rawGreedyOptionIds, shelterById],
+    [backendGreedyOptions, rawGreedyOptionIds, resolveShelterName],
   )
 
   const mipOptionCosts = useMemo<StrategyOptionCost[] | undefined>(() => {
@@ -1008,14 +1079,14 @@ function RecoveryResults({
       const tierLabel = cand?.tierLabel ?? parseOptionTier(optId)
       items.push({
         optionId: optId,
-        name: shelterById.get(sid)?.name ?? sid,
+        name: resolveShelterName(sid),
         cost,
         gain: gainVal,
         tierLabel,
       })
     }
     return items
-  }, [backendMipByOptionId, rawSelectedOptionIds, resolveCandidateForOption, shelterById])
+  }, [backendMipByOptionId, rawSelectedOptionIds, resolveCandidateForOption, resolveShelterName])
 
   const greedyOptionCosts = useMemo<StrategyOptionCost[] | undefined>(() => {
     if (backendGreedyOptions.length > 0) {
@@ -1024,7 +1095,7 @@ function RecoveryResults({
         const tierLabel = cand?.tierLabel ?? parseOptionTier(o.option_id)
         return {
           optionId: o.option_id,
-          name: shelterById.get(o.shelter_id)?.name ?? o.shelter_id,
+          name: resolveShelterName(o.shelter_id),
           cost: o.cost_units,
           gain: Math.round(o.delta_capacity_persons),
           tierLabel,
@@ -1039,14 +1110,14 @@ function RecoveryResults({
       if (!cand) return undefined
       items.push({
         optionId: optId,
-        name: shelterById.get(sid)?.name ?? sid,
+        name: resolveShelterName(sid),
         cost: cand.cost,
         gain: cand.capacity,
         tierLabel: cand.tierLabel ?? parseOptionTier(optId),
       })
     }
     return items
-  }, [backendGreedyOptions, rawGreedyOptionIds, resolveCandidateForOption, shelterById])
+  }, [backendGreedyOptions, rawGreedyOptionIds, resolveCandidateForOption, resolveShelterName])
 
   const greedyCost = useMemo(() => {
     const direct = num(greedy?.cost_units)
@@ -1079,8 +1150,8 @@ function RecoveryResults({
       return {
         optionId: optId,
         id: sid,
-        name: shelter?.name ?? sid,
-        baseCap: shelter?.capacity ?? 0,
+        name: resolveShelterName(sid),
+        baseCap: shelter?.capacity ?? resolveVirtualShelterFallback(sid)?.capacity ?? 0,
         addedCap: bOpt ? Math.round(bOpt.delta_capacity_persons) : (cand?.capacity ?? 0),
         cost: bOpt?.cost_units ?? (cand?.cost ?? 0),
         tier,
@@ -1089,7 +1160,7 @@ function RecoveryResults({
         shelter,
       }
     }),
-    [backendMipByOptionId, rawSelectedOptionIds, resolveCandidateForOption, shelterById],
+    [backendMipByOptionId, rawSelectedOptionIds, resolveCandidateForOption, resolveShelterName, shelterById],
   )
 
   const unselectedExpansionItems = useMemo<ExpansionLeapItem[]>(() => {
@@ -1111,8 +1182,8 @@ function RecoveryResults({
         return {
           optionId: c.optionId,
           id: c.shelterId,
-          name: shelter?.name ?? c.shelterId,
-          baseCap: shelter?.capacity ?? 0,
+          name: resolveShelterName(c.shelterId),
+          baseCap: shelter?.capacity ?? resolveVirtualShelterFallback(c.shelterId)?.capacity ?? 0,
           addedCap: c.capacity,
           cost: c.cost,
           tier: c.tier,
@@ -1121,7 +1192,7 @@ function RecoveryResults({
           shelter,
         }
       })
-  }, [effectiveCandidates, rawSelectedOptionIds, selectedExpansionItems, selectedShelterIds, shelterById])
+  }, [effectiveCandidates, rawSelectedOptionIds, resolveShelterName, selectedExpansionItems, selectedShelterIds, shelterById])
 
   // Honest 0-origin axis scale for 灾前 -> 受灾后 -> 恢复后
   const rawMax = Math.max(baseline, damaged, recovered, 1)
@@ -1146,9 +1217,13 @@ function RecoveryResults({
 
   const jumpToShelter = useCallback((id: string) => {
     const s = shelterById.get(id)
-    if (!s) return
+    if (!s || !Number.isFinite(s.lon) || !Number.isFinite(s.lat) || (s.lon === 0 && s.lat === 0)) return
     setPage('plan')
-    flyTo(s.lon, s.lat, s.shelter_id, 14.5)
+    if (/^GF_(?:PERM|TEMP)_/i.test(id)) {
+      flyTo(s.lon, s.lat, s.shelter_id, 14.8, { pitch: 52, bearing: -18, duration: 950 })
+    } else {
+      flyTo(s.lon, s.lat, s.shelter_id, 14.5)
+    }
   }, [flyTo, setPage, shelterById])
 
   return (
@@ -1351,7 +1426,7 @@ function RecoveryResults({
           </div>
         </section>
 
-        <ThreeDPrismCard shifts={shiftItems} stages={stages} />
+        <ThreeDPrismCard shifts={shiftItems} stages={stages} skipWebGL={isOutgoingSnapshot} />
       </div>
 
       {/* Row 2: 3-Column Multi-Chart Executive Showcase (1.02fr 1.28fr 1.02fr) */}
@@ -1377,7 +1452,7 @@ function RecoveryResults({
           recoveredServed={recovered}
           recoveryRatio={recoveryRatio}
           layers={layers}
-          shelters={shelters}
+          shelters={mergedShelters}
           damagedIds={damagedIds}
           expandedIds={selectedShelterIds}
           onLocateShelter={jumpToShelter}
@@ -1410,24 +1485,6 @@ function MinimalRegionFallback({ onGoPlan }: { onGoPlan: () => void }) {
   )
 }
 
-function extractProposedSitesFromLayers(layers: ResultLayer[] | undefined): ProposedShelterSite[] {
-  if (!layers?.length) return []
-  const layer = layers.find((l) => l.layer_id === 'proposed_shelters')
-  if (!layer) return []
-  const raw = Array.isArray(layer.sites) && layer.sites.length > 0
-    ? layer.sites
-    : Array.isArray(layer.rows)
-      ? (layer.rows as unknown[])
-      : []
-  return raw.filter((item): item is ProposedShelterSite => Boolean(
-    item
-    && typeof item === 'object'
-    && typeof (item as ProposedShelterSite).site_id === 'string'
-    && typeof (item as ProposedShelterSite).lon === 'number'
-    && typeof (item as ProposedShelterSite).lat === 'number',
-  ))
-}
-
 const STAGE_ORDER: readonly PlanningStage[] = ['assess', 'damage', 'recover', 'greenfield'] as const
 
 const STAGE_META: Record<PlanningStage, { label: string; toneClass: string }> = {
@@ -1440,6 +1497,158 @@ const STAGE_META: Record<PlanningStage, { label: string; toneClass: string }> = 
 type StageEntry = {
   turn: TurnEnvelope
   idx: number
+}
+
+export type SwitchThumbRect = {
+  left: number
+  width: number
+  toneClass: string
+}
+
+export function BriefingStageSwitch({
+  availableStages,
+  activeStage,
+  onSelect,
+  lastThumbRef,
+  isStatic = false,
+}: {
+  availableStages: PlanningStage[]
+  activeStage: PlanningStage
+  onSelect: (stage: PlanningStage) => void
+  lastThumbRef: MutableRefObject<SwitchThumbRect | null>
+  isStatic?: boolean
+}) {
+  const listRef = useRef<HTMLDivElement | null>(null)
+  const thumbRef = useRef<HTMLSpanElement | null>(null)
+  const btnRefs = useRef<Partial<Record<PlanningStage, HTMLButtonElement | null>>>({})
+  const stagesKey = availableStages.join('|')
+
+  useLayoutEffect(() => {
+    if (isStatic) return
+    const listEl = listRef.current
+    const thumbEl = thumbRef.current
+    const activeBtn = btnRefs.current[activeStage]
+    if (!listEl || !thumbEl || !activeBtn) return
+
+    const measure = () => ({
+      left: activeBtn.offsetLeft,
+      width: activeBtn.offsetWidth,
+    })
+
+    const target = measure()
+    if (target.width <= 0) return
+
+    const reducedMotion = typeof window !== 'undefined'
+      && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+
+    const prev = lastThumbRef.current
+    const shouldAnimate = !reducedMotion
+      && prev !== null
+      && (Math.abs(prev.left - target.left) > 0.5 || Math.abs(prev.width - target.width) > 0.5)
+
+    listEl.classList.add('has-thumb')
+    thumbEl.style.opacity = '1'
+
+    let raf1 = 0
+    let raf2 = 0
+
+    if (shouldAnimate && prev) {
+      thumbEl.style.transition = 'none'
+      thumbEl.style.transform = `translate3d(${prev.left}px, 0, 0)`
+      thumbEl.style.width = `${prev.width}px`
+      void thumbEl.offsetWidth
+      raf1 = window.requestAnimationFrame(() => {
+        thumbEl.style.transition = ''
+        thumbEl.style.transform = `translate3d(${target.left}px, 0, 0)`
+        thumbEl.style.width = `${target.width}px`
+      })
+    } else {
+      thumbEl.style.transition = 'none'
+      thumbEl.style.transform = `translate3d(${target.left}px, 0, 0)`
+      thumbEl.style.width = `${target.width}px`
+      raf1 = window.requestAnimationFrame(() => {
+        thumbEl.style.transition = ''
+      })
+    }
+
+    lastThumbRef.current = {
+      left: target.left,
+      width: target.width,
+      toneClass: STAGE_META[activeStage].toneClass,
+    }
+
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          const next = measure()
+          if (next.width <= 0) return
+          thumbEl.style.transition = 'none'
+          thumbEl.style.transform = `translate3d(${next.left}px, 0, 0)`
+          thumbEl.style.width = `${next.width}px`
+          lastThumbRef.current = {
+            left: next.left,
+            width: next.width,
+            toneClass: STAGE_META[activeStage].toneClass,
+          }
+          if (raf2) window.cancelAnimationFrame(raf2)
+          raf2 = window.requestAnimationFrame(() => {
+            thumbEl.style.transition = ''
+          })
+        })
+      : null
+    ro?.observe(listEl)
+
+    return () => {
+      if (raf1) window.cancelAnimationFrame(raf1)
+      if (raf2) window.cancelAnimationFrame(raf2)
+      ro?.disconnect()
+    }
+  }, [activeStage, isStatic, lastThumbRef, stagesKey])
+
+  const activeMeta = STAGE_META[activeStage]
+
+  return (
+    <div
+      ref={listRef}
+      className={`rp-briefing-switch ${availableStages.length >= 3 ? 'is-dense' : ''}`}
+      role="tablist"
+      aria-label="切换规划阶段简报"
+    >
+      <span
+        ref={thumbRef}
+        className={`rp-briefing-thumb ${activeMeta.toneClass}`}
+        aria-hidden="true"
+      />
+      {availableStages.map((stage) => {
+        const meta = STAGE_META[stage]
+        const isActive = activeStage === stage
+        return (
+          <button
+            key={stage}
+            ref={(el) => { btnRefs.current[stage] = el }}
+            type="button"
+            role="tab"
+            aria-selected={isActive}
+            className={isActive ? `is-active ${meta.toneClass}` : ''}
+            onClick={() => onSelect(stage)}
+          >
+            <i aria-hidden="true" />
+            {meta.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+type StageRenderSnapshot = {
+  stage: PlanningStage
+  turn: TurnEnvelope
+  layers: ResultLayer[] | undefined
+  shelters: ShelterRecord[]
+  conditionsLabel: string
+  greenfield: GreenfieldSummary | null
+  availableStages: PlanningStage[]
+  recoveryCompactLevel: 0 | 1 | 2
 }
 
 export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickStartRecovery }: ResultsPageProps) {
@@ -1485,15 +1694,49 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
       : latestStage
 
   const activeTurn = activeStage ? (stageEntries[activeStage]?.turn ?? null) : null
-  const activeResultId = activeTurn?.result_id ?? null
 
-  const activeStageLayersQuery = useQuery({
-    queryKey: ['result-layers', sessionId, activeResultId],
-    queryFn: () => api.resultLayers(sessionId!, activeResultId!),
-    enabled: Boolean(sessionId && activeResultId),
-    retry: false,
+  // Pre-warm per-stage result layers for all available stages (<= 4) so tab switching never stalls
+  const stageLayerQueries = useQueries({
+    queries: availableStages.map((stage) => {
+      const rid = stageEntries[stage]?.turn.result_id ?? null
+      return {
+        queryKey: ['result-layers', sessionId, rid] as const,
+        queryFn: () => api.resultLayers(sessionId!, rid!),
+        enabled: Boolean(sessionId && rid),
+        retry: false,
+        staleTime: 60_000,
+      }
+    }),
   })
-  const activeStageLayers = activeStageLayersQuery.data?.layers ?? (!sessionId ? layers : undefined)
+
+  const stageLayersByStage = useMemo<Partial<Record<PlanningStage, ResultLayer[]>>>(() => {
+    const out: Partial<Record<PlanningStage, ResultLayer[]>> = {}
+    availableStages.forEach((stage, i) => {
+      const data = stageLayerQueries[i]?.data?.layers
+      if (data) out[stage] = data
+    })
+    return out
+  }, [availableStages, stageLayerQueries])
+
+  const activeStageLayers = (activeStage ? stageLayersByStage[activeStage] : undefined)
+    ?? (!sessionId ? layers : undefined)
+
+  // Collect fallback virtual proposed sites from greenfield stage so damage/recover on greenfield_base always resolve Chinese names & real capacities
+  const fallbackProposedSites = useMemo<ProposedShelterSite[]>(() => {
+    const byId = new Map<string, ProposedShelterSite>()
+    for (const s of extractProposedSitesFromLayers(stageLayersByStage.greenfield)) {
+      byId.set(s.site_id, s)
+    }
+    for (const s of stageEntries.greenfield?.turn.greenfield?.proposed_sites ?? []) {
+      if (!byId.has(s.site_id)) byId.set(s.site_id, s)
+    }
+    return Array.from(byId.values())
+  }, [stageEntries.greenfield?.turn.greenfield?.proposed_sites, stageLayersByStage.greenfield])
+
+  const activeMergedShelters = useMemo(
+    () => mergeSheltersWithProposed(shelters, activeStageLayers, fallbackProposedSites),
+    [activeStageLayers, fallbackProposedSites, shelters],
+  )
 
   const parsedCond = parsePromptConditions(activeTurn?.user_text)
   const effectiveWalk = parsedCond.walkMin ?? (activeStage === 'recover' ? recoveryPlan?.walkMin : undefined) ?? walkMin
@@ -1533,8 +1776,13 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
 
   const goPlan = useCallback(() => setPage('plan'), [setPage])
   const locateShelter = useCallback((s: ShelterRecord) => {
+    if (!Number.isFinite(s.lon) || !Number.isFinite(s.lat) || (s.lon === 0 && s.lat === 0)) return
     setPage('plan')
-    flyTo(s.lon, s.lat, s.shelter_id, 14.5)
+    if (/^GF_(?:PERM|TEMP)_/i.test(s.shelter_id)) {
+      flyTo(s.lon, s.lat, s.shelter_id, 14.8, { pitch: 52, bearing: -18, duration: 950 })
+    } else {
+      flyTo(s.lon, s.lat, s.shelter_id, 14.5)
+    }
   }, [flyTo, setPage])
   const locateProposedSite = useCallback((site: ProposedShelterSite) => {
     setPage('plan')
@@ -1550,90 +1798,191 @@ export function ResultsPage({ region, shelters, layers, onOpenEvidence, onQuickS
   }, [activeStage, rollbackStage, sessionId])
 
   const canQuickStart = region?.enabled !== false ? onQuickStartRecovery : undefined
+  const recoveryCompactLevel: 0 | 1 | 2 = availableStages.length >= 3 ? 2 : availableStages.length === 2 ? 1 : 0
 
-  const briefingSwitch = availableStages.length >= 2 ? (
-    <div
-      className={`rp-briefing-switch ${availableStages.length >= 3 ? 'is-dense' : ''}`}
-      role="tablist"
-      aria-label="切换规划阶段简报"
-    >
-      {availableStages.map((stage) => {
-        const meta = STAGE_META[stage]
-        const isActive = activeStage === stage
-        return (
-          <button
-            key={stage}
-            type="button"
-            role="tab"
-            aria-selected={isActive}
-            className={isActive ? `is-active ${meta.toneClass}` : ''}
-            onClick={() => setResultsStage(stage)}
-          >
-            <i aria-hidden="true" />
-            {meta.label}
-          </button>
-        )
-      })}
-    </div>
-  ) : null
+  const currentStageSnapshot = useMemo<StageRenderSnapshot | null>(() => {
+    if (!activeStage || !activeTurn) return null
+    return {
+      stage: activeStage,
+      turn: activeTurn,
+      layers: activeStageLayers,
+      shelters: activeMergedShelters,
+      conditionsLabel,
+      greenfield: effectiveGreenfield,
+      availableStages,
+      recoveryCompactLevel,
+    }
+  }, [
+    activeMergedShelters,
+    activeStage,
+    activeStageLayers,
+    activeTurn,
+    availableStages,
+    conditionsLabel,
+    effectiveGreenfield,
+    recoveryCompactLevel,
+  ])
+
+  const lastSwitchThumbRef = useRef<SwitchThumbRect | null>(null)
+  const prevStageSnapRef = useRef<StageRenderSnapshot | null>(null)
+  const transitionSeqRef = useRef(0)
+  const transitionTimerRef = useRef<number | null>(null)
+
+  const [stageTransition, setStageTransition] = useState<{
+    seq: number
+    dir: 1 | -1
+    outgoing: StageRenderSnapshot
+  } | null>(null)
+  const [hasSwitchedStage, setHasSwitchedStage] = useState(false)
+
+  useLayoutEffect(() => {
+    const prev = prevStageSnapRef.current
+    if (prev && currentStageSnapshot && prev.stage !== currentStageSnapshot.stage) {
+      setHasSwitchedStage(true)
+      const reducedMotion = typeof window !== 'undefined'
+        && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+      if (!reducedMotion) {
+        const dir: 1 | -1 = STAGE_ORDER.indexOf(currentStageSnapshot.stage) >= STAGE_ORDER.indexOf(prev.stage)
+          ? 1
+          : -1
+        transitionSeqRef.current += 1
+        setStageTransition({ seq: transitionSeqRef.current, dir, outgoing: prev })
+        if (transitionTimerRef.current !== null) {
+          window.clearTimeout(transitionTimerRef.current)
+        }
+        transitionTimerRef.current = window.setTimeout(() => {
+          transitionTimerRef.current = null
+          setStageTransition(null)
+        }, 270)
+      }
+    } else if (!currentStageSnapshot) {
+      if (transitionTimerRef.current !== null) {
+        window.clearTimeout(transitionTimerRef.current)
+        transitionTimerRef.current = null
+      }
+      setStageTransition(null)
+      lastSwitchThumbRef.current = null
+    }
+    prevStageSnapRef.current = currentStageSnapshot
+  }, [currentStageSnapshot])
+
+  useEffect(() => () => {
+    if (transitionTimerRef.current !== null) {
+      window.clearTimeout(transitionTimerRef.current)
+    }
+  }, [])
+
+  const renderStageDashboard = (snap: StageRenderSnapshot, isOutgoing: boolean) => {
+    const switchEl = snap.availableStages.length >= 2 ? (
+      <BriefingStageSwitch
+        availableStages={snap.availableStages}
+        activeStage={snap.stage}
+        onSelect={setResultsStage}
+        lastThumbRef={lastSwitchThumbRef}
+        isStatic={isOutgoing}
+      />
+    ) : null
+
+    const isRecoverySnap = snap.stage === 'recover' && isRecoveryTurn(snap.turn)
+
+    if (snap.stage === 'greenfield' && snap.greenfield) {
+      return (
+        <GreenfieldPlanDashboard
+          region={greenfieldRegion}
+          turn={snap.turn}
+          greenfield={snap.greenfield}
+          conditionsLabel={snap.conditionsLabel}
+          onOpenEvidence={(rid) => onOpenEvidence(rid)}
+          onGoPlan={goPlan}
+          onLocateSite={locateProposedSite}
+          headerExtra={switchEl}
+          onRollbackStage={handleRollbackActiveStage}
+        />
+      )
+    }
+
+    if (isRecoverySnap) {
+      return (
+        <RecoveryResults
+          turn={snap.turn}
+          shelters={snap.shelters}
+          layers={snap.layers}
+          conditionsLabel={snap.conditionsLabel}
+          onOpenEvidence={onOpenEvidence}
+          headerExtra={switchEl}
+          compactPillsLevel={snap.recoveryCompactLevel}
+          onRollbackStage={handleRollbackActiveStage}
+          isOutgoingSnapshot={isOutgoing}
+        />
+      )
+    }
+
+    return (
+      <DiagnosticVisualDashboard
+        turn={snap.turn}
+        isStress={snap.stage === 'damage'}
+        shelters={snap.shelters}
+        layers={snap.layers}
+        conditionsLabel={snap.conditionsLabel}
+        onOpenEvidence={onOpenEvidence}
+        onStartRecovery={canQuickStart}
+        onGoPlan={goPlan}
+        onLocateShelter={locateShelter}
+        headerExtra={switchEl}
+        onRollbackStage={handleRollbackActiveStage}
+      />
+    )
+  }
 
   const isRecoveryView = activeStage === 'recover' && Boolean(activeTurn && isRecoveryTurn(activeTurn))
-  const recoveryCompactLevel: 0 | 1 | 2 = availableStages.length >= 3 ? 2 : availableStages.length === 2 ? 1 : 0
+  const incomingPaneKey = currentStageSnapshot ? currentStageSnapshot.stage : (region ? 'baseline' : 'empty')
 
   return (
     <main className="dx-results rp-briefing" aria-label="方案效果">
       <div className="rp-sheet">
-        <div className="rp-bento">
-          {activeStage === 'greenfield' && activeTurn && effectiveGreenfield ? (
-            <GreenfieldPlanDashboard
-              region={greenfieldRegion}
-              turn={activeTurn}
-              greenfield={effectiveGreenfield}
-              conditionsLabel={conditionsLabel}
-              onOpenEvidence={(rid) => onOpenEvidence(rid)}
-              onGoPlan={goPlan}
-              onLocateSite={locateProposedSite}
-              headerExtra={briefingSwitch}
-              onRollbackStage={handleRollbackActiveStage}
-            />
-          ) : isRecoveryView && activeTurn ? (
-            <RecoveryResults
-              turn={activeTurn}
-              shelters={shelters}
-              layers={activeStageLayers}
-              conditionsLabel={conditionsLabel}
-              onOpenEvidence={onOpenEvidence}
-              headerExtra={briefingSwitch}
-              compactPillsLevel={recoveryCompactLevel}
-              onRollbackStage={handleRollbackActiveStage}
-            />
-          ) : activeTurn ? (
-            <DiagnosticVisualDashboard
-              turn={activeTurn}
-              isStress={activeStage === 'damage'}
-              shelters={shelters}
-              layers={activeStageLayers}
-              conditionsLabel={conditionsLabel}
-              onOpenEvidence={onOpenEvidence}
-              onStartRecovery={canQuickStart}
-              onGoPlan={goPlan}
-              onLocateShelter={locateShelter}
-              headerExtra={briefingSwitch}
-              onRollbackStage={handleRollbackActiveStage}
-            />
-          ) : region ? (
-            <RegionalBaselineDashboard
-              region={region}
-              shelters={shelters}
-              walkMin={effectiveWalk}
-              demandRatio={effectiveRatio}
-              onStartRecovery={canQuickStart}
-              onGoPlan={goPlan}
-              onLocateShelter={locateShelter}
-            />
-          ) : (
-            <MinimalRegionFallback onGoPlan={goPlan} />
+        <div
+          className={`rp-stage-transition-grid ${hasSwitchedStage ? 'has-switched' : ''}`}
+          data-transitioning={stageTransition ? 'true' : 'false'}
+        >
+          {stageTransition && (
+            <div
+              key={`out-${stageTransition.seq}`}
+              className={`rp-stage-pane is-outgoing dir-${stageTransition.dir > 0 ? 'forward' : 'backward'}`}
+              aria-hidden="true"
+              inert
+            >
+              <div className="rp-bento">
+                {renderStageDashboard(stageTransition.outgoing, true)}
+              </div>
+            </div>
           )}
+
+          <div
+            key={incomingPaneKey}
+            className={
+              stageTransition
+                ? `rp-stage-pane is-incoming dir-${stageTransition.dir > 0 ? 'forward' : 'backward'}`
+                : 'rp-stage-pane is-steady'
+            }
+          >
+            <div className="rp-bento">
+              {currentStageSnapshot ? (
+                renderStageDashboard(currentStageSnapshot, false)
+              ) : region ? (
+                <RegionalBaselineDashboard
+                  region={region}
+                  shelters={shelters}
+                  walkMin={effectiveWalk}
+                  demandRatio={effectiveRatio}
+                  onStartRecovery={canQuickStart}
+                  onGoPlan={goPlan}
+                  onLocateShelter={locateShelter}
+                />
+              ) : (
+                <MinimalRegionFallback onGoPlan={goPlan} />
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Row 3: Offline Evaluation Glass Strip with Crisp Dual-Track Micro-Bar Visuals */}

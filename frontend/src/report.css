@@ -27,11 +27,105 @@
   gap: 14px;
 }
 
+.rp-stage-transition-grid {
+  margin-top: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+}
+
+.rp-stage-pane {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
 .rp-bento {
   margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.rp-stage-pane .rp-bento {
+  margin-top: 0;
+}
+
+.rp-stage-transition-grid.has-switched .rp-card,
+.rp-stage-pane.is-outgoing .rp-card,
+.rp-stage-pane.is-incoming .rp-card {
+  animation: none;
+}
+
+.rp-stage-pane.is-outgoing {
+  pointer-events: none;
+  user-select: none;
+  z-index: 1;
+  will-change: transform, opacity;
+}
+
+.rp-stage-pane.is-outgoing.dir-forward {
+  animation: rp-stage-out-left 260ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.rp-stage-pane.is-outgoing.dir-backward {
+  animation: rp-stage-out-right 260ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.rp-stage-pane.is-incoming {
+  z-index: 2;
+  will-change: transform, opacity;
+}
+
+.rp-stage-pane.is-incoming.dir-forward {
+  animation: rp-stage-in-right 260ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+.rp-stage-pane.is-incoming.dir-backward {
+  animation: rp-stage-in-left 260ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1)) both;
+}
+
+@keyframes rp-stage-in-right {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rp-stage-in-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-20px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes rp-stage-out-left {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-20px, 0, 0);
+  }
+}
+
+@keyframes rp-stage-out-right {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+  }
 }
 
 /* ---------- Shared Floating Glass Card ---------- */
@@ -120,6 +214,7 @@
 
 /* Segmented briefing toggle across active planning stages (现状评估 | 受灾模拟 | 灾后恢复 | 选址新建) */
 .rp-briefing-switch {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 2px;
@@ -131,7 +226,26 @@
   flex: none;
 }
 
+.rp-briefing-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: var(--dx-radius-pill, 999px);
+  background: #FFFFFF;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 0.5px rgba(15, 23, 42, 0.06);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  will-change: transform, width;
+  transition:
+    transform 320ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    width 320ms var(--dx-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
 .rp-briefing-switch button {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -145,7 +259,7 @@
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: background 0.16s var(--dx-ease), color 0.16s var(--dx-ease), box-shadow 0.16s var(--dx-ease);
+  transition: color 0.18s var(--dx-ease);
 }
 
 .rp-briefing-switch.is-dense button {
@@ -165,6 +279,7 @@
   background: currentColor;
   opacity: 0.42;
   flex: none;
+  transition: background 0.22s var(--dx-ease), opacity 0.22s var(--dx-ease);
 }
 
 .rp-briefing-switch.is-dense button i {
@@ -176,6 +291,11 @@
   background: #FFFFFF;
   color: var(--dx-ink, #111827);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0 0 0.5px rgba(15, 23, 42, 0.06);
+}
+
+.rp-briefing-switch.has-thumb button.is-active {
+  background: transparent;
+  box-shadow: none;
 }
 
 .rp-briefing-switch button.is-active.tone-blue i {
@@ -1164,7 +1284,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .rp-card {
+  .rp-card,
+  .rp-stage-pane.is-outgoing,
+  .rp-stage-pane.is-incoming {
     animation: none !important;
+  }
+  .rp-briefing-thumb {
+    transition: none !important;
   }
 }
