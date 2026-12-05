@@ -6,8 +6,9 @@ import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from 
 import { WALK_MIN_OPTIONS, useWorkspace, type PlanTab } from '../state/workspace'
 import { humanizeText } from './AgentCopilot'
 import {
-  BUDGET_PRESETS, buildAssessPrompt, buildRecoveryPrompt, buildStressPrompt,
-  intFmt, isAssessTurn, isRecoveryTurn, isStressTurn, latestTurn, num,
+  BUDGET_PRESETS, COVERAGE_TARGET_PRESETS, FACILITY_MODE_PRESETS,
+  buildAssessPrompt, buildGreenfieldPrompt, buildRecoveryPrompt, buildStressPrompt,
+  intFmt, isAssessTurn, isGreenfieldTurn, isRecoveryTurn, isStressTurn, latestTurn, num,
   parsePromptConditions, pct, pickCandidates, pickClusteredHighLoadShelters,
   pickMostLoadedShelter, pickTopLoadedShelters, rankSheltersByLoad,
 } from '../utils/plan'
@@ -30,6 +31,7 @@ const TABS: Array<{ id: PlanTab; label: string }> = [
   { id: 'assess', label: '现状评估' },
   { id: 'damage', label: '受灾模拟' },
   { id: 'recover', label: '恢复规划' },
+  { id: 'greenfield', label: '选址新建' },
 ]
 
 function turnNotice(turn: TurnEnvelope | null, shelterById: Map<string, ShelterRecord>): string | null {
@@ -58,6 +60,7 @@ export function PlanPanel({
   const recoveryPlan = useWorkspace((s) => s.recoveryPlan)
   const setPage = useWorkspace((s) => s.setPage)
   const flyTo = useWorkspace((s) => s.flyTo)
+  const flyToOverview = useWorkspace((s) => s.flyToOverview)
   const is3D = useWorkspace((s) => s.is3D)
   const walkMin = useWorkspace((s) => s.walkMin)
   const setWalkMin = useWorkspace((s) => s.setWalkMin)
@@ -65,12 +68,16 @@ export function PlanPanel({
   const setDemandRatio = useWorkspace((s) => s.setDemandRatio)
   const budgetId = useWorkspace((s) => s.budgetId)
   const setBudgetId = useWorkspace((s) => s.setBudgetId)
+  const targetCoverage = useWorkspace((s) => s.targetCoverage)
+  const setTargetCoverage = useWorkspace((s) => s.setTargetCoverage)
+  const facilityMode = useWorkspace((s) => s.facilityMode)
+  const setFacilityMode = useWorkspace((s) => s.setFacilityMode)
   const planTab = useWorkspace((s) => s.planTab)
   const setPlanTab = useWorkspace((s) => s.setPlanTab)
   const candsOpen = useWorkspace((s) => s.candidatesExpanded)
   const setCandidatesExpanded = useWorkspace((s) => s.setCandidatesExpanded)
 
-  const [pendingAction, setPendingAction] = useState<'assess' | 'damage' | 'recover' | 'pick' | null>(null)
+  const [pendingAction, setPendingAction] = useState<'assess' | 'damage' | 'recover' | 'greenfield' | 'pick' | null>(null)
   const [pickMode, setPickMode] = useState<'single' | 'dual' | 'cluster' | null>(null)
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -91,8 +98,12 @@ export function PlanPanel({
   const assessTurn = latestTurn(messages, isAssessTurn)
   const stressTurn = latestTurn(messages, isStressTurn)
   const recoveryTurn = latestTurn(messages, isRecoveryTurn)
+  const greenfieldTurn = latestTurn(messages, isGreenfieldTurn)
+  const greenfieldSummary = greenfieldTurn?.greenfield ?? null
   const lastTurn = latestTurn(messages, () => true)
   const running = submitting || Boolean(busyLabel) || lastTurn?.status === 'RUNNING'
+
+  const activeFacilityPreset = FACILITY_MODE_PRESETS.find((m) => m.id === facilityMode) ?? FACILITY_MODE_PRESETS[0]
 
   const budget = BUDGET_PRESETS.find((b) => b.id === budgetId)?.value ?? BUDGET_PRESETS[2]?.value ?? 12
   const candidates = useMemo(
@@ -184,12 +195,19 @@ export function PlanPanel({
     ?? budget
 
   const resultLinkRef = useRef<HTMLButtonElement>(null)
+  const greenfieldLinkRef = useRef<HTMLButtonElement>(null)
   const recoveryTurnId = recoveryTurn?.turn_id
+  const greenfieldTurnId = greenfieldTurn?.turn_id
   useEffect(() => {
     if (recoveryTurnId && planTab === 'recover') {
       resultLinkRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
     }
   }, [planTab, recoveryTurnId])
+  useEffect(() => {
+    if (greenfieldTurnId && planTab === 'greenfield') {
+      greenfieldLinkRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    }
+  }, [planTab, greenfieldTurnId])
 
   const computeBaselineIfMissing = async (): Promise<{ turn: TurnEnvelope | null; rows: AssignmentRow[] }> => {
     const existing = latestTurn(useWorkspace.getState().messages, isAssessTurn)
@@ -337,10 +355,76 @@ export function PlanPanel({
     }
   }
 
+  const runGreenfield = async () => {
+    if (disabled) return
+    setPendingAction('greenfield')
+    setBusyLabel('正在优化选址方案…')
+    flyToOverview(is3D ? { pitch: 50, bearing: -18, duration: 900 } : { duration: 750 })
+    try {
+      await onRun(
+        buildGreenfieldPrompt(region.town, targetCoverage, facilityMode, walkMin, demandRatio),
+        { fresh: true },
+      )
+    } finally {
+      setBusyLabel(null)
+    }
+  }
+
   const disabled = !ready || running || demoRunning
   const notice = pendingAction !== null ? turnNotice(lastTurn, shelterById) : null
   const ratioPct = Math.round(demandRatio * 100)
   const sliderFillPct = ((ratioPct - 10) / 30) * 100
+
+  const renderConditionControls = () => (
+    <>
+      <div className="dx-field">
+        <div className="dx-field-head">
+          <span>步行时间</span>
+          <b className="num">{walkMin} 分钟</b>
+        </div>
+        <div className="dx-walk-seg" role="radiogroup" aria-label="步行时间">
+          {WALK_MIN_OPTIONS.map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={walkMin === m}
+              className={walkMin === m ? 'active' : ''}
+              disabled={demoRunning}
+              onClick={() => setWalkMin(m)}
+            >
+              <span className="num">{m}</span> 分钟
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="dx-field">
+        <div className="dx-field-head">
+          <span>需求比例</span>
+          <b className="num">{ratioPct}%</b>
+        </div>
+        <input
+          type="range"
+          className="dx-range"
+          style={{ '--dx-fill': `${sliderFillPct}%` } as React.CSSProperties}
+          min={10}
+          max={40}
+          step={5}
+          value={ratioPct}
+          aria-label="需求比例"
+          disabled={demoRunning}
+          onChange={(e) => setDemandRatio(Number(e.target.value) / 100)}
+        />
+        <div className="dx-range-ticks num" aria-hidden="true">
+          <span>10%</span>
+          <span>20%</span>
+          <span>30%</span>
+          <span>40%</span>
+        </div>
+      </div>
+    </>
+  )
 
   const renderDamagePicker = () => (
     <div className="dx-field">
@@ -538,6 +622,7 @@ export function PlanPanel({
             const hasDone = (t.id === 'assess' && Boolean(assessTurn))
               || (t.id === 'damage' && Boolean(stressTurn))
               || (t.id === 'recover' && Boolean(recoveryTurn))
+              || (t.id === 'greenfield' && Boolean(greenfieldTurn))
             return (
               <button
                 key={t.id}
@@ -566,52 +651,7 @@ export function PlanPanel({
       <div className="dx-fn-body" role="tabpanel">
         {planTab === 'assess' && (
           <div className="dx-tab-pane">
-            <div className="dx-field">
-              <div className="dx-field-head">
-                <span>步行时间</span>
-                <b className="num">{walkMin} 分钟</b>
-              </div>
-              <div className="dx-walk-seg" role="radiogroup" aria-label="步行时间">
-                {WALK_MIN_OPTIONS.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="radio"
-                    aria-checked={walkMin === m}
-                    className={walkMin === m ? 'active' : ''}
-                    disabled={demoRunning}
-                    onClick={() => setWalkMin(m)}
-                  >
-                    <span className="num">{m}</span> 分钟
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="dx-field">
-              <div className="dx-field-head">
-                <span>需求比例</span>
-                <b className="num">{ratioPct}%</b>
-              </div>
-              <input
-                type="range"
-                className="dx-range"
-                style={{ '--dx-fill': `${sliderFillPct}%` } as React.CSSProperties}
-                min={10}
-                max={40}
-                step={5}
-                value={ratioPct}
-                aria-label="需求比例"
-                disabled={demoRunning}
-                onChange={(e) => setDemandRatio(Number(e.target.value) / 100)}
-              />
-              <div className="dx-range-ticks num" aria-hidden="true">
-                <span>10%</span>
-                <span>20%</span>
-                <span>30%</span>
-                <span>40%</span>
-              </div>
-            </div>
+            {renderConditionControls()}
 
             <button
               type="button"
@@ -788,6 +828,109 @@ export function PlanPanel({
                 >
                   查看效果 <ArrowRight size={13} />
                 </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {planTab === 'greenfield' && (
+          <div className="dx-tab-pane is-greenfield-pane">
+            <div className="dx-field">
+              <div className="dx-field-head">
+                <span>目标覆盖率</span>
+                <b className="num">{Math.round(targetCoverage * 100)}%</b>
+              </div>
+              <div
+                className="dx-segment"
+                role="radiogroup"
+                aria-label="目标覆盖率"
+                style={{ gridTemplateColumns: `repeat(${COVERAGE_TARGET_PRESETS.length}, minmax(0, 1fr))` }}
+              >
+                {COVERAGE_TARGET_PRESETS.map((p) => {
+                  const selected = Math.round(targetCoverage * 100) === Math.round(p.value * 100)
+                  return (
+                    <button
+                      key={p.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className={selected ? 'active' : ''}
+                      disabled={demoRunning}
+                      onClick={() => setTargetCoverage(p.value)}
+                    >
+                      <span className="num">{p.label}</span>
+                      <small>{p.sub}</small>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="dx-field">
+              <div className="dx-field-head">
+                <span>设施建制</span>
+                <b>{activeFacilityPreset.label}</b>
+              </div>
+              <div
+                className="dx-segment"
+                role="radiogroup"
+                aria-label="设施建制"
+                style={{ gridTemplateColumns: `repeat(${FACILITY_MODE_PRESETS.length}, minmax(0, 1fr))` }}
+              >
+                {FACILITY_MODE_PRESETS.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={facilityMode === m.id}
+                    className={facilityMode === m.id ? 'active' : ''}
+                    disabled={demoRunning}
+                    onClick={() => setFacilityMode(m.id)}
+                  >
+                    <span>{m.label}</span>
+                    <small>{m.sub}</small>
+                  </button>
+                ))}
+              </div>
+              <p className="dx-spec-note num">临时 1,800人·成本2 ｜ 永久 5,000人·成本5</p>
+            </div>
+
+            {renderConditionControls()}
+
+            <button
+              type="button"
+              className={`dx-btn primary tone-greenfield ${running && pendingAction === 'greenfield' ? 'is-busy' : ''} ${demoRunning ? 'is-demo-active' : ''}`}
+              disabled={disabled}
+              onClick={() => void runGreenfield()}
+            >
+              {running && pendingAction === 'greenfield'
+                ? <><LoaderCircle size={15} className="spin" /> {busyLabel ?? '正在优化选址方案…'}</>
+                : demoRunning
+                  ? (submitting ? <><LoaderCircle size={15} className="spin" /> 演示选址中…</> : '自动演示中')
+                  : '一键规划新建选址'}
+            </button>
+
+            {greenfieldSummary && (
+              <div className="dx-kpi-line is-greenfield">
+                <div className="dx-kpi-top">
+                  <div className="dx-kpi-copy">
+                    <span className="dx-kpi-eyebrow">覆盖率跃升</span>
+                    <b className="num">
+                      {pct(greenfieldSummary.baseline_coverage_ratio)} → {pct(greenfieldSummary.final_coverage_ratio)}
+                    </b>
+                  </div>
+                  <button
+                    ref={greenfieldLinkRef}
+                    type="button"
+                    className="dx-kpi-cta is-greenfield"
+                    onClick={() => setPage('results')}
+                  >
+                    查看效果 <ArrowRight size={13} />
+                  </button>
+                </div>
+                <span className="dx-kpi-sub">
+                  拟建 <em className="num">{greenfieldSummary.total_new_sites}</em> 处（永久 <em className="num">{greenfieldSummary.permanent_count}</em> · 临时 <em className="num">{greenfieldSummary.temporary_count}</em>）· 利用率 <em className="num">{pct(greenfieldSummary.new_capacity_utilization, 0)}</em>
+                </span>
               </div>
             )}
           </div>

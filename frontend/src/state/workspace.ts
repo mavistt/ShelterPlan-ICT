@@ -1,5 +1,7 @@
 import { create } from 'zustand'
-import type { BasemapStyle, CStatus, OptimizationCandidate, TaskMode, TurnEnvelope } from '../api/types'
+import type { BasemapStyle, CStatus, FacilityMode, OptimizationCandidate, TaskMode, TurnEnvelope } from '../api/types'
+
+export type { FacilityMode }
 
 export type WorkspaceMessage = {
   id: string
@@ -10,13 +12,15 @@ export type WorkspaceMessage = {
 }
 
 export type AppPage = 'plan' | 'results'
-export type PlanTab = 'assess' | 'damage' | 'recover'
+export type PlanTab = 'assess' | 'damage' | 'recover' | 'greenfield'
 export type BudgetId = 'low' | 'mid' | 'high' | 'max'
 export type WalkMin = 10 | 15 | 20 | 30
 
 export const WALK_MIN_OPTIONS: readonly WalkMin[] = [10, 15, 20, 30] as const
 export const DEFAULT_WALK_MIN: WalkMin = 15
 export const DEFAULT_DEMAND_RATIO = 0.2
+export const DEFAULT_TARGET_COVERAGE = 0.90
+export const DEFAULT_FACILITY_MODE: FacilityMode = 'hybrid'
 
 export type CandidatePolicy = 'standalone' | 'stackable' | 'exclusive_group'
 
@@ -75,6 +79,8 @@ export type WorkspaceState = {
   walkMin: number
   demandRatio: number
   budgetId: BudgetId
+  targetCoverage: number
+  facilityMode: FacilityMode
   planTab: PlanTab
   // Round 3 3D camera & floating Agent Dock state
   is3D: boolean
@@ -107,6 +113,8 @@ export type WorkspaceState = {
   setWalkMin: (walkMin: number) => void
   setDemandRatio: (demandRatio: number) => void
   setBudgetId: (budgetId: BudgetId) => void
+  setTargetCoverage: (targetCoverage: number) => void
+  setFacilityMode: (facilityMode: FacilityMode) => void
   setPlanTab: (planTab: PlanTab) => void
   setIs3D: (is3D: boolean) => void
   toggleIs3D: () => void
@@ -154,6 +162,8 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
   walkMin: DEFAULT_WALK_MIN,
   demandRatio: DEFAULT_DEMAND_RATIO,
   budgetId: 'high',
+  targetCoverage: DEFAULT_TARGET_COVERAGE,
+  facilityMode: DEFAULT_FACILITY_MODE,
   planTab: 'assess',
   is3D: true,
   mapCamera: null,
@@ -224,6 +234,10 @@ export const useWorkspace = create<WorkspaceState>((set) => ({
     demandRatio: Math.round(Math.min(0.4, Math.max(0.1, demandRatio)) * 100) / 100,
   }),
   setBudgetId: (budgetId) => set({ budgetId }),
+  setTargetCoverage: (targetCoverage) => set({
+    targetCoverage: Math.round(Math.min(1, Math.max(0.5, targetCoverage)) * 100) / 100,
+  }),
+  setFacilityMode: (facilityMode) => set({ facilityMode }),
   setPlanTab: (planTab) => set({ planTab }),
   setIs3D: (is3D) => set({ is3D }),
   toggleIs3D: () => set((state) => ({ is3D: !state.is3D })),

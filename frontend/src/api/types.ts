@@ -173,6 +173,74 @@ export interface CompositeSummary {
   execution_trace_id?: string
 }
 
+export type FacilityMode = 'hybrid' | 'temporary' | 'permanent'
+
+export interface ProposedShelterSite {
+  site_id: string
+  name: string
+  facility_type: 'permanent' | 'temporary'
+  lon: number
+  lat: number
+  capacity_persons: number
+  served_persons: number
+  utilization: number
+  cost_units: number
+  covered_nodes: number
+  catchment_radius_m: number
+  nearest_community?: string | null
+}
+
+export interface GreenfieldParetoPoint {
+  target_ratio: number
+  coverage_ratio: number
+  served_demand: number
+  cost_units: number
+  new_sites: number
+  permanent_count: number
+  temporary_count: number
+}
+
+export interface GreenfieldSummary {
+  facility_mode: FacilityMode
+  target_coverage_ratio: number
+  achieved_target: boolean
+  max_reachable_coverage_ratio: number
+  baseline_served_demand: number
+  final_served_demand: number
+  added_served_demand: number
+  total_demand: number
+  baseline_coverage_ratio: number
+  final_coverage_ratio: number
+  weighted_walk_time_min: number | null
+  walk_catchment_m: number
+  existing_active_count: number
+  existing_served_demand: number
+  existing_total_capacity: number
+  total_new_sites: number
+  permanent_count: number
+  temporary_count: number
+  permanent_unit_capacity: number
+  temporary_unit_capacity: number
+  permanent_unit_cost: number
+  temporary_unit_cost: number
+  new_total_capacity: number
+  new_served_demand: number
+  new_capacity_utilization: number
+  total_cost_units: number
+  all_permanent_cost_units: number
+  cost_saved_units: number
+  cost_saved_ratio: number
+  proposed_sites: ProposedShelterSite[]
+  pareto_curve: GreenfieldParetoPoint[]
+}
+
+export interface SemanticParseInfo {
+  mode: string
+  tool_name: string
+  arguments: Record<string, unknown>
+  summary_zh?: string | null
+}
+
 export interface TurnEnvelope {
   turn_id: string
   session_id: string
@@ -190,6 +258,8 @@ export interface TurnEnvelope {
   greedy_comparison?: GreedyComparison | null
   monotonicity_check?: MonotonicityCheck | null
   composite?: CompositeSummary | null
+  greenfield?: GreenfieldSummary | null
+  semantic_parse?: SemanticParseInfo | null
   map?: unknown
   warnings?: string[]
   message?: string | null
@@ -234,6 +304,7 @@ export interface ResultLayer {
   variant: string
   kind: string
   rows?: AssignmentRow[]
+  sites?: ProposedShelterSite[]
   geometry?: unknown
   note?: string
 }

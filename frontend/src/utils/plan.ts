@@ -1,10 +1,10 @@
-import type { AssignmentRow, ShelterRecord, TurnEnvelope } from '../api/types'
+import type { AssignmentRow, FacilityMode, ShelterRecord, TurnEnvelope } from '../api/types'
 import {
   DEFAULT_DEMAND_RATIO, DEFAULT_WALK_MIN,
   type BudgetId, type CandidatePolicy, type RecoveryCandidate, type WorkspaceMessage,
 } from '../state/workspace'
 
-export type { BudgetId, CandidatePolicy, RecoveryCandidate }
+export type { BudgetId, CandidatePolicy, FacilityMode, RecoveryCandidate }
 
 export const intFmt = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 0 })
 
@@ -69,6 +69,29 @@ export function isOptimizeOrInterveneTurn(t?: TurnEnvelope | null): boolean {
       && Number.isFinite(t.metrics.optimized_served_demand)
     )
   )
+}
+
+export function isGreenfieldTurn(t?: TurnEnvelope | null): boolean {
+  return Boolean(t && t.status === 'SUCCEEDED' && t.task_type === 'greenfield_plan')
+}
+
+export const COVERAGE_TARGET_PRESETS: ReadonlyArray<{ value: number; label: string; sub: string }> = [
+  { value: 0.75, label: '75%', sub: '均衡' },
+  { value: 0.85, label: '85%', sub: '高标' },
+  { value: 0.90, label: '90%', sub: '推荐' },
+  { value: 0.96, label: '96%', sub: '准全覆盖' },
+] as const
+
+export const FACILITY_MODE_PRESETS: ReadonlyArray<{ id: FacilityMode; label: string; sub: string }> = [
+  { id: 'hybrid', label: '智能混合', sub: '省资源' },
+  { id: 'temporary', label: '临时避难所', sub: '敏捷广覆' },
+  { id: 'permanent', label: '永久避难所', sub: '高标核心' },
+] as const
+
+const FACILITY_MODE_ZH: Record<FacilityMode, string> = {
+  hybrid: '智能混合',
+  temporary: '临时避难所',
+  permanent: '永久避难所',
 }
 
 /** Budget presets calibrated with Module B HiGHS MILP vs Greedy multi-tier runs. */
@@ -343,6 +366,18 @@ export function buildDiagnoseReliefPrompt(
   const disabledClause = disabledIds.length ? `停用场所 ${disabledIds.join('、')}，` : ''
   const candClause = candText ? `候选项目：${candText}。` : ''
   return `请诊断${town}当前避难未覆盖需求的瓶颈原因并给出扩容干预方案，${disabledClause}预算为 ${budget}，需求比例为 ${formatRatio(demandRatio)}，步行时间为 ${walkMin} 分钟。${candClause}`
+}
+
+export function buildGreenfieldPrompt(
+  town: string,
+  targetCoverage: number,
+  facilityMode: FacilityMode,
+  walkMin: number = DEFAULT_WALK_MIN,
+  demandRatio: number = DEFAULT_DEMAND_RATIO,
+): string {
+  const modeZh = FACILITY_MODE_ZH[facilityMode] ?? '智能混合'
+  const targetPct = Math.round(Math.min(1, Math.max(0.5, targetCoverage)) * 100)
+  return `请对${town}执行新建避难所选址规划，目标覆盖率为${targetPct}%，建制模式为${modeZh}，需求比例为${formatRatio(demandRatio)}，步行时间为${walkMin}分钟，在达标前提下尽量节省建设资源。`
 }
 
 export function stripOptionPrefix(optionId: string): string {

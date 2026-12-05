@@ -39,7 +39,7 @@ body {
   --dx-ink-2: #334155;
   --dx-ink-3: #5A6474;
 
-  /* Three Semantic Accents Only */
+  /* Semantic Accents */
   --dx-vermilion: #D9472B;
   --dx-vermilion-deep: #BD361D;
   --dx-vermilion-soft: rgba(217, 71, 43, 0.10);
@@ -49,6 +49,9 @@ body {
   --dx-blue: #2F6BFF;
   --dx-blue-deep: #1E54DB;
   --dx-blue-soft: rgba(47, 107, 255, 0.10);
+  --dx-cyan: #0284C7;
+  --dx-cyan-deep: #0369A1;
+  --dx-cyan-soft: rgba(2, 132, 199, 0.10);
   --dx-slate-full: #3A3F4A;
   --dx-ochre: #C28222;
 
@@ -70,8 +73,8 @@ body {
   /* Shared Collision-Free Layout Zone Coordinates */
   --dx-topbar-bottom: 64px;
   --dx-panel-left: 16px;
-  --dx-panel-width: 356px;
-  --dx-map-left-offset: 388px;
+  --dx-panel-width: 368px;
+  --dx-map-left-offset: 400px;
   --dx-kpi-bottom: 160px;
 
   position: relative;
@@ -418,15 +421,15 @@ body {
 }
 
 .dx-fn-tabs-wrap {
-  padding: 12px 14px;
+  padding: 12px 12px;
   border-bottom: 1px solid var(--dx-line);
 }
 
 .dx-fn-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 3px;
-  gap: 3px;
+  gap: 2px;
   border-radius: 12px;
   background: var(--dx-surface-well);
 }
@@ -434,15 +437,16 @@ body {
 .dx-fn-tab {
   position: relative;
   height: 34px;
-  padding: 0 6px;
+  padding: 0 4px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--dx-ink-3);
   transition: color 180ms var(--dx-ease), background 180ms var(--dx-ease), box-shadow 180ms var(--dx-ease);
 }
@@ -459,8 +463,8 @@ body {
 
 .dx-fn-dot {
   position: absolute;
-  top: 6px;
-  right: 7px;
+  top: 5px;
+  right: 5px;
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -473,6 +477,10 @@ body {
 
 .dx-fn-dot.tone-recover {
   background: var(--dx-pine);
+}
+
+.dx-fn-dot.tone-greenfield {
+  background: var(--dx-cyan);
 }
 
 .dx-alert {
@@ -504,6 +512,23 @@ body {
   flex-direction: column;
   gap: 15px;
   animation: dx-fade 180ms var(--dx-ease);
+}
+
+.dx-tab-pane.is-greenfield-pane {
+  gap: 13px;
+}
+
+.dx-spec-note {
+  margin: 0;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: rgba(2, 132, 199, 0.06);
+  border: 1px solid rgba(2, 132, 199, 0.12);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--dx-ink-2);
+  text-align: center;
+  white-space: nowrap;
 }
 
 /* Controls inside floating left panel */
@@ -702,6 +727,17 @@ body {
   transform: translateY(-0.5px);
 }
 
+.dx-btn.primary.tone-greenfield {
+  background: var(--dx-cyan);
+  color: #FFFFFF;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 2px 8px rgba(2, 132, 199, 0.26);
+}
+
+.dx-btn.primary.tone-greenfield:hover:not(:disabled) {
+  background: var(--dx-cyan-deep);
+  transform: translateY(-0.5px);
+}
+
 .dx-btn.primary:disabled:not(.is-busy):not(.is-demo-active) {
   background: var(--dx-surface-well);
   color: var(--dx-ink-3);
@@ -727,6 +763,11 @@ body {
 .dx-btn.primary.tone-recover.is-demo-active:disabled {
   background: var(--dx-pine-soft);
   color: var(--dx-pine-deep);
+}
+
+.dx-btn.primary.tone-greenfield.is-demo-active:disabled {
+  background: var(--dx-cyan-soft);
+  color: var(--dx-cyan-deep);
 }
 
 .dx-btn.primary.is-busy:disabled {
@@ -1390,6 +1431,48 @@ body {
   color: var(--dx-pine);
 }
 
+.dx-kpi-line.is-greenfield {
+  background: var(--dx-cyan-soft);
+  border-color: rgba(2, 132, 199, 0.22);
+  gap: 8px;
+}
+
+.dx-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dx-kpi-eyebrow {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--dx-cyan-deep);
+  letter-spacing: 0.02em;
+}
+
+.dx-kpi-line.is-greenfield b {
+  font-size: 21px;
+  letter-spacing: -0.02em;
+  color: var(--dx-cyan-deep);
+  white-space: nowrap;
+}
+
+.dx-kpi-sub {
+  padding-top: 7px;
+  border-top: 1px solid rgba(2, 132, 199, 0.14);
+  font-size: 11.5px;
+  color: var(--dx-ink-2);
+}
+
+.dx-kpi-cta.is-greenfield {
+  background: var(--dx-cyan);
+}
+
+.dx-kpi-cta.is-greenfield:hover {
+  background: var(--dx-cyan-deep);
+}
+
 .dx-kpi-line span {
   font-size: 12px;
   color: var(--dx-ink-3);
@@ -1785,8 +1868,8 @@ body {
 
 @media (max-width: 1280px) {
   .dx-root {
-    --dx-panel-width: 332px;
-    --dx-map-left-offset: 364px;
+    --dx-panel-width: 344px;
+    --dx-map-left-offset: 376px;
   }
   .dx-kpi-card {
     min-width: 122px;
