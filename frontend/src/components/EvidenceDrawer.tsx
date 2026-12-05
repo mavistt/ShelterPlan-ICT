@@ -1439,13 +1439,14 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
   const greenfieldLayersQuery = useQuery({
     queryKey: ['result-layers', sessionId, effectiveResultId],
     queryFn: () => api.resultLayers(sessionId!, effectiveResultId!),
-    enabled: queryEnabled && isGreenfield && (activeTab === 'loads' || rawJson),
+    enabled: queryEnabled && isGreenfield,
     retry: false,
   })
 
   const proposedSites = useMemo<ProposedShelterSite[]>(() => {
     if (!isGreenfield) return []
-    const layer = greenfieldLayersQuery.data?.layers.find((l) => l.layer_id === 'proposed_shelters')
+    const layers = Array.isArray(greenfieldLayersQuery.data?.layers) ? greenfieldLayersQuery.data.layers : []
+    const layer = layers.find((l) => l.layer_id === 'proposed_shelters')
     const fromLayer: ProposedShelterSite[] = Array.isArray(layer?.sites) && layer.sites.length > 0
       ? layer.sites
       : Array.isArray(layer?.rows) && layer.rows.length > 0
@@ -1475,7 +1476,8 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
 
   const hasGreenfieldExistingLayerRows = Boolean(
     isGreenfield
-    && greenfieldLayersQuery.data?.layers.some(
+    && Array.isArray(greenfieldLayersQuery.data?.layers)
+    && greenfieldLayersQuery.data.layers.some(
       (l) => (l.layer_id === 'shelter_utilization' || l.layer_id === 'shelter_utilization_baseline')
         && Array.isArray(l.rows)
         && l.rows.length > 0,
@@ -1492,7 +1494,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
   const traceQuery = useQuery({
     queryKey: ['evidence', sessionId, effectiveResultId, 'trace', 0],
     queryFn: () => api.evidence(sessionId!, effectiveResultId!, 'trace', 0, 100),
-    enabled: queryEnabled && (activeTab === 'trace' || rawJson),
+    enabled: queryEnabled,
     retry: false,
   })
 
@@ -1519,14 +1521,22 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
       })
     }
 
-    // Prioritize high-signal greenfield GF_* checks (from tail slice) at the very top of Tab 1
+    // Prioritize high-signal greenfield GF_* checks (from tail slice) strictly first at the top of Tab 1
     if (isGreenfield) {
       const tailItems = greenfieldTailChecksQuery.data?.items ?? []
-      const gfOnly = tailItems.filter((raw) => {
-        const rec = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
-        const cid = String(rec.check_id ?? rec.code ?? '').toUpperCase()
-        return cid.startsWith('GF_') || cid === 'NUMERICAL_RECOMPUTATION'
-      })
+      const gfOnly = tailItems
+        .filter((raw) => {
+          const rec = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
+          const cid = String(rec.check_id ?? rec.code ?? '').toUpperCase()
+          return cid.startsWith('GF_') || cid === 'NUMERICAL_RECOMPUTATION'
+        })
+        .sort((a, b) => {
+          const cidA = String(((a as Record<string, unknown>)?.check_id ?? '')).toUpperCase()
+          const cidB = String(((b as Record<string, unknown>)?.check_id ?? '')).toUpperCase()
+          const isGfA = cidA.startsWith('GF_') ? 0 : 1
+          const isGfB = cidB.startsWith('GF_') ? 0 : 1
+          return isGfA - isGfB
+        })
       for (const raw of gfOnly) {
         const sig = checkSignature(raw)
         if (seen.has(sig)) continue
@@ -1747,9 +1757,10 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
 
   const existingLoadItems = useMemo<ShelterLoadItem[]>(() => {
     const rows: Array<{ shelter_id: string; load?: number; utilization?: number; capacity?: number }> = []
+    const gfLayers = Array.isArray(greenfieldLayersQuery.data?.layers) ? greenfieldLayersQuery.data.layers : []
     const gfUtilRows = isGreenfield
-      ? (greenfieldLayersQuery.data?.layers.find((l) => l.layer_id === 'shelter_utilization')?.rows
-        ?? greenfieldLayersQuery.data?.layers.find((l) => l.layer_id === 'shelter_utilization_baseline')?.rows
+      ? (gfLayers.find((l) => l.layer_id === 'shelter_utilization')?.rows
+        ?? gfLayers.find((l) => l.layer_id === 'shelter_utilization_baseline')?.rows
         ?? [])
       : []
 
@@ -2249,7 +2260,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
               >
                 <div className="ev-hero-top">
                   <div className="ev-hero-score">
-                    <div className="ev-hero-figure num">
+                    <div className={`ev-hero-figure num ${checkStats.total >= 1000 ? 'is-wide' : ''}`}>
                       {checkStats.total > 0 ? (
                         <>
                           {intFmt.format(checkStats.passed)}
@@ -2272,7 +2283,7 @@ export function EvidenceDrawer({ region, shelters, sessionId, resultId, resultRo
                       </strong>
                       <span>
                         {checkStats.isSampled
-                          ? `独立校验引擎共核验 ${intFmt.format(checkStats.total)} 项（当前抽样展示）`
+                          ? `共核验 ${intFmt.format(checkStats.total)} 项（核心约束置顶展示）`
                           : 'HiGHS 求解输出经独立校验引擎逐项复算确认'}
                       </span>
                     </div>

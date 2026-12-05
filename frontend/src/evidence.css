@@ -273,6 +273,15 @@
   white-space: nowrap;
 }
 
+.ev-hero-figure.is-wide {
+  font-size: 25px;
+  letter-spacing: -0.03em;
+}
+
+.ev-hero-figure.is-wide .ev-hero-slash {
+  font-size: 18px;
+}
+
 .ev-hero.is-alert .ev-hero-figure {
   color: var(--dx-vermilion, #D9472B);
 }

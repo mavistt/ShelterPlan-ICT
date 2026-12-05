@@ -328,7 +328,7 @@ describe('EvidenceDrawer (visionOS Deterministic Audit Sheet)', () => {
     expect(screen.getByText('灾后恢复六阶段确定性流水线')).toBeInTheDocument()
     expect(await screen.findByText('容量约束需求分配')).toBeInTheDocument()
     expect(screen.getByText('预算约束全局寻优')).toBeInTheDocument()
-    expect(screen.getByText('网格 #00000-00052')).toBeInTheDocument()
+    expect(await screen.findByText('网格 #00000-00052')).toBeInTheDocument()
     expect(screen.getByText('缺口 24.6 / 24.6 人')).toBeInTheDocument()
   })
 
