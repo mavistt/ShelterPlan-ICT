@@ -1222,6 +1222,100 @@ def test_round9_session_rollback_endpoint(tmp_path):
         conv.close()
 
 
+def test_round9_greenfield_strips_llm_echoed_stale_recovery_budget(tmp_path):
+    """When live LLM echoes session's stale budget_units=6 into plan_new_shelters tool call
+    even though the user prompt specifies no budget cap, StructuredRunner strips the echoed
+    budget so greenfield_plan still reaches >= 90% coverage (while preserving explicit budgets)."""
+    import time
+    from fastapi.testclient import TestClient
+    from agent.api import ConversationService, create_app
+    from agent.b_client import BClient
+    from agent.service import HarnessService
+    from backend.app import app as b_app
+    from tests.module_c.scripted_llm import ScriptedLLM, ScriptedResponse, ok_usage, tool_call
+
+    cfg = HarnessConfig(
+        trace_dir=str(tmp_path / "traces"),
+        default_region_id="shiqi",
+        data_version="shelterplan_module_a_v2.0-demo__shiqi",
+    )
+    b_client = BClient(cfg, client=TestClient(b_app))
+    service = HarnessService(cfg, client=b_client, trace_dir=str(tmp_path / "traces"))
+    llm = ScriptedLLM([
+        # Turn 1: LLM echoes stale budget_units=6 even though prompt has NO budget cap.
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call(
+                "plan_new_shelters",
+                target_coverage_ratio=0.90,
+                facility_mode="hybrid",
+                max_walk_time_min=15,
+                population_demand_ratio=0.2,
+                budget_units=6,
+            )],
+            finish_reason="tool_calls",
+            usage=ok_usage(40, 20),
+        ),
+        # Turn 2: User explicitly requests budget=10 -> must be preserved.
+        ScriptedResponse(
+            content=None,
+            tool_calls=[tool_call(
+                "plan_new_shelters",
+                target_coverage_ratio=0.90,
+                facility_mode="hybrid",
+                max_walk_time_min=15,
+                population_demand_ratio=0.2,
+                budget_units=10,
+            )],
+            finish_reason="tool_calls",
+            usage=ok_usage(40, 20),
+        ),
+    ])
+    conv = ConversationService(
+        cfg, service=service, llm=llm, store_dir=str(tmp_path / "state"), arm="harness_opt",
+    )
+    client = TestClient(create_app(config=cfg, conversation=conv))
+
+    def _run(sid: str, text: str) -> dict:
+        resp = client.post(f"/v1/sessions/{sid}/turns", json={"text": text})
+        assert resp.status_code == 202
+        tid = resp.json()["turn_id"]
+        deadline = time.time() + 20.0
+        body = client.get(f"/v1/turns/{tid}").json()
+        while body["status"] == "RUNNING" and time.time() < deadline:
+            time.sleep(0.05)
+            body = client.get(f"/v1/turns/{tid}").json()
+        return body
+
+    try:
+        sid = client.post("/v1/sessions", json={"region_id": "shiqi"}).json()["session_id"]
+        # Seed stale budget_units=6 in session (as left by a prior disaster_recovery turn).
+        session = service.session_object(sid)
+        session.commit(session.plan_turn({"budget_units": 6.0, "disabled_shelter_ids": ["zs_a0d74bfdf1"]}))
+
+        t_unbounded = _run(
+            sid,
+            "请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。",
+        )
+        assert t_unbounded["status"] == "SUCCEEDED", t_unbounded
+        assert t_unbounded["greenfield"]["budget_units"] is None
+        assert t_unbounded["greenfield"]["achieved_target"] is True
+        assert t_unbounded["greenfield"]["final_coverage_ratio"] >= 0.90
+        view1 = client.get(f"/v1/sessions/{sid}").json()
+        assert view1["params"]["budget_units"] is None
+        assert view1["params"]["disabled_shelter_ids"] == []
+
+        t_capped = _run(
+            sid,
+            "请对石岐街道在预算 10 以内执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟。",
+        )
+        assert t_capped["status"] == "SUCCEEDED", t_capped
+        assert t_capped["greenfield"]["budget_units"] == pytest.approx(10.0)
+        assert t_capped["greenfield"]["total_cost_units"] <= 10.0 + 1e-6
+    finally:
+        conv.close()
+
+
 def test_round9_disaster_recovery_after_stress_test_uses_undamaged_baseline(tmp_path):
     """Running assess -> stress_test -> disaster_recovery in ONE session without reset
     must keep disaster_recovery's Stage 1 baseline undamaged (disabled_shelter_ids == [])."""
@@ -1293,12 +1387,26 @@ def test_round9_disaster_recovery_after_stress_test_uses_undamaged_baseline(tmp_
         assert comp["recovery_ratio"]["status"] == "APPLICABLE"
         assert comp["recovery_ratio"]["value"] > 0
 
+        # 4. Greenfield plan right after disaster_recovery(budget=6) WITHOUT reset must clear
+        # BOTH stale disabled_shelter_ids AND stale budget_units so it achieves >= 90% coverage.
+        t_gf = _run(
+            sid,
+            "请对石岐街道执行新建避难所选址规划，目标覆盖率为90%，建制模式为智能混合，需求比例为0.2，步行时间为15分钟，在达标前提下尽量节省建设资源。",
+        )
+        assert t_gf["status"] == "SUCCEEDED", t_gf
+        assert t_gf["task_type"] == "greenfield_plan"
+        assert t_gf["greenfield"]["achieved_target"] is True
+        assert t_gf["greenfield"]["final_coverage_ratio"] >= 0.90
+        gf_view = client.get(f"/v1/sessions/{sid}").json()
+        assert gf_view["params"]["disabled_shelter_ids"] == []
+        assert gf_view["params"]["budget_units"] is None
+
         # Earlier turns' result_ids remain queryable via /layers & /evidence.
-        for prev_rid in (t_assess["result_id"], t_stress["result_id"]):
+        for prev_rid in (t_assess["result_id"], t_stress["result_id"], t_rec["result_id"]):
             assert client.get(f"/v1/results/{prev_rid}/layers", params={"session_id": sid}).status_code == 200
             assert client.get(f"/v1/results/{prev_rid}/evidence/checks", params={"session_id": sid}).status_code == 200
 
-        # Rolling back disaster_recovery restores stress_test state cleanly.
+        # Rolling back greenfield + disaster_recovery restores stress_test state cleanly.
         rb = client.post(
             f"/v1/sessions/{sid}/rollback",
             json={"keep_turn_ids": [t_assess["turn_id"], t_stress["turn_id"]]},
@@ -1309,5 +1417,6 @@ def test_round9_disaster_recovery_after_stress_test_uses_undamaged_baseline(tmp_
         assert t_assess["result_id"] in rb_view["result_ids"]
         assert t_stress["result_id"] in rb_view["result_ids"]
         assert t_rec["result_id"] not in rb_view["result_ids"]
+        assert t_gf["result_id"] not in rb_view["result_ids"]
     finally:
         conv.close()

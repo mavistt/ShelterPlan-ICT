@@ -81,6 +81,9 @@ _EXPLICIT_CLEAN_BASELINE_RE = re.compile(
     r"评估.{0,24}当前避难服务覆盖情况|全部(?:现状)?场所正常开放|无停用|没有停用|不要停用|现状评估|评估现状|评估.{0,10}当前覆盖"
 )
 _FOLLOWUP_KEEP_STATE_RE = re.compile(r"其它不变|其他不变|其余不变|在此基础上|基础上|再评估|继续|保持")
+_EXPLICIT_BUDGET_RUNNER_RE = re.compile(
+    r"(?:预算|经费|造价|费用|资金|成本)[^\d]{0,12}\d|\d+(?:\.\d+)?\s*(?:单位|个单位)?\s*(?:以内|以下)?\s*(?:的)?(?:预算|经费|造价|费用|资金)"
+)
 
 
 def _mentions_positive_disable(text: str) -> bool:
@@ -464,6 +467,19 @@ class StructuredRunner:
             ):
                 plan.changes["disabled_shelter_ids"] = []
                 plan.reason_codes.append("auto_cleared_stale_disabled_shelters")
+            if (
+                plan.action == "task"
+                and plan.task_type == "greenfield_plan"
+                and not _EXPLICIT_BUDGET_RUNNER_RE.search(text or "")
+            ):
+                if isinstance(plan.parameters, dict) and "budget_units" in plan.parameters:
+                    plan.parameters = {
+                        k: v for k, v in plan.parameters.items() if k != "budget_units"
+                    }
+                    plan.reason_codes.append("stripped_echoed_greenfield_budget_units")
+                if normalized.params.budget_units is not None or params.budget_units is not None:
+                    plan.changes["budget_units"] = None
+                    plan.reason_codes.append("auto_cleared_stale_budget_units")
         except HarnessError as exc:
             field = (exc.details or {}).get("field")
             if exc.code == "GUARD_UNCLEAR_OPERATION" and isinstance(field, str):
