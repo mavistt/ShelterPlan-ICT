@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { AssignmentRow, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
+import type { AssignmentRow, GreenfieldSummary, RegionMetadata, ShelterRecord, TurnEnvelope } from '../api/types'
 import { useWorkspace } from '../state/workspace'
 import { EvidenceDrawer, cleanNumericNoise, formatCleanNumber, formatOptionLabel, humanizeAuditText } from './EvidenceDrawer'
 
@@ -532,5 +532,363 @@ describe('EvidenceDrawer (visionOS Deterministic Audit Sheet)', () => {
     fireEvent.click(screen.getByRole('tab', { name: /场所负荷/ }))
     expect(screen.getByText('Ⅱ档 · +1,200')).toBeInTheDocument()
     expect(screen.getByText('8,800 / 8,800 人')).toBeInTheDocument()
+  })
+
+  it('renders greenfield_plan header, 3-tile summary strip, humanized checks, virtual loads with click-to-fly, G01-G03 trace, and semantic_parse provenance', async () => {
+    const mockGreenfield: GreenfieldSummary = {
+      facility_mode: 'hybrid',
+      target_coverage_ratio: 0.9,
+      achieved_target: true,
+      max_reachable_coverage_ratio: 0.986,
+      baseline_served_demand: 11957.96,
+      final_served_demand: 108558.12,
+      added_served_demand: 96600.16,
+      total_demand: 120343.36,
+      baseline_coverage_ratio: 0.0994,
+      final_coverage_ratio: 0.9021,
+      weighted_walk_time_min: 7.4,
+      walk_catchment_m: 726.5,
+      existing_active_count: 25,
+      existing_served_demand: 11957.96,
+      existing_total_capacity: 25000,
+      total_new_sites: 25,
+      permanent_count: 14,
+      temporary_count: 11,
+      permanent_unit_capacity: 5000,
+      temporary_unit_capacity: 1800,
+      permanent_unit_cost: 5,
+      temporary_unit_cost: 2,
+      new_total_capacity: 89800,
+      new_served_demand: 96600.16,
+      new_capacity_utilization: 0.892,
+      total_cost_units: 92,
+      all_permanent_cost_units: 125,
+      cost_saved_units: 33,
+      cost_saved_ratio: 0.264,
+      proposed_sites: [
+        {
+          site_id: 'GF_PERM_01',
+          name: '莲塘社区·拟建永久所01',
+          facility_type: 'permanent',
+          lon: 113.3812,
+          lat: 22.5364,
+          capacity_persons: 5000,
+          served_persons: 4650,
+          utilization: 0.93,
+          cost_units: 5,
+          covered_nodes: 245,
+          catchment_radius_m: 726.5,
+          nearest_community: '莲塘社区',
+        },
+        {
+          site_id: 'GF_TEMP_02',
+          name: '民生社区·拟建临时所02',
+          facility_type: 'temporary',
+          lon: 113.3741,
+          lat: 22.5289,
+          capacity_persons: 1800,
+          served_persons: 1530,
+          utilization: 0.85,
+          cost_units: 2,
+          covered_nodes: 112,
+          catchment_radius_m: 726.5,
+          nearest_community: '民生社区',
+        },
+      ],
+      pareto_curve: [
+        { target_ratio: 0.75, coverage_ratio: 0.752, served_demand: 90498, cost_units: 66, new_sites: 18, permanent_count: 10, temporary_count: 8 },
+        { target_ratio: 0.90, coverage_ratio: 0.902, served_demand: 108558, cost_units: 92, new_sites: 25, permanent_count: 14, temporary_count: 11 },
+      ],
+    }
+
+    const greenfieldTurn: TurnEnvelope = {
+      turn_id: 't-gf-1',
+      session_id: 's-1',
+      status: 'SUCCEEDED',
+      task_type: 'greenfield_plan',
+      result_id: 'gf-res-88442211',
+      data_version: 'shelterplan_module_a_v2.0-demo__shiqi',
+      timings: { run_ms: 640 },
+      greenfield: mockGreenfield,
+      semantic_parse: {
+        mode: 'llm_tool_call',
+        tool_name: 'plan_new_shelters',
+        arguments: {
+          target_coverage_ratio: 0.9,
+          facility_mode: 'hybrid',
+          max_walk_time_min: 15,
+          population_demand_ratio: 0.2,
+        },
+        summary_zh: '为石岐街道规划 90% 覆盖率的临时/永久混合避难所选址方案',
+      },
+    }
+
+    const gfChecks = [
+      {
+        check_id: 'SERVED_DEMAND_ADDITIVITY',
+        passed: true,
+        observed: { existing_served_demand: 11958, new_served_demand: 96600, final_served_demand: 108558 },
+        expected: 108558,
+      },
+      { check_id: 'ZERO_OVERLOAD', passed: true, observed: 0, expected: 0 },
+      { check_id: 'GREENFIELD_CAPACITY', passed: true, object_id: 'GF_PERM_01', observed: 4650, expected: 5000 },
+      { check_id: 'FACILITY_MUTUAL_EXCLUSION', passed: true, observed: 'hybrid', expected: 'mutually_exclusive' },
+      { check_id: 'WALK_TIME_THRESHOLD', passed: true, observed: 14.6, expected: 15.0 },
+      { check_id: 'ZERO_WASTE_POSTPASS', passed: true, observed: 0, expected: 0 },
+      { check_id: 'TARGET_COVERAGE', passed: true, observed: 0.9021, expected: 0.9 },
+    ]
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/evidence/checks')) {
+        return new Response(JSON.stringify({ section: 'checks', offset: 0, limit: 50, total: gfChecks.length, has_more: false, items: gfChecks }), { status: 200 })
+      }
+      if (url.includes('/evidence/trace')) {
+        return new Response(JSON.stringify({
+          section: 'trace',
+          offset: 0,
+          limit: 100,
+          total: 4,
+          has_more: false,
+          items: [
+            { skill_id: 'G01', duration_ms: 85, status: 'SUCCEEDED', cache_hit: false },
+            { skill_id: 'G02', duration_ms: 340, status: 'SUCCEEDED', cache_hit: false },
+            { skill_id: 'G03', duration_ms: 170, status: 'SUCCEEDED', cache_hit: false },
+            { skill_id: 'S12', duration_ms: 12, status: 'SUCCEEDED', cache_hit: false },
+          ],
+        }), { status: 200 })
+      }
+      if (url.includes('/layers')) {
+        return new Response(JSON.stringify({
+          result_id: greenfieldTurn.result_id,
+          variant: 'auto',
+          layers: [
+            { layer_id: 'proposed_shelters', variant: 'auto', kind: 'point_table', sites: mockGreenfield.proposed_sites },
+            { layer_id: 'shelter_utilization', variant: 'auto', kind: 'point_table', rows: sampleRows },
+          ],
+          deficits: { count: 0, sample: [] },
+          data_version: mockRegion.data_version,
+          data_status: 'DEMO_ONLY',
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ section: 'other', offset: 0, limit: 50, total: 0, has_more: false, items: [] }), { status: 200 })
+    }))
+
+    // Seed stale recoveryPlan to ensure prior disaster recovery state never bleeds onto greenfield_plan audit
+    useWorkspace.setState({
+      recoveryPlan: {
+        budget: 16,
+        damagedIds: ['zs_a0d74bfdf1'],
+        candidates: [{ shelterId: 'zs_9886d2ef6a', capacity: 1200, cost: 5 }],
+      },
+      messages: [{ id: greenfieldTurn.turn_id, role: 'assistant', text: '', createdAt: '2026-12-05T00:00:00Z', turn: greenfieldTurn }],
+    })
+
+    const { container, onClose } = renderDrawer({ resultId: greenfieldTurn.result_id!, resultRows: sampleRows })
+    const dialog = screen.getByRole('dialog', { name: '计算证据与 Verifier 审计' })
+
+    // Header & 3-tile Greenfield Summary Strip
+    expect(screen.getByText('石岐街道 · 临时/永久选址新建规划')).toBeInTheDocument()
+    const gfStrip = screen.getByLabelText('现状覆盖、规划后覆盖与拟建规模')
+    expect(gfStrip.textContent).toContain('9.9%')
+    expect(gfStrip.textContent).toContain('11,958 人')
+    expect(gfStrip.textContent).toContain('90.2%')
+    expect(gfStrip.textContent).toContain('+96,600')
+    expect(gfStrip.textContent).toContain('108,558 人')
+    expect(gfStrip.textContent).toContain('永久 14 · 临时 11')
+    expect(gfStrip.textContent).toContain('成本 92 单位')
+    expect(screen.getByText('HiGHS 选址最优')).toBeInTheDocument()
+    expect(screen.getByText('新建利用率 89%')).toBeInTheDocument()
+    expect(screen.getByText('较纯永久省 26%')).toBeInTheDocument()
+    expect(screen.queryByText(/预算 16/)).not.toBeInTheDocument()
+
+    // Tab 1: Humanized greenfield checks with zero raw site IDs or raw English codes
+    expect(await screen.findByText('现状与拟建服务量守恒')).toBeInTheDocument()
+    expect(screen.getByText('全区避难所零超载校验')).toBeInTheDocument()
+    expect(screen.getByText('临时/永久建制互斥约束')).toBeInTheDocument()
+    expect(screen.getByText('步行可达时间阈值')).toBeInTheDocument()
+    expect(screen.getByText('资源集约与零闲置校验')).toBeInTheDocument()
+    expect(screen.getByText(/「莲塘社区·拟建永久所01」 分配 4,650 人/)).toBeInTheDocument()
+    expect(dialog.textContent).not.toContain('GF_PERM_01')
+    expect(dialog.textContent).not.toContain('GF_TEMP_02')
+    expect(dialog.textContent).not.toContain('ZERO_OVERLOAD')
+    expect(dialog.textContent).not.toContain('门控')
+
+    // Tab 2: Virtual planned shelters pinned at top with cyan/amber pills + click-to-fly
+    fireEvent.click(screen.getByRole('tab', { name: /场所负荷/ }))
+    expect(screen.getByText('拟建虚拟避难所（尚未建设）')).toBeInTheDocument()
+    expect(screen.getByText('现状已建避难场所')).toBeInTheDocument()
+    expect(screen.getByText('拟建永久')).toBeInTheDocument()
+    expect(screen.getByText('拟建临时')).toBeInTheDocument()
+    expect(container.querySelector('.ev-role-badge.is-virtual-perm')).toBeInTheDocument()
+    expect(container.querySelector('.ev-role-badge.is-virtual-temp')).toBeInTheDocument()
+    expect(container.querySelector('.ev-load-fill.tone-virtual-perm')).toBeInTheDocument()
+    expect(container.querySelector('.ev-load-fill.tone-virtual-temp')).toBeInTheDocument()
+    expect(screen.getByText('4,650 / 5,000 人')).toBeInTheDocument()
+    expect(screen.getByText('1,530 / 1,800 人')).toBeInTheDocument()
+    expect(screen.queryByText('受灾停用')).not.toBeInTheDocument()
+
+    // Tab 3: G01-G03 skills + semantic_parse tool-call provenance
+    fireEvent.click(screen.getByRole('tab', { name: /执行轨迹/ }))
+    expect(screen.getByText('语义拆解与工具调用溯源')).toBeInTheDocument()
+    expect(screen.getByText('模型原生工具调用')).toBeInTheDocument()
+    expect(screen.getByText('新建避难所选址规划')).toBeInTheDocument()
+    expect(screen.getByText('plan_new_shelters')).toBeInTheDocument()
+    expect(screen.getByText('目标覆盖 90%')).toBeInTheDocument()
+    expect(screen.getByText('建制 智能混合')).toBeInTheDocument()
+    expect(await screen.findByText('盲区空间聚类与候选选址')).toBeInTheDocument()
+    expect(screen.getByText('临时/永久混合选址 MILP')).toBeInTheDocument()
+    expect(screen.getByText('帕累托边际效用扫描')).toBeInTheDocument()
+    expect(screen.getByText('证据链与证书封装')).toBeInTheDocument()
+
+    // Raw JSON includes unmodified greenfield_summary and semantic_parse
+    fireEvent.click(screen.getByRole('button', { name: '原始 JSON' }))
+    expect(screen.getByText(/greenfield_summary/)).toBeInTheDocument()
+    expect(screen.getByText(/plan_new_shelters/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '结构化视图' }))
+
+    // Switch back to loads and click virtual shelter row -> flies to virtual coordinates & closes
+    fireEvent.click(screen.getByRole('tab', { name: /场所负荷/ }))
+    fireEvent.click(screen.getByRole('button', { name: /莲塘社区·拟建永久所01/ }))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    const state = useWorkspace.getState()
+    expect(state.selectedShelterId).toBe('GF_PERM_01')
+    expect(state.flyToTarget?.lon).toBeCloseTo(113.3812, 4)
+    expect(state.flyToTarget?.lat).toBeCloseTo(22.5364, 4)
+  })
+
+  it('fetches and humanizes all 6 backend GF_* verifier checks from tail slice when baseline checks exceed page size', async () => {
+    const gfTailChecks = [
+      {
+        check_id: 'GF_DEMAND_CONSERVATION',
+        passed: true,
+        observed: { existing_served: 11957.96, new_served: 96600.16, final_served: 108558.12 },
+        limit: 120343.36,
+        message: 'Existing + new served demand matches total allocation and stays within total regional demand.',
+      },
+      {
+        check_id: 'GF_SNAP_AND_NODE_BOUNDS',
+        passed: true,
+        observed: { max_node_excess: 0.0, all_snap_ok: true },
+        limit: 0.0,
+        message: 'All fine-grid allocations respect residual node demand and road snap_ok admission.',
+      },
+      {
+        check_id: 'GF_SITE_CAPACITY_BOUND',
+        passed: true,
+        observed: 0.0,
+        limit: 0.0,
+        message: 'Every proposed virtual shelter respects its temporary/permanent capacity ceiling.',
+      },
+      {
+        check_id: 'GF_WALK_CATCHMENT_BOUND',
+        passed: true,
+        observed: 718.42,
+        limit: 726.56,
+        message: 'All assigned fine demand nodes lie within the Module A equivalent walking catchment radius.',
+      },
+      {
+        check_id: 'GF_FACILITY_MODE_AND_GEO',
+        passed: true,
+        observed: { facility_mode: 'hybrid', permanent: 14, temporary: 11 },
+        limit: 'hybrid',
+        message: 'Proposed sites conform to facility_mode policy, unique IDs, and WGS84 coordinates.',
+      },
+      {
+        check_id: 'GF_COST_AND_LIMITS',
+        passed: true,
+        observed: { total_cost_units: 92, total_new_sites: 25 },
+        limit: { budget_units: null, max_new_sites: null },
+        message: 'Total cost equals 5*permanent + 2*temporary and obeys optional budget/site caps.',
+      },
+    ]
+
+    const gfTurn: TurnEnvelope = {
+      turn_id: 't-gf-tail',
+      session_id: 's-1',
+      status: 'SUCCEEDED',
+      task_type: 'greenfield_plan',
+      result_id: 'gf-res-tail-7766',
+      greenfield: {
+        facility_mode: 'hybrid',
+        target_coverage_ratio: 0.9,
+        achieved_target: true,
+        max_reachable_coverage_ratio: 0.986,
+        baseline_served_demand: 11957.96,
+        final_served_demand: 108558.12,
+        added_served_demand: 96600.16,
+        total_demand: 120343.36,
+        baseline_coverage_ratio: 0.0994,
+        final_coverage_ratio: 0.9021,
+        weighted_walk_time_min: 7.4,
+        walk_catchment_m: 726.56,
+        existing_active_count: 25,
+        existing_served_demand: 11957.96,
+        existing_total_capacity: 25000,
+        total_new_sites: 25,
+        permanent_count: 14,
+        temporary_count: 11,
+        permanent_unit_capacity: 5000,
+        temporary_unit_capacity: 1800,
+        permanent_unit_cost: 5,
+        temporary_unit_cost: 2,
+        new_total_capacity: 89800,
+        new_served_demand: 96600.16,
+        new_capacity_utilization: 0.892,
+        total_cost_units: 92,
+        all_permanent_cost_units: 125,
+        cost_saved_units: 33,
+        cost_saved_ratio: 0.264,
+        proposed_sites: [],
+        pareto_curve: [],
+      },
+    }
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/evidence/checks') && url.includes('offset=0')) {
+        return new Response(JSON.stringify({
+          section: 'checks',
+          offset: 0,
+          limit: 50,
+          total: 7766,
+          has_more: true,
+          items: [
+            { check_id: 'REGION_ID', passed: true, observed: 'shiqi', limit: 'shiqi' },
+            { check_id: 'DEMAND_CONSERVATION', passed: true, object_id: 'shiqi__d_00000_00001', observed: { served: 12, deficit: 0, demand: 12 } },
+          ],
+        }), { status: 200 })
+      }
+      if (url.includes('/evidence/checks') && url.includes('offset=7754')) {
+        return new Response(JSON.stringify({
+          section: 'checks',
+          offset: 7754,
+          limit: 12,
+          total: 7766,
+          has_more: false,
+          items: gfTailChecks,
+        }), { status: 200 })
+      }
+      return new Response(JSON.stringify({ section: 'other', offset: 0, limit: 50, total: 0, has_more: false, items: [] }), { status: 200 })
+    }))
+
+    useWorkspace.setState({
+      messages: [{ id: gfTurn.turn_id, role: 'assistant', text: '', createdAt: '2026-12-05T00:00:00Z', turn: gfTurn }],
+    })
+
+    renderDrawer({ resultId: gfTurn.result_id!, resultRows: [] })
+    const dialog = screen.getByRole('dialog', { name: '计算证据与 Verifier 审计' })
+
+    expect(await screen.findByText('现状与拟建服务量守恒')).toBeInTheDocument()
+    expect(screen.getByText('路网吸附准入与网格需求边界')).toBeInTheDocument()
+    expect(screen.getByText('拟建场所零超载校验')).toBeInTheDocument()
+    expect(screen.getByText('步行可达服务半径校验')).toBeInTheDocument()
+    expect(screen.getByText('临时/永久建制互斥与坐标合规')).toBeInTheDocument()
+    expect(screen.getByText('建设成本核算与规模约束')).toBeInTheDocument()
+    expect(screen.getByText(/最远需求网格分配路网距离 718 米/)).toBeInTheDocument()
+    expect(screen.getByText(/按 5×永久 \+ 2×临时 精确核算总成本 92 单位/)).toBeInTheDocument()
+    expect(dialog.textContent).not.toContain('GF_DEMAND_CONSERVATION')
+    expect(dialog.textContent).not.toContain('Existing + new served demand')
+    expect(dialog.textContent).not.toContain('snap_ok')
   })
 })
