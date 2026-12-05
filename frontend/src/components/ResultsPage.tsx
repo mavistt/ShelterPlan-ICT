@@ -923,10 +923,21 @@ function RecoveryResults({
   )
   const damagedPillText = useMemo(() => {
     if (!damagedNames.length) return ''
+    if (headerExtra) {
+      const shortLead = compactShelterLabel(damagedNames[0], 5)
+      return damagedNames.length === 1 ? `${shortLead} 停用` : `${shortLead} 等 ${damagedNames.length} 处停用`
+    }
     const lead = compactDamageHeroName(damagedNames[0])
     if (damagedNames.length === 1) return `${lead} 受灾停用`
     return `${lead} 等 ${damagedNames.length} 处受灾停用`
-  }, [damagedNames])
+  }, [damagedNames, headerExtra])
+
+  const pillConditionsText = useMemo(
+    () => (headerExtra
+      ? conditionsLabel.replace(/\s*分钟步行\s*·\s*/, '分 · ').replace(/\s*需求$/, '')
+      : conditionsLabel),
+    [conditionsLabel, headerExtra],
+  )
 
   const totalCost = num(comp.recovered?.total_cost_units)
   const budget = num(comp.budget_units) ?? num(comp.recovered?.budget_units) ?? recoveryPlan?.budget ?? null
@@ -1144,7 +1155,7 @@ function RecoveryResults({
                 </span>
               )}
               {budget !== null && <span className="rp-pill num">预算 {budget} 单位</span>}
-              <span className="rp-pill">{conditionsLabel}</span>
+              <span className="rp-pill">{pillConditionsText}</span>
             </div>
             <div className="rp-pill-bar-right">
               {headerExtra}
