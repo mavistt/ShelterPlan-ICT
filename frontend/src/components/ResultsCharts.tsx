@@ -36,12 +36,12 @@ const PINE_DEEP = '#0A5E4D'
 const VERMILION = '#D9472B'
 const BLUE = '#2F6BFF'
 const BLUE_LIGHT = '#5B8CFF'
-const CYAN = '#0284C7'
-const CYAN_LIGHT = '#38BDF8'
-const CYAN_DEEP = '#0369A1'
-const AMBER = '#D97706'
-const AMBER_LIGHT = '#F59E0B'
-const AMBER_DEEP = '#B45309'
+const VPERM = '#6D28D9'
+const VPERM_LIGHT = '#A78BFA'
+const VPERM_DEEP = '#5B21B6'
+const VTEMP = '#0284C7'
+const VTEMP_LIGHT = '#38BDF8'
+const VTEMP_DEEP = '#0369A1'
 const SLATE_FULL = '#3A3F4A'
 const SLATE_MID = '#64748B'
 const SLATE_LIGHT = '#94A3B8'
@@ -227,8 +227,8 @@ function formatAxisPeople(v: number): string {
 }
 
 function formatFacilityModeBadge(mode: FacilityMode): { label: string; className: string } {
-  if (mode === 'temporary') return { label: '仅临时避难所', className: 'vz-pill-amber' }
-  if (mode === 'permanent') return { label: '仅永久避难所', className: 'vz-pill-cyan' }
+  if (mode === 'temporary') return { label: '仅临时避难所', className: 'vz-pill-cyan' }
+  if (mode === 'permanent') return { label: '仅永久避难所', className: 'vz-pill-vperm' }
   return { label: '智能混合 · 省资源', className: 'tone-pine' }
 }
 
@@ -2918,8 +2918,8 @@ export function GreenfieldPlanDashboard({
           smooth: 0.24,
           symbol: 'circle',
           symbolSize: 6.5,
-          lineStyle: { width: 2.6, color: CYAN },
-          itemStyle: { color: '#FFFFFF', borderColor: CYAN, borderWidth: 2 },
+          lineStyle: { width: 2.6, color: VTEMP },
+          itemStyle: { color: '#FFFFFF', borderColor: VTEMP, borderWidth: 2 },
           areaStyle: {
             color: {
               type: 'linear',
@@ -3060,8 +3060,8 @@ export function GreenfieldPlanDashboard({
         utilPct: existCap > 0 ? Math.min(100, (existServed / existCap) * 100) : 0,
         solid: '#475569',
         gradTop: '#64748B',
-        tint: 'rgba(100, 116, 139, 0.17)',
-        border: '#64748B',
+        tint: 'rgba(100, 116, 139, 0.15)',
+        border: 'rgba(100, 116, 139, 0.65)',
         text: INK_2,
       },
       {
@@ -3071,11 +3071,11 @@ export function GreenfieldPlanDashboard({
         cap: pCap,
         served: pServed,
         utilPct: pCap > 0 ? Math.min(100, (pServed / pCap) * 100) : 0,
-        solid: CYAN,
-        gradTop: CYAN_LIGHT,
-        tint: 'rgba(2, 132, 199, 0.17)',
-        border: CYAN,
-        text: CYAN_DEEP,
+        solid: VPERM,
+        gradTop: VPERM_LIGHT,
+        tint: 'rgba(109, 40, 217, 0.11)',
+        border: 'rgba(109, 40, 217, 0.60)',
+        text: VPERM_DEEP,
       },
       {
         key: 'temporary',
@@ -3084,11 +3084,11 @@ export function GreenfieldPlanDashboard({
         cap: tCap,
         served: tServed,
         utilPct: tCap > 0 ? Math.min(100, (tServed / tCap) * 100) : 0,
-        solid: AMBER,
-        gradTop: AMBER_LIGHT,
-        tint: 'rgba(217, 119, 6, 0.17)',
-        border: AMBER,
-        text: AMBER_DEEP,
+        solid: VTEMP,
+        gradTop: VTEMP_LIGHT,
+        tint: 'rgba(2, 132, 199, 0.11)',
+        border: 'rgba(2, 132, 199, 0.60)',
+        text: VTEMP_DEEP,
       },
     ]
   }, [
@@ -3260,7 +3260,7 @@ export function GreenfieldPlanDashboard({
             + commLine
             + `<div>实际承接：<b>${intFmt.format(Math.round(site.served_persons))}</b> / ${intFmt.format(Math.round(site.capacity_persons))} 人（<b>${dec1Fmt.format(site.utilization * 100)}%</b>）</div>`
             + `<div>成本：<b>${formatCostUnits(site.cost_units)}</b> 单位 · 覆盖 <b>${intFmt.format(site.covered_nodes)}</b> 个网格</div>`
-            + (onLocateSite ? `<div style="margin-top:4px;color:${CYAN};font-weight:600">点击柱条定位 3D 虚拟柱体</div>` : '')
+            + (onLocateSite ? `<div style="margin-top:4px;color:${site.facility_type === 'permanent' ? VPERM : VTEMP};font-weight:600">点击柱条定位 3D 虚拟柱体</div>` : '')
           )
         },
       },
@@ -3309,12 +3309,12 @@ export function GreenfieldPlanDashboard({
                   y2: 0,
                   colorStops: isPerm
                     ? [
-                        { offset: 0, color: CYAN },
-                        { offset: 1, color: CYAN_LIGHT },
+                        { offset: 0, color: VPERM },
+                        { offset: 1, color: VPERM_LIGHT },
                       ]
                     : [
-                        { offset: 0, color: AMBER },
-                        { offset: 1, color: AMBER_LIGHT },
+                        { offset: 0, color: VTEMP },
+                        { offset: 1, color: VTEMP_LIGHT },
                       ],
                 },
               },
@@ -3323,7 +3323,7 @@ export function GreenfieldPlanDashboard({
                 position: 'right',
                 distance: 5,
                 formatter: `${intFmt.format(Math.round(site.served_persons))}人 · ${Math.round(site.utilization * 100)}%`,
-                color: isPerm ? CYAN_DEEP : AMBER_DEEP,
+                color: isPerm ? VPERM_DEEP : VTEMP_DEEP,
                 fontSize: 10.5,
                 fontWeight: 700,
                 fontFamily: NUM_FONT,
@@ -3500,7 +3500,9 @@ export function GreenfieldPlanDashboard({
               <div key={m.key} className="vz-gf-mix-cell">
                 <div className="vz-gf-mix-head">
                   <span><i style={{ background: m.solid }} />{m.label}</span>
-                  <b className="num">{m.cap > 0 ? `${Math.round(m.utilPct)}%` : '—'}</b>
+                  <b className="num" style={{ color: m.cap > 0 ? m.text : undefined }}>
+                    {m.cap > 0 ? `${Math.round(m.utilPct)}%` : '—'}
+                  </b>
                 </div>
                 <strong className="vz-gf-mix-val num">{formatWanPeople(m.served)}人</strong>
                 <span className="vz-gf-mix-sub num">容量 {formatWanPeople(m.cap)}</span>
@@ -3537,8 +3539,8 @@ export function GreenfieldPlanDashboard({
 
           <div className="vz-card-foot">
             <div className="vz-swatches">
-              <span><i style={{ background: CYAN }} />永久 {intFmt.format(greenfield.permanent_unit_capacity)}人</span>
-              <span><i style={{ background: AMBER }} />临时 {intFmt.format(greenfield.temporary_unit_capacity)}人</span>
+              <span><i style={{ background: VPERM }} />永久 {intFmt.format(greenfield.permanent_unit_capacity)}人</span>
+              <span><i style={{ background: VTEMP }} />临时 {intFmt.format(greenfield.temporary_unit_capacity)}人</span>
             </div>
             <span className="num">前 {topSites.length} 处占 {dec1Fmt.format(topSitesSharePct)}%</span>
           </div>

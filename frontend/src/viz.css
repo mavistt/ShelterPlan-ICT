@@ -70,14 +70,14 @@
 
 .vz-gf .rp-pill.vz-pill-cyan,
 .vz-card .rp-pill.vz-pill-cyan {
-  background: rgba(2, 132, 199, 0.11);
-  color: #0369A1;
+  background: var(--dx-vtemp-soft, rgba(2, 132, 199, 0.11));
+  color: var(--dx-vtemp-deep, #0369A1);
 }
 
-.vz-gf .rp-pill.vz-pill-amber,
-.vz-card .rp-pill.vz-pill-amber {
-  background: rgba(217, 119, 6, 0.11);
-  color: #B45309;
+.vz-gf .rp-pill.vz-pill-vperm,
+.vz-card .rp-pill.vz-pill-vperm {
+  background: var(--dx-vperm-soft, rgba(109, 40, 217, 0.11));
+  color: var(--dx-vperm-deep, #5B21B6);
 }
 
 .vz-baseline .vz-tone-pine,
@@ -103,12 +103,12 @@
 
 .vz-gf .vz-tone-cyan,
 .vz-card .vz-tone-cyan {
-  color: #0284C7;
+  color: var(--dx-vtemp, #0284C7);
 }
 
-.vz-gf .vz-tone-amber,
-.vz-card .vz-tone-amber {
-  color: #D97706;
+.vz-gf .vz-tone-vperm,
+.vz-card .vz-tone-vperm {
+  color: var(--dx-vperm, #6D28D9);
 }
 
 /* Swatches & Legend Dots */
@@ -1067,8 +1067,8 @@
   flex-direction: column;
   gap: 11px;
   background:
-    radial-gradient(540px 210px at 0% 0%, rgba(2, 132, 199, 0.085), transparent 68%),
-    radial-gradient(460px 210px at 100% 0%, rgba(217, 119, 6, 0.065), transparent 68%),
+    radial-gradient(540px 210px at 0% 0%, rgba(109, 40, 217, 0.075), transparent 68%),
+    radial-gradient(480px 210px at 100% 0%, rgba(2, 132, 199, 0.075), transparent 68%),
     var(--dx-surface-strong, rgba(255, 255, 255, 0.92));
 }
 
