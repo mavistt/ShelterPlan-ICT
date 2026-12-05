@@ -1,0 +1,4 @@
+﻿arm_id,arm_label,model,total_tasks,full_pass_count,full_pass_rate,exec_tasks,exec_pass_rate,numeric_accuracy_rate,constraint_violation_count,constraint_violation_rate,clarify_refuse_rate,clarify_rate,refuse_rate,mean_llm_calls,mean_prompt_tokens,mean_completion_tokens,mean_latency_s,runtime_errors
+direct_llm,Arm 1: Direct LLM (gemma4:e2b),gemma4:e2b,24,5,0.2083,16,0.0,0.0,17,0.7083,0.625,1.0,0.25,1.12,169.8,129.6,4.5,0
+flat_tool_agent,Arm 2: Flat Tool Agent (gemma4:e2b),gemma4:e2b,24,5,0.2083,16,0.0,0.0,19,0.7917,0.625,1.0,0.25,2.5,2612.6,196.4,6.3,0
+shelterplan_harness,Arm 3: ShelterPlan Tool + Harness (gemma4:e2b),gemma4:e2b,24,23,0.9583,16,0.9375,0.9375,1,0.0417,1.0,1.0,1.0,0.96,1646.9,43.0,4.16,0

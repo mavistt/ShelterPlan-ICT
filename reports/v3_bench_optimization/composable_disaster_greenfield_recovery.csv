@@ -1,0 +1,7 @@
+﻿workflow,step,task_type,disabled_shelters,base_greenfield_sites,baseline_served,final_served,delta_served,final_coverage_ratio,new_sites,cost_units,extra_check,verification_status,elapsed_s
+W0_peacetime_baseline,1_assess,assess,,0,11957.97,11957.97,0.0,0.0994,0,0.0,,PASS_DEMO,2.385
+W1_disaster_then_greenfield,1_stress_test,stress_test,zs_a0d74bfdf1(孙中山纪念堂前广场),0,11957.97,7157.97,-4800.0,0.0595,0,0.0,,PASS_DEMO,0.855
+W1_disaster_then_greenfield,2_disaster_aware_greenfield,greenfield_plan,zs_a0d74bfdf1(孙中山纪念堂前广场),0,7157.97,111918.6,104760.63,0.93,48,117.0,GF_DISABLED_SHELTER_EXCLUSION=True;active=24;P=7;T=41,PASS_DEMO,1.722
+W2_greenfield_then_stress_recovery,1_peacetime_greenfield,greenfield_plan,,0,11957.97,112422.39,100464.43,0.9342,47,112.0,P=6;T=41;util=0.968,PASS_DEMO,1.766
+W2_greenfield_then_stress_recovery,2_post_greenfield_stress_test,stress_test,zs_a0d74bfdf1(孙中山纪念堂前广场),47,112422.39,108957.78,-3464.61,0.9054,47,0.0,base_gf_sites=47,PASS_DEMO,2.256
+W2_greenfield_then_stress_recovery,3_post_greenfield_disaster_recovery,disaster_recovery,zs_a0d74bfdf1(孙中山纪念堂前广场),47,108957.78,111497.78,2540.0,0.9265,47,12.0,aug_base=113156.85;selected=4;checks=22,PASS_DEMO,25.242
