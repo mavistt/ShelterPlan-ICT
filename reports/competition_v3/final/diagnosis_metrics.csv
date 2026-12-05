@@ -1,0 +1,4 @@
+benchmark,method_id,case_count,macro_f1,coverage_only_is_unclassified
+diagnosis_v3,coverage_only,24,0.0,True
+diagnosis_v3,simple_rule,24,1.0,False
+diagnosis_v3,shelterplan,24,1.0,False

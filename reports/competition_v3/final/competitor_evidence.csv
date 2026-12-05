@@ -1,0 +1,7 @@
+product,capability,official_source_url,checked_date,comparison_type,test_status,raw_evidence_path,limitations
+ShelterPlan,"service assessment, cause diagnosis, recovery options and independent verifier",repo:backend/engine.py,2026-12-05,implemented_local_reference,RUN_LOCAL_DEMO_ONLY,raw/scenario_runs/,not a field-verified emergency planning result
+Amap Open Platform,route planning and LBS web APIs,https://developer.amap.com/api/webservice/guide/api/newroute,2026-12-05,official_functional_reference,NOT_RUN,,no key/request/coordinate conversion experiment in this run
+ArcGIS Network Analyst,capacitated location-allocation algorithms,https://pro.arcgis.com/en/pro-app/3.4/help/analysis/networks/algorithms-used-by-network-analyst.htm,2026-12-05,official_functional_reference,NOT_RUN,,no ArcGIS license or live call
+Esri Emergency Shelter Management,shelter status and occupancy management,https://doc.arcgis.com/en/arcgis-solutions/12.1/reference/introduction-to-emergency-shelter-management.htm,2026-12-05,official_functional_reference,NOT_RUN,,document comparison only
+ArcGIS Online,location-allocation credits and hosted GIS analysis,https://doc.arcgis.com/en/arcgis-online/analyze/credits-analysis-mv.htm,2026-12-05,official_cost_reference,NOT_RUN,,no paid operation measured
+Google Maps Platform,Routes and Route Matrix,https://developers.google.com/maps/billing-and-pricing/pricing,2026-12-05,official_cost_reference,NOT_RUN,,no API key or live request

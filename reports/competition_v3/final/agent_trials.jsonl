@@ -1,0 +1,1 @@
+{"task_id": "TASK4_AGENT_EVAL_NOT_RUN", "arm": "NOT_RUN", "model_id": null, "run_id": "v3-20261205T071359Z-ac730fbb", "expected": null, "observed": null, "complete_pass": false, "correct_clarification": false, "correct_refusal": false, "violations": ["NO_MODEL_AUTHORIZATION"], "latency_s": null, "tokens_in": null, "tokens_out": null, "tool_calls": null, "trace_path": null}

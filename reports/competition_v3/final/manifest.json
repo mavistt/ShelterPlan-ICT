@@ -1,0 +1,754 @@
+{
+  "schema_version": 1,
+  "benchmark_version": "shelterplan-benchmark-v3",
+  "run_id": "v3-20261205T071359Z-ac730fbb",
+  "generated_at_utc": "2026-12-05T07:41:29.355831+00:00",
+  "mode": "all",
+  "commit": "cd692cae22d9df90f9f7e094ed83c02f76e658f5",
+  "baseline_remote_integration_commit": "94ae9c9c44a9275d1ceb4cd9c1d076a83463a9a1",
+  "source_branch_content": "integration/composite-recovery-eval baseline + Benchmark V3 evidence exports; prior V2 evidence reused by reference",
+  "scenario_count": 24,
+  "scenario_ids": [
+    "v3-shiqi-none-r10-t10",
+    "v3-shiqi-none-r10-t15",
+    "v3-shiqi-none-r20-t10",
+    "v3-shiqi-none-r20-t15",
+    "v3-shiqi-capacity_loss-r10-t10",
+    "v3-shiqi-capacity_loss-r10-t15",
+    "v3-shiqi-capacity_loss-r20-t10",
+    "v3-shiqi-capacity_loss-r20-t15",
+    "v3-shiqi-shelter_closed-r10-t10",
+    "v3-shiqi-shelter_closed-r10-t15",
+    "v3-shiqi-shelter_closed-r20-t10",
+    "v3-shiqi-shelter_closed-r20-t15",
+    "v3-east_district-none-r10-t10",
+    "v3-east_district-none-r10-t15",
+    "v3-east_district-none-r20-t10",
+    "v3-east_district-none-r20-t15",
+    "v3-east_district-capacity_loss-r10-t10",
+    "v3-east_district-capacity_loss-r10-t15",
+    "v3-east_district-capacity_loss-r20-t10",
+    "v3-east_district-capacity_loss-r20-t15",
+    "v3-east_district-shelter_closed-r10-t10",
+    "v3-east_district-shelter_closed-r10-t15",
+    "v3-east_district-shelter_closed-r20-t10",
+    "v3-east_district-shelter_closed-r20-t15"
+  ],
+  "crs": "EPSG:4326",
+  "coordinate_order": "longitude,latitude",
+  "seeds": {
+    "diagnosis": 20261205,
+    "hardbench": 20261205
+  },
+  "data": {
+    "shiqi": {
+      "region_id": "shiqi",
+      "data_version": "shelterplan_module_a_v2.0-demo__shiqi",
+      "data_status": "DEMO_ONLY",
+      "source_manifest_sha256": "1b7f3891270d105bc1992251d324ea8a51992ce8af44de69cba630d7569fc718",
+      "release_status": "DEMO_ONLY",
+      "freeze_shelter_id": "zs_a0d74bfdf1",
+      "candidate_project_ids": [
+        "zs_a0d74bfdf1",
+        "zs_7c10257791",
+        "zs_ba9e4c3236",
+        "zs_f1e6d13f73",
+        "zs_b4877c9de8",
+        "zs_3fa8ce2b1e",
+        "zs_c8867d526a",
+        "zs_59c4ec7386"
+      ]
+    },
+    "east_district": {
+      "region_id": "east_district",
+      "data_version": "shelterplan_module_a_v2.0-demo__east_district",
+      "data_status": "DEMO_ONLY",
+      "source_manifest_sha256": "5ed4a9bf13073f966612428076e949d477f70e5679e4a0767e38139e49a831cc",
+      "release_status": "DEMO_ONLY",
+      "freeze_shelter_id": "zs_1b4df7920b",
+      "candidate_project_ids": [
+        "zs_1b4df7920b",
+        "zs_251667c58b",
+        "zs_60213118ec",
+        "zs_e016bde4b3",
+        "zs_737caba8e8",
+        "zs_6358642b6f",
+        "zs_fed820d94e",
+        "zs_1a562fd2ec"
+      ]
+    }
+  },
+  "evidence_status": "DEMO_ONLY; not field verified and not a real emergency-planning claim",
+  "cost_semantics": "Recovery costs are abstract benchmark units; no currency conversion.",
+  "files": {
+    "agent_trials.jsonl": {
+      "bytes": 377,
+      "sha256": "377b07b49234b13bd9736329a9dbddb757a10dd9a765dad57993ca492c36759e"
+    },
+    "competitor_evidence.csv": {
+      "bytes": 1471,
+      "sha256": "9c6355c7f048d6022a85296d591040b1892251ed6847f06cfa68ae6345692c1b"
+    },
+    "costs.csv": {
+      "bytes": 55523,
+      "sha256": "cb9a9c6837e49b2a18da624cbc8c4390d5c16fad57f5387f91902329011147ae"
+    },
+    "diagnosis_metrics.csv": {
+      "bytes": 189,
+      "sha256": "dbe1e2d96a345237108c9f0d476e22a13e742d2289999c9323ceb81018dd7182"
+    },
+    "gap_reasons.csv": {
+      "bytes": 25509,
+      "sha256": "65d2db8c66bd54292494178244ed5d1533d2ae4380020450bcca7bc9d0784d56"
+    },
+    "hardbench_results.csv": {
+      "bytes": 26112,
+      "sha256": "09880472e75ca806172df46b08fc53508d71e8225549a8c794ec1e798c5f1c68"
+    },
+    "MAP_PACKAGE_PATH.md": {
+      "bytes": 758,
+      "sha256": "5754cf9e591a9dfd4943ed7f6406a4f35f8ac838402032105ed3388836895f70"
+    },
+    "maps/base/east_district_boundary.geojson": {
+      "bytes": 3131,
+      "sha256": "8a565681b49b1e53b7d7ee09714bd007c1b1943542afe5dd93f6ddfa454ea338"
+    },
+    "maps/base/east_district_road_edges.geojson": {
+      "bytes": 46126124,
+      "sha256": "fe53472c57c3f742cf98583382fc983bf38e551bb611dec15e5bc4b8f9ca02d1"
+    },
+    "maps/base/LICENSES.md": {
+      "bytes": 570,
+      "sha256": "f6dbd0834c43a96048d081c44bd4ba183a59bccd6a9eabd05f481f0f982dae4f"
+    },
+    "maps/base/shiqi_boundary.geojson": {
+      "bytes": 3110,
+      "sha256": "53336d0ba7d140dbdae8af7b6d77255beddd54f14b3b652f11a569d95f94551b"
+    },
+    "maps/base/shiqi_road_edges.geojson": {
+      "bytes": 15162888,
+      "sha256": "a8b566461e5d1a69ec0b64f161791b6dc3292ead65de069b78583b44dde9b56e"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t10/demand_results.geojson": {
+      "bytes": 15975902,
+      "sha256": "8cf73576d5afacbcdce3fc7cdb23fef8a1e80c3587b52f6cb1b91824afdff71f"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t10/gap_reasons.geojson": {
+      "bytes": 8625711,
+      "sha256": "2acd5bb4a8ad2f21d17c674f2d9fbf7490f5df24fd9151ce191e036ca451dc87"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t10/map_meta.json": {
+      "bytes": 1401,
+      "sha256": "114be6b8576fc80718860fbc734a09c8fb8035e4b507c88cc10eb4419cab1664"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t10/recovery_projects.geojson": {
+      "bytes": 39872,
+      "sha256": "1f46934e8d05ed182188656c78b3b766b1dfcb88c8a782ac444ceca4e77632c0"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t10/shelters.geojson": {
+      "bytes": 11746,
+      "sha256": "50f359b6e890e696a156bfbf0ea0e43231a19eaddc9102990e159e6861323568"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t15/demand_results.geojson": {
+      "bytes": 16002812,
+      "sha256": "feec2da6d3cec5f5a431e10f863ebf05f214bd70bb2a69bff1c6a1b1940cd9cc"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t15/gap_reasons.geojson": {
+      "bytes": 8591597,
+      "sha256": "63ccacd1b78f3453785799a63d4f39dcc1275a39ebf7a62924fd2bf0f5a51846"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t15/map_meta.json": {
+      "bytes": 1402,
+      "sha256": "3ab434607357c9e9e81774ed489b8c1b8cb47dd01a7c094ac2f2aab00d1abb57"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t15/recovery_projects.geojson": {
+      "bytes": 39872,
+      "sha256": "b513b7d48f5bfc8636442c83287d30e0cacc8fdd4257cce49a65568f1b3e524d"
+    },
+    "maps/v3-east_district-capacity_loss-r10-t15/shelters.geojson": {
+      "bytes": 11759,
+      "sha256": "df7b5dc2161386758f75d618553c86bbb0d16c56800ed6015af66b87b6838908"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t10/demand_results.geojson": {
+      "bytes": 15970528,
+      "sha256": "8e5d79d0ce0a653c691536acc959222b64786af918e5a358ce5f0f3cccbe056b"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t10/gap_reasons.geojson": {
+      "bytes": 8646441,
+      "sha256": "3ee2bf0a8c37e44e9fac0f47ab9c110a84ee86c39a0234e35360a9a3c3602079"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t10/map_meta.json": {
+      "bytes": 1401,
+      "sha256": "67350a6b4a762739c45808aab968782312f0e48fc8fe161530c6dbec2d6f3cf8"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t10/recovery_projects.geojson": {
+      "bytes": 39872,
+      "sha256": "f143811b3708213e3f1c161448374b92ff99b8d665bb59ca716a305b1b663a28"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t10/shelters.geojson": {
+      "bytes": 11720,
+      "sha256": "d87b979b505914d592359c9fcea25aab07f0f25919b56abc29a7ced0d9ffc3f8"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t15/demand_results.geojson": {
+      "bytes": 15997704,
+      "sha256": "6ef2c7e4a345367f79480f4e64c1de0a21b6ff0e1f93ca2f634203457f797811"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t15/gap_reasons.geojson": {
+      "bytes": 8614966,
+      "sha256": "323b2e99aa9c8c1444b8b4180af9fa3af064cb40846148a42a0be1d5bb248192"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t15/map_meta.json": {
+      "bytes": 1402,
+      "sha256": "8985b10427176c1a369006080285f485c341aacb11150e5703c5d95729d925e9"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t15/recovery_projects.geojson": {
+      "bytes": 39872,
+      "sha256": "3efc8ff6376e69f2883285cb87391ddcfe46e042e1e8bc52d359b5b43befeebb"
+    },
+    "maps/v3-east_district-capacity_loss-r20-t15/shelters.geojson": {
+      "bytes": 11719,
+      "sha256": "9a27695199a3583016162464f76767962c228e161f131deea0e361ee75bab5c7"
+    },
+    "maps/v3-east_district-none-r10-t10/demand_results.geojson": {
+      "bytes": 15975893,
+      "sha256": "dcc5abc778575a5a6a51555613dbb515103d4dd2817eac97c2d559da752d226c"
+    },
+    "maps/v3-east_district-none-r10-t10/gap_reasons.geojson": {
+      "bytes": 8625702,
+      "sha256": "f59a43fd0f648b083f666172d5467dcd63e6e13a1fa5259e47eab1bc12eea30c"
+    },
+    "maps/v3-east_district-none-r10-t10/map_meta.json": {
+      "bytes": 1383,
+      "sha256": "758041b9165501c82c7e6343c1bcac588d54fd2e4505f9be989244ae279e1e14"
+    },
+    "maps/v3-east_district-none-r10-t10/recovery_projects.geojson": {
+      "bytes": 39887,
+      "sha256": "755c2a9873cd801084b19c9c88e064404ab1b6780d1765ddb0f6e6a57d9cc09a"
+    },
+    "maps/v3-east_district-none-r10-t10/shelters.geojson": {
+      "bytes": 11730,
+      "sha256": "fc4397e8a46ebd9a45ca2b73d7692d79b798fb8d815b9fff109fbc7310f1f875"
+    },
+    "maps/v3-east_district-none-r10-t15/demand_results.geojson": {
+      "bytes": 16002803,
+      "sha256": "98286e0c6eb659fd5825abe418d0d224fff2b6403764f049a7976c4309cbe290"
+    },
+    "maps/v3-east_district-none-r10-t15/gap_reasons.geojson": {
+      "bytes": 8591588,
+      "sha256": "9cce811c8dcf9d27241d7caa0492e741365c80cfdb4c970eb7536fc5512214cc"
+    },
+    "maps/v3-east_district-none-r10-t15/map_meta.json": {
+      "bytes": 1384,
+      "sha256": "61e8584586493d3a4224f040a3173d2a319e930c3ac528ff7872093738b85a8b"
+    },
+    "maps/v3-east_district-none-r10-t15/recovery_projects.geojson": {
+      "bytes": 39887,
+      "sha256": "7e8e49227c3646b12204650d52630be371ba7eee0be2002978b44dfb5c8683c8"
+    },
+    "maps/v3-east_district-none-r10-t15/shelters.geojson": {
+      "bytes": 11743,
+      "sha256": "92aac37145977c3371f6a863c35b066621cc545704961fcd829b7d6ba3d54acc"
+    },
+    "maps/v3-east_district-none-r20-t10/demand_results.geojson": {
+      "bytes": 15970519,
+      "sha256": "085fe2b8d4358fbd897ad4ac0bb11e25dc520e6d08394df0ca3488aa43b39ac6"
+    },
+    "maps/v3-east_district-none-r20-t10/gap_reasons.geojson": {
+      "bytes": 8646432,
+      "sha256": "6668f742ad95864eb99e9e5b71baf235e327831337515dd9bd87d1b59c1308f9"
+    },
+    "maps/v3-east_district-none-r20-t10/map_meta.json": {
+      "bytes": 1383,
+      "sha256": "5dba6a3e1375c1b9dd7763234eb1167d3e7e365dffb1198cf1c94ea47fd9b4db"
+    },
+    "maps/v3-east_district-none-r20-t10/recovery_projects.geojson": {
+      "bytes": 39887,
+      "sha256": "ee17d2851c366caa92776e17ce58835001ca9d6b9c7e5fcf1208b3124dc52d6e"
+    },
+    "maps/v3-east_district-none-r20-t10/shelters.geojson": {
+      "bytes": 11704,
+      "sha256": "c1387ad6d15c8f7833250073fbb90369a4037f45c45279a7edd30c2bcd5fff04"
+    },
+    "maps/v3-east_district-none-r20-t15/demand_results.geojson": {
+      "bytes": 15997695,
+      "sha256": "7db97e205acbe1905e5af30f0f4487c2fc3e02da6fa4cef3cd56418e78d97f95"
+    },
+    "maps/v3-east_district-none-r20-t15/gap_reasons.geojson": {
+      "bytes": 8614957,
+      "sha256": "854f2ae540f8f080f58b02e4f20648b801499b399226bbb0212375254daf7a35"
+    },
+    "maps/v3-east_district-none-r20-t15/map_meta.json": {
+      "bytes": 1384,
+      "sha256": "475cb38ca2a9c1267d017255458b757ad3c1fadffa18eca7e093eddd1ab5651d"
+    },
+    "maps/v3-east_district-none-r20-t15/recovery_projects.geojson": {
+      "bytes": 39887,
+      "sha256": "00591b153d05ca18c81d6220b345cd3360e5fd78e51a809b2dba1856284436b9"
+    },
+    "maps/v3-east_district-none-r20-t15/shelters.geojson": {
+      "bytes": 11703,
+      "sha256": "931c0d7b2e8cddcf6ca9b99afed609faba636520974d93afed267d5861c4370d"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t10/demand_results.geojson": {
+      "bytes": 15975373,
+      "sha256": "c2c622c2f6c7b711e7f3434b24116a080d59ee7a77cfb1aa8efe91b9d1c9f5ff"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t10/gap_reasons.geojson": {
+      "bytes": 8638569,
+      "sha256": "6a74eeed3a9b9ba5baf6d73183198be73428e58bb17602672285a67e7e40254f"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t10/map_meta.json": {
+      "bytes": 1404,
+      "sha256": "13721dd8a2fde09f39b6c7959a2e9bb7fe673a5273bc82bd22b8cb8ef5c5c8ce"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t10/recovery_projects.geojson": {
+      "bytes": 39899,
+      "sha256": "307199bff15d9584bfa0d6b8f23235d05cce7cd2dcf9a7601b02673a8041f5f9"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t10/shelters.geojson": {
+      "bytes": 11738,
+      "sha256": "40e52469eadc04006995f95cfd3087f30e83408a4775c85de7f322a5710c018d"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t15/demand_results.geojson": {
+      "bytes": 16001956,
+      "sha256": "88c7e6bd31db64b7f98ef757476849e8172ba2e76e3e46cb93cf283ededaa536"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t15/gap_reasons.geojson": {
+      "bytes": 8628984,
+      "sha256": "46241e2223c709fa3310a9a99cebfc6fe9a1578a7661296c44d4c5702d033fa3"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t15/map_meta.json": {
+      "bytes": 1403,
+      "sha256": "e17c5eb5e51a102224a39753d90936eb19ebdb4859f6f3a6474d0cbaffe78fd4"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t15/recovery_projects.geojson": {
+      "bytes": 39899,
+      "sha256": "e5e95892df600749fc3f0be46f00212ac903c37f16a6e253d87c060f431f4c03"
+    },
+    "maps/v3-east_district-shelter_closed-r10-t15/shelters.geojson": {
+      "bytes": 11739,
+      "sha256": "d0ffeb438e5b8339af58a2fb301afd77ea8a59282bee3ca10e655ab89c2adf84"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t10/demand_results.geojson": {
+      "bytes": 15969960,
+      "sha256": "e11dddc2dfeb217e87a75ab67e4dbd5ca35ce65e08e32498ac973df53f882c03"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t10/gap_reasons.geojson": {
+      "bytes": 8659536,
+      "sha256": "28ef10c7372668718f907eb15159460097e3e0b9e96a47a8397bb9a89dc50235"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t10/map_meta.json": {
+      "bytes": 1403,
+      "sha256": "12fa4b780a9eb28418e0ecdf39b3e1c94bc2ddaf4f2e00a6f83a3977ddc47e19"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t10/recovery_projects.geojson": {
+      "bytes": 39899,
+      "sha256": "cf87367cb1326e36e8298d37736ce679769411327121ba2724d904572cf91746"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t10/shelters.geojson": {
+      "bytes": 11701,
+      "sha256": "a834acf63d55449016e612fcd484b8fb435108a6ae60e975b83807a14d5522cf"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t15/demand_results.geojson": {
+      "bytes": 15996476,
+      "sha256": "b936a76058c36ac518ef6dcdbb8eb7c0f2ee471dd45b28579a500b3459bfef4f"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t15/gap_reasons.geojson": {
+      "bytes": 8649924,
+      "sha256": "840370a82672f5b0a17f23f689170a7075f91fd4d471584f54a1f3e7593e97ac"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t15/map_meta.json": {
+      "bytes": 1403,
+      "sha256": "4a7a86bc368c4a39a14e507b44387b93ef5cf9ce0d99d9ff789c091bebad6683"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t15/recovery_projects.geojson": {
+      "bytes": 39899,
+      "sha256": "728324796321f760eeb390379de3cc0b8af14dc90dccc0d9dfa6539fc960580c"
+    },
+    "maps/v3-east_district-shelter_closed-r20-t15/shelters.geojson": {
+      "bytes": 11701,
+      "sha256": "6e709fef04d1ac371f3ec447f00ebd5820867b9fba530a90e394894e9cce8096"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t10/demand_results.geojson": {
+      "bytes": 3012294,
+      "sha256": "fe337f45db71debd45694c5e1bfc5c605e91bd671f4ce372f8c1a906cac59421"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t10/gap_reasons.geojson": {
+      "bytes": 1523094,
+      "sha256": "25efd19ed68a4a3062ec8f61f50f0f747bd140744ddf06b11e2e5d06fce9a0ca"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t10/map_meta.json": {
+      "bytes": 1375,
+      "sha256": "7f32953152a26b9f3f346f73700699d4b9df6e8a1563a9214faf4ae6a9268a0b"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t10/recovery_projects.geojson": {
+      "bytes": 39280,
+      "sha256": "5d12289e1e6023de995c673e75d25d44540ac5a0b1573d034df82b997e212862"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t10/shelters.geojson": {
+      "bytes": 9002,
+      "sha256": "12dd2cf2d199d7cbef01186c29bd3659c254e21af4655e2c8f0f03b066237679"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t15/demand_results.geojson": {
+      "bytes": 3036892,
+      "sha256": "65f681c76ed87138bca181e9af01d0ab884d33c634ce7ef38ef14513a7325e39"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t15/gap_reasons.geojson": {
+      "bytes": 1463262,
+      "sha256": "bb6c5dfc340f19d742f5f8ccdb3037d640331af91bfcb817af69620a6d497eb8"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t15/map_meta.json": {
+      "bytes": 1375,
+      "sha256": "d152ce3c5faa819b7a116740489a81cd71ea13331ef7ab6cf35e354ccaa20b30"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t15/recovery_projects.geojson": {
+      "bytes": 39274,
+      "sha256": "99ddd8db3fa278fe24a04c413e4eedc2d6cd6ac0eeb2ab882a15843537f7ad01"
+    },
+    "maps/v3-shiqi-capacity_loss-r10-t15/shelters.geojson": {
+      "bytes": 8991,
+      "sha256": "b1cae6e9f33a794c2a39ea85d87850a789f6c409fa27120be5eba58db29e7f32"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t10/demand_results.geojson": {
+      "bytes": 3009694,
+      "sha256": "6788219c8313ccad09df3eefd2fff5cef7669778d313b85a884089d2e4d4a3e9"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t10/gap_reasons.geojson": {
+      "bytes": 1544248,
+      "sha256": "06b10abdbaaef4a6679bf428e212e44b67fcf1e508d7a8cf3488c5b8dc771362"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t10/map_meta.json": {
+      "bytes": 1375,
+      "sha256": "b5e081a57618f89bff1a891225558dd36c8d27579e89bb3a6df53471eb8d8877"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t10/recovery_projects.geojson": {
+      "bytes": 39280,
+      "sha256": "aa0fce5576de0002f92138d21257e5005403d1deee5e35d3fecccc1bf7e55229"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t10/shelters.geojson": {
+      "bytes": 8988,
+      "sha256": "2addc03f9ebd5231ce405e5875100cbe5cc2c33ab4d50e5897fbc436bc43084e"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t15/demand_results.geojson": {
+      "bytes": 3033723,
+      "sha256": "4fc89230b966bc5f2583f3945b90e9114f2552c5376aaa091f29d5085b677b5e"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t15/gap_reasons.geojson": {
+      "bytes": 1529710,
+      "sha256": "e097558bc79db13b75a8f32084bbd6069fc3f6d5592ec0447be78e0a58cf3a02"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t15/map_meta.json": {
+      "bytes": 1374,
+      "sha256": "4de02d5b4e71d99464569344ef0f0557581ea93d87e653a85cf727ad737dbdd9"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t15/recovery_projects.geojson": {
+      "bytes": 39274,
+      "sha256": "871fe538dea87432144386d5bf1db5ba8ff98080316626b0550feb6962301410"
+    },
+    "maps/v3-shiqi-capacity_loss-r20-t15/shelters.geojson": {
+      "bytes": 8978,
+      "sha256": "3cb6d15eb6820b4e2c34c6b20e9f192749414cc364851d621bfb8dc95c12fb48"
+    },
+    "maps/v3-shiqi-none-r10-t10/demand_results.geojson": {
+      "bytes": 3012285,
+      "sha256": "ec5797da1540656f184a1988898c64f7506af776e7cb3b81d3ddc60e310e38dc"
+    },
+    "maps/v3-shiqi-none-r10-t10/gap_reasons.geojson": {
+      "bytes": 1523085,
+      "sha256": "92241d010facd4423dedf3a5de0ae7123f138e8bc8755fd29eda7bdb858600ea"
+    },
+    "maps/v3-shiqi-none-r10-t10/map_meta.json": {
+      "bytes": 1357,
+      "sha256": "872dfe903c5978b771b7b32f34c09526c6229967ad1610013843ad00c3c2621d"
+    },
+    "maps/v3-shiqi-none-r10-t10/recovery_projects.geojson": {
+      "bytes": 39295,
+      "sha256": "78775122d53d8409cb612244189eaca1b769deb6b665fc881a301044879544bf"
+    },
+    "maps/v3-shiqi-none-r10-t10/shelters.geojson": {
+      "bytes": 8986,
+      "sha256": "3fad444166a9f3be6401a6d82b8f032b7bc4a9234eefbcd3f95209f1b6ea46e3"
+    },
+    "maps/v3-shiqi-none-r10-t15/demand_results.geojson": {
+      "bytes": 3036606,
+      "sha256": "e61aac8590520fdab78e8559ddbe11f044d0af7ec587c9bd175365ee56828708"
+    },
+    "maps/v3-shiqi-none-r10-t15/gap_reasons.geojson": {
+      "bytes": 1459482,
+      "sha256": "03b516de4edbdd48981105d020231ec1e20a5fe7ca33925d81ed87153bc9bdf7"
+    },
+    "maps/v3-shiqi-none-r10-t15/map_meta.json": {
+      "bytes": 1357,
+      "sha256": "2bbdcf81667b1f55e54a4d6803f850a7e888df01b7ff63c794f3f522120ffa0d"
+    },
+    "maps/v3-shiqi-none-r10-t15/recovery_projects.geojson": {
+      "bytes": 39291,
+      "sha256": "001ca6e38bcfec6a6df54f816a54f5347c44924457574ecbd742507d29cb9232"
+    },
+    "maps/v3-shiqi-none-r10-t15/shelters.geojson": {
+      "bytes": 8987,
+      "sha256": "eea66c2e37ce83cc26eb03c9b76f7c6f50d764f12fe310e9f56d201bb1305e12"
+    },
+    "maps/v3-shiqi-none-r20-t10/demand_results.geojson": {
+      "bytes": 3009685,
+      "sha256": "26545f9c13ca6c96ca1af245744f53ab69ca01ef981368bb7c6ce6dd9f770744"
+    },
+    "maps/v3-shiqi-none-r20-t10/gap_reasons.geojson": {
+      "bytes": 1544239,
+      "sha256": "10be868f27fe9d8c273197a1ea3bcaf59f63619aa89035c91b59c991d8628db6"
+    },
+    "maps/v3-shiqi-none-r20-t10/map_meta.json": {
+      "bytes": 1357,
+      "sha256": "683376ac4242729657070e357ef380c8c24f108108e79c6ced21a90caab00fc2"
+    },
+    "maps/v3-shiqi-none-r20-t10/recovery_projects.geojson": {
+      "bytes": 39295,
+      "sha256": "6252c7257825ff31f8bc1fe61b979c2fcbc702c75171841dc4939ed97e0da7ae"
+    },
+    "maps/v3-shiqi-none-r20-t10/shelters.geojson": {
+      "bytes": 8972,
+      "sha256": "8d62007cafd23c01c7cc9beaa60d755218e2928f8e5adf817507460e5ca88dcb"
+    },
+    "maps/v3-shiqi-none-r20-t15/demand_results.geojson": {
+      "bytes": 3032087,
+      "sha256": "f49a84336ece5284457ee7d6b4a5f90ac76bee60784a849d1f68d3827e05cd65"
+    },
+    "maps/v3-shiqi-none-r20-t15/gap_reasons.geojson": {
+      "bytes": 1508019,
+      "sha256": "a5026b50d69fbb16c496528880543e35baf3943712c3fe72ad3a7dcdefaa2420"
+    },
+    "maps/v3-shiqi-none-r20-t15/map_meta.json": {
+      "bytes": 1356,
+      "sha256": "d0776a4bd5cf038c08aedb2f352baa8778e14706993065ca3038ca26ebeedd8e"
+    },
+    "maps/v3-shiqi-none-r20-t15/recovery_projects.geojson": {
+      "bytes": 39289,
+      "sha256": "68cf2352bb11546939b41ee7c6edb976a315432288b3a4813a0269d5fd1bf16c"
+    },
+    "maps/v3-shiqi-none-r20-t15/shelters.geojson": {
+      "bytes": 8972,
+      "sha256": "4bf447c27eaf77c7a68aeb2308e420e0ac6cb447623ff94b4b77861e4ca2e819"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t10/demand_results.geojson": {
+      "bytes": 3010906,
+      "sha256": "a3bca83f9910d8b48cea837794d04ad33b4e52764b6b4dd0bb69e6d6d7c563bc"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t10/gap_reasons.geojson": {
+      "bytes": 1541260,
+      "sha256": "fe16236a73460195bc6cd666ddf18a2a51e6c6802eb698c2011378d6dfce24f4"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t10/map_meta.json": {
+      "bytes": 1377,
+      "sha256": "4c90971237ad040274bb432e1b384e2e8a8950ee231d7c89aae86e060c55acb5"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t10/recovery_projects.geojson": {
+      "bytes": 39307,
+      "sha256": "320fbfa0d060213a7c0ecca7da4b5494d11c47ab0b3c9a18646288d24a8da9a3"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t10/shelters.geojson": {
+      "bytes": 8983,
+      "sha256": "d986c42acb5ab00542d7dae46d8675389888c2d9dcd6abd5158626c27d8c33d4"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t15/demand_results.geojson": {
+      "bytes": 3035052,
+      "sha256": "0fea87a404ff5c47d433e9bce2f17cf6963460b13909c3f37c1297658fd658f7"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t15/gap_reasons.geojson": {
+      "bytes": 1504214,
+      "sha256": "c707357b68b8132af63d82e339b30f8f6b2959985938395d1dc9d268771b7012"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t15/map_meta.json": {
+      "bytes": 1376,
+      "sha256": "ecbfec9de1d44d6967a576127cb76898a33dc7838fb50337a0fb849f307f66d0"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t15/recovery_projects.geojson": {
+      "bytes": 39303,
+      "sha256": "f650859255fb17e0f7c4ec99d6ecff4a59e16a7a0475e2a25df5754d1857709d"
+    },
+    "maps/v3-shiqi-shelter_closed-r10-t15/shelters.geojson": {
+      "bytes": 8971,
+      "sha256": "8829b7a58fbc8a1e8f55fce27cd667ed57eb804e91a53570f3e3ff16cf75af25"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t10/demand_results.geojson": {
+      "bytes": 3008398,
+      "sha256": "c5548d97d1ffbafdb67696b2cb666e3f6dfee85b8288b3fb15e3a283304cc05f"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t10/gap_reasons.geojson": {
+      "bytes": 1562396,
+      "sha256": "9a11263e6a30b561fd16493aa0d2fa5513e9b797209cdee685d3cab70a8ec617"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t10/map_meta.json": {
+      "bytes": 1377,
+      "sha256": "c35cc71b977e033d0cf963b213873225dffe13c39f6d2a572cda53dde2cb0ec8"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t10/recovery_projects.geojson": {
+      "bytes": 39307,
+      "sha256": "8cad6cffbb6e234ada74b95597a266ffb69ae9a6ae552498514f870c33122877"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t10/shelters.geojson": {
+      "bytes": 8969,
+      "sha256": "71443390e6c82fbe783269336577f4a55d3fae75f218fe60273365741b41efd2"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t15/demand_results.geojson": {
+      "bytes": 3030142,
+      "sha256": "09f566fa6422efa8014dfdb5e74fd6d58f3557241acef79752b488f2f00dfeb5"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t15/gap_reasons.geojson": {
+      "bytes": 1548706,
+      "sha256": "c0a90904117f94ce08900c4b1fd9930460a1d4f02a2f2e7d7720c3f8f234ec2d"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t15/map_meta.json": {
+      "bytes": 1376,
+      "sha256": "06451ec2d7d07ea4d35ad36f1c7bf2ed0c0de2088eec1b78d5e512e36f54bc95"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t15/recovery_projects.geojson": {
+      "bytes": 39303,
+      "sha256": "622c69bf24b73c9f43b3b41faf429da91d2f57f19fd96c604e2c861030597ef7"
+    },
+    "maps/v3-shiqi-shelter_closed-r20-t15/shelters.geojson": {
+      "bytes": 8971,
+      "sha256": "284749cc5e5574c3d5eddf2040d3a4bc7e3c3058da0594d84e20f075c95f621e"
+    },
+    "raw/diagnosis_benchmark.json": {
+      "bytes": 7367,
+      "sha256": "13b9db481401d540b00f752e3c017ce6af96b82600df15064f80a3f0852a37e6"
+    },
+    "raw/hardbench_cases.json": {
+      "bytes": 51050,
+      "sha256": "71d03a53efbf9c9425e124d22f453af25a7d530fbdfe44ca94cba41c39b3c809"
+    },
+    "raw/run_summary.json": {
+      "bytes": 3090,
+      "sha256": "bb5151c51f19cb39e79ae8cf353b8509b9d7527671854b17e89605ac5c376648"
+    },
+    "raw/scenario_runs/v3-east_district-capacity_loss-r10-t10.json.gz": {
+      "bytes": 11205321,
+      "sha256": "c948102e4ce828244f37a54f668c59fee4b90f7b43828c70d0bbfaff72aa9ff0"
+    },
+    "raw/scenario_runs/v3-east_district-capacity_loss-r10-t15.json.gz": {
+      "bytes": 11291580,
+      "sha256": "2478692c883089fe4ee791f5f8ff9a1e1b5d439d894f010c131049ef76974c88"
+    },
+    "raw/scenario_runs/v3-east_district-capacity_loss-r20-t10.json.gz": {
+      "bytes": 11116694,
+      "sha256": "768deb40dbcc0a60a60e0411855754fbd3b7e35e3715c6c397f9ed70be2e9af1"
+    },
+    "raw/scenario_runs/v3-east_district-capacity_loss-r20-t15.json.gz": {
+      "bytes": 11198888,
+      "sha256": "75e15ca2cf078e9768aa10e04e781c673cb2d4cc8cc14a55b36c0d970aa00c06"
+    },
+    "raw/scenario_runs/v3-east_district-none-r10-t10.json.gz": {
+      "bytes": 11205188,
+      "sha256": "043715a1ffb91098d9a16b95907cd66ccbf423bb6c2b1f29ed68c50970804cc6"
+    },
+    "raw/scenario_runs/v3-east_district-none-r10-t15.json.gz": {
+      "bytes": 11291483,
+      "sha256": "d5948070bcc685e8dd463258c1a09f121751ed84413b9c5e295f5c4986f7b346"
+    },
+    "raw/scenario_runs/v3-east_district-none-r20-t10.json.gz": {
+      "bytes": 11116583,
+      "sha256": "a4e0a8cee5b14c24bcc53d34055dd34aca0fb2981a7ebff2915a237b47f0cc76"
+    },
+    "raw/scenario_runs/v3-east_district-none-r20-t15.json.gz": {
+      "bytes": 11198825,
+      "sha256": "9e598e71386d67957aba491d6bd7d39425d53f73afd092a4799cb608d070b8b2"
+    },
+    "raw/scenario_runs/v3-east_district-shelter_closed-r10-t10.json.gz": {
+      "bytes": 11186616,
+      "sha256": "6a9ce6234417ebbe00405b4d9bcb781b0afcba507e78a981ba09ba0e6c79a5b9"
+    },
+    "raw/scenario_runs/v3-east_district-shelter_closed-r10-t15.json.gz": {
+      "bytes": 11238201,
+      "sha256": "2f53f90c644718f9316939a3e54da346d6b5b3fef43ab5b1eab3537be606bf55"
+    },
+    "raw/scenario_runs/v3-east_district-shelter_closed-r20-t10.json.gz": {
+      "bytes": 11096860,
+      "sha256": "c8a181b872fa6132226a458c7952f499950367f6852570e43e7909447ffb911c"
+    },
+    "raw/scenario_runs/v3-east_district-shelter_closed-r20-t15.json.gz": {
+      "bytes": 11149296,
+      "sha256": "84c0b2e06a4b69dd11ef402aedfc73307afd86b1236fe109567e7df3ce2dd125"
+    },
+    "raw/scenario_runs/v3-shiqi-capacity_loss-r10-t10.json.gz": {
+      "bytes": 2218003,
+      "sha256": "5506ee46c4631ced65771e9baf9dd5eff4b177aef06beaab8a2afc291b36898c"
+    },
+    "raw/scenario_runs/v3-shiqi-capacity_loss-r10-t15.json.gz": {
+      "bytes": 2336804,
+      "sha256": "6610e7a7027898bd39350a3addadc6d43cff506c6e25de243d60685da7aa722f"
+    },
+    "raw/scenario_runs/v3-shiqi-capacity_loss-r20-t10.json.gz": {
+      "bytes": 2166431,
+      "sha256": "9c690c28349adfeb3944973b1924d4b8b771277f24eb2e0168ee769d92749a04"
+    },
+    "raw/scenario_runs/v3-shiqi-capacity_loss-r20-t15.json.gz": {
+      "bytes": 2234812,
+      "sha256": "ff4d53085bf74bf62d9e47e151746e0e6f114b608ce4ba2dd7664e5bd62f0751"
+    },
+    "raw/scenario_runs/v3-shiqi-none-r10-t10.json.gz": {
+      "bytes": 2217948,
+      "sha256": "3aaed10fba640005bead081c43a8b34a0c583116cad748a3ec5663b30d1459c7"
+    },
+    "raw/scenario_runs/v3-shiqi-none-r10-t15.json.gz": {
+      "bytes": 2338500,
+      "sha256": "538e47548a6d34f590e344e84491713d1fc333c6678b3e3b0b7d9540f035d670"
+    },
+    "raw/scenario_runs/v3-shiqi-none-r20-t10.json.gz": {
+      "bytes": 2166390,
+      "sha256": "ff92c275a657bae914cd4e05d78279761f5273c8c9f6635f483753139552a98f"
+    },
+    "raw/scenario_runs/v3-shiqi-none-r20-t15.json.gz": {
+      "bytes": 2250131,
+      "sha256": "b028b75480cc7831ce3a84941eb8b7a442b88e9985b57a3c3d99aa7c7e100d1d"
+    },
+    "raw/scenario_runs/v3-shiqi-shelter_closed-r10-t10.json.gz": {
+      "bytes": 2190102,
+      "sha256": "24098c5bb98c2e1d76c785d4fd3076484c07cbe184dfceb19896cf02eee049a8"
+    },
+    "raw/scenario_runs/v3-shiqi-shelter_closed-r10-t15.json.gz": {
+      "bytes": 2274719,
+      "sha256": "be67a2c20084850291a1c44c84205113ef3eac302b15399d487286d4ac596471"
+    },
+    "raw/scenario_runs/v3-shiqi-shelter_closed-r20-t10.json.gz": {
+      "bytes": 2139229,
+      "sha256": "bf7377782fdf960f9d7a94beb0e6f5d1a29525cd669b064d2022b2732cee1231"
+    },
+    "raw/scenario_runs/v3-shiqi-shelter_closed-r20-t15.json.gz": {
+      "bytes": 2189637,
+      "sha256": "d82a2e347feceb133a3f5ded33a70b4c8abe5663dc7961b613b085005acea6d0"
+    },
+    "raw/validation.json": {
+      "bytes": 48096,
+      "sha256": "09c316f59e34614eb0164d3f8feca57221cf138491d2bd1939c95c05273ae5fe"
+    },
+    "README.md": {
+      "bytes": 2376,
+      "sha256": "a626d2a53cc42e9dcd51b3a522b6482ed35f09af6d3a7e544b28fcdaea8f1f65"
+    },
+    "recovery_comparison.csv": {
+      "bytes": 66966,
+      "sha256": "d7477e53aa1518a148d8d0c353b5fbda14827a047e13b84f7b1dbf757fe53a92"
+    },
+    "recovery_projects.csv": {
+      "bytes": 478940,
+      "sha256": "33c73fe9c87e3f9a461c51f836f94947a6ee6e44b72bce5fc5c3f225003bc64a"
+    },
+    "scenarios.csv": {
+      "bytes": 4266,
+      "sha256": "3ea076c8c086f49d285c16c90ca57b594c0692fecfc8d8a4b8d5df65aa199562"
+    },
+    "service_comparison.csv": {
+      "bytes": 14986,
+      "sha256": "7c307dc479481a5cc68c20e143cea2fa5b00ac38b02a789e6221ca7e3dbb48e2"
+    },
+    "validation_report.md": {
+      "bytes": 36160,
+      "sha256": "a51984196622e074fbf492d6d5b36217647d245b5852696224ed8066e92a7c50"
+    },
+    "workflow_trials.csv": {
+      "bytes": 243,
+      "sha256": "216280ac56f78b490a798bae7ec95d6317568b3ce08d854960a20b153c6370c8"
+    }
+  },
+  "compaction_applied_at_utc": "2026-12-05T07:50:29.905067+00:00"
+}

@@ -1,0 +1,58 @@
+{
+  "scenario_id": "v3-east_district-shelter_closed-r20-t10",
+  "region_id": "east_district",
+  "data_version": "shelterplan_module_a_v2.0-demo__east_district",
+  "bbox": [
+    113.1741686500953,
+    22.353565590035156,
+    113.45641142570886,
+    22.628851733507073
+  ],
+  "crs": "EPSG:4326",
+  "map_layer_source": "Module A v2 processed source layers",
+  "attribution": [
+    "OpenStreetMap contributors / Geofabrik static PBF (ODbL 1.0)",
+    "WorldPop Global2 R2025A v1 (modelled population estimate)",
+    "public source shelter catalog; coordinates/capacity/open status DEMO_ONLY"
+  ],
+  "scenario": {
+    "damage_type": "shelter_closed",
+    "demand_fraction": 0.2,
+    "walk_threshold_min": 10.0
+  },
+  "recovery_view": {
+    "method_id": "B2_MARGINAL_GREEDY",
+    "budget": 6.0,
+    "status": "demo_output"
+  },
+  "fixed_color_scale": {
+    "gap_people": [
+      0,
+      100,
+      500,
+      1000,
+      5000
+    ],
+    "served_rate": [
+      0,
+      0.25,
+      0.5,
+      0.75,
+      1.0
+    ]
+  },
+  "units": {
+    "demand_people": "WorldPop estimate * scenario fraction",
+    "walk_time": "minutes",
+    "capacity": "persons",
+    "cost": "abstract benchmark units"
+  },
+  "join_counts": {
+    "demand_features": 38469,
+    "gap_features": 38281,
+    "shelter_features": 31,
+    "project_features": 96
+  },
+  "source_bbox_feature_count": 38501,
+  "reachable_people": 25928.67610657215
+}

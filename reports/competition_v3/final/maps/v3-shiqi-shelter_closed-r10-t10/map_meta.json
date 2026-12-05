@@ -1,0 +1,58 @@
+{
+  "scenario_id": "v3-shiqi-shelter_closed-r10-t10",
+  "region_id": "shiqi",
+  "data_version": "shelterplan_module_a_v2.0-demo__shiqi",
+  "bbox": [
+    113.3488577679105,
+    22.495548023653694,
+    113.41476488477144,
+    22.566686763311754
+  ],
+  "crs": "EPSG:4326",
+  "map_layer_source": "Module A v2 processed source layers",
+  "attribution": [
+    "OpenStreetMap contributors / Geofabrik static PBF (ODbL 1.0)",
+    "WorldPop Global2 R2025A v1 (modelled population estimate)",
+    "public source shelter catalog; coordinates/capacity/open status DEMO_ONLY"
+  ],
+  "scenario": {
+    "damage_type": "shelter_closed",
+    "demand_fraction": 0.1,
+    "walk_threshold_min": 10.0
+  },
+  "recovery_view": {
+    "method_id": "B2_MARGINAL_GREEDY",
+    "budget": 6.0,
+    "status": "demo_output"
+  },
+  "fixed_color_scale": {
+    "gap_people": [
+      0,
+      100,
+      500,
+      1000,
+      5000
+    ],
+    "served_rate": [
+      0,
+      0.25,
+      0.5,
+      0.75,
+      1.0
+    ]
+  },
+  "units": {
+    "demand_people": "WorldPop estimate * scenario fraction",
+    "walk_time": "minutes",
+    "capacity": "persons",
+    "cost": "abstract benchmark units"
+  },
+  "join_counts": {
+    "demand_features": 7336,
+    "gap_features": 7008,
+    "shelter_features": 25,
+    "project_features": 96
+  },
+  "source_bbox_feature_count": 7362,
+  "reachable_people": 12487.433302223682
+}

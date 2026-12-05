@@ -1,0 +1,2 @@
+trial_id,task_id,method_id,participant_type,success,duration_s,human_steps,human_interventions,setup_time_s,error_type,measured_or_documented
+v3-task4-not-run,TASK4_NOT_RUN,NOT_RUN,NOT_AVAILABLE,,,,,,NO_PARTICIPANT_OR_PRODUCT_ACCESS,not_run
