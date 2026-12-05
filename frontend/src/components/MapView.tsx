@@ -214,12 +214,17 @@ function proposedTargetHeight(facilityType: 'permanent' | 'temporary', util: num
   return facilityType === 'permanent' ? Math.round(475 + mix * 55) : Math.round(365 + mix * 45)
 }
 
-function estimateVirtualPillWidth(shortName: string, valText: string, compact: boolean): number {
-  const valW = valText.length * 6.8
-  if (compact) return Math.max(38, 18 + valW)
+function estimateVirtualPillWidth(shortName: string, valText: string, compact: boolean, zoomedCompact = false): number {
+  if (compact) {
+    if (zoomedCompact) {
+      return Math.max(70, 26 + shortName.length * 10.4 + valText.length * 6.6)
+    }
+    return Math.max(40, 20 + valText.length * 6.8)
+  }
   const badgeW = 54
   const nameW = shortName.length * 11.4
-  return Math.max(122, 24 + badgeW + nameW + valW)
+  const valW = valText.length * 6.8 + 4
+  return Math.max(126, 28 + badgeW + nameW + valW)
 }
 
 function formatCompactVal(val: number, isStressed: boolean, rolling: boolean): string {
@@ -250,13 +255,38 @@ function formatDeltaBadge(delta: number, tier: 1 | 2 | null = null): string {
   return tierTag ? `${base}·${tierTag}` : base
 }
 
-function estimatePillWidth(shortName: string, valText: string, deltaText: string, compact: boolean): number {
-  const valW = valText.length * 6.8
-  if (compact) return Math.max(36, 18 + valW)
+function estimatePillWidth(shortName: string, valText: string, deltaText: string, compact: boolean, zoomedCompact = false): number {
+  if (compact) {
+    if (zoomedCompact) {
+      return Math.max(68, 26 + shortName.length * 10.4 + valText.length * 6.6)
+    }
+    return Math.max(38, 20 + valText.length * 6.8)
+  }
+  const valW = valText.length * 6.8 + 4
   const nameW = shortName.length * 11.4
   const deltaW = deltaText ? deltaText.length * 6.4 + 14 : 0
-  return Math.max(76, 28 + nameW + valW + deltaW)
+  return Math.max(78, 28 + nameW + valW + deltaW)
 }
+
+const CHROME_OVERLAY_SELECTOR = [
+  '.dx-topbar',
+  '.dx-panel',
+  '.dx-kpi-strip',
+  '.dx-popover',
+  '.mp-top-right',
+  '.mp-shelter-card',
+  '.mp-layer-panel',
+  '.mp-filter-panel',
+  '.mp-status-banner',
+  '.mp-legend-strip',
+  '.ad-window',
+  '.ad-launcher',
+  '.dx-snapshot',
+  '.tri-state-switcher',
+  '.dd-dock',
+  '.dd-capsule',
+  '.maplibregl-ctrl-scale',
+].join(',')
 
 const SHELTER_RING_SUFFIXES = [
   'pulse',
@@ -1490,6 +1520,7 @@ export function MapView({
   const calloutRefs = useRef<Map<string, { root: HTMLButtonElement; pillEl: HTMLSpanElement | null; valEl: HTMLSpanElement | null; deltaEl: HTMLSpanElement | null; stemEl: HTMLSpanElement | null }>>(new Map())
   const lastStemBySidRef = useRef<Map<string, number>>(new Map())
   const lastDxBySidRef = useRef<Map<string, number>>(new Map())
+  const lastBelowBySidRef = useRef<Map<string, boolean>>(new Map())
   const currentHeightsRef = useRef<Map<string, number>>(new Map())
   const currentValuesRef = useRef<Map<string, number>>(new Map())
   const prevTargetValuesRef = useRef<Map<string, number>>(new Map())
@@ -1931,8 +1962,8 @@ export function MapView({
       if (now - lastHoverTs < 65) return
       lastHoverTs = now
       const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
-        [event.point.x - 6, event.point.y - 6],
-        [event.point.x + 6, event.point.y + 6],
+        [event.point.x - 9, event.point.y - 9],
+        [event.point.x + 9, event.point.y + 9],
       ]
       const features = map.queryRenderedFeatures(bbox)
       const proposedHit = features.find(
@@ -1960,8 +1991,8 @@ export function MapView({
     map.on('click', (event) => {
       const shiftPressed = Boolean(event.originalEvent?.shiftKey)
       const bbox: [maplibregl.PointLike, maplibregl.PointLike] = [
-        [event.point.x - 6, event.point.y - 6],
-        [event.point.x + 6, event.point.y + 6],
+        [event.point.x - 9, event.point.y - 9],
+        [event.point.x + 9, event.point.y + 9],
       ]
       const features = map.queryRenderedFeatures(bbox)
       const proposedHit = features.find(
@@ -2555,56 +2586,64 @@ export function MapView({
     visibleProposedIds,
   ])
 
-  // Direct DOM-ref 3D projection + priority-sorted screen-space & UI-chrome de-collision (<0.25ms/frame, 0 React re-renders)
+  // Direct DOM-ref 2D/3D projection + viewport-first priority de-collision with live DOM chrome bounds (<0.35ms/frame)
   const syncCalloutPositions = useCallback(() => {
     const map = mapRef.current
     const items = calloutItemsRef.current
     const vItems = proposedCalloutItemsRef.current
     if (!map || (!items.length && !vItems.length)) return
     const canvas = map.getCanvas()
-    const viewW = canvas.clientWidth || window.innerWidth
-    const viewH = canvas.clientHeight || window.innerHeight
+    const canvasRect = canvas.getBoundingClientRect()
+    const viewW = canvas.clientWidth || canvasRect.width || window.innerWidth
+    const viewH = canvas.clientHeight || canvasRect.height || window.innerHeight
     const pitchDeg = map.getPitch()
+    const is3DView = pitchDeg > 1
     const sinPitch = Math.sin((pitchDeg * Math.PI) / 180)
     const bearingRad = (map.getBearing() * Math.PI) / 180
     const cosB = Math.cos(bearingRad)
     const sinB = Math.sin(bearingRad)
     const zoom = map.getZoom()
+    const isZoomed = zoom >= 14.2
+    const isMidOrZoomed = zoom >= 13.8
     const now = performance.now()
     const cur = interactiveRef.current
     const selId = cur.selectedShelterId
     const hovId = cur.hoveredShelterId
 
-    // Active floating glass UI exclusion rects so zero callout pills ever get half-sliced behind chrome
-    const blockedRects: Array<[number, number, number, number]> = [
-      // Top navigation capsule band
-      [0, 0, viewW, 70],
-      // Left PlanPanel (368px wide + 16px left + 12px margin = 396px)
-      [0, 68, 396, Math.min(viewH - 72, 668)],
-      // Top-right KPI strip
-      [viewW - 496, 68, viewW, 172],
-      // Right camera & zoom rail
-      [viewW - 66, 168, viewW, 318],
-      // Bottom chrome band (legend capsule, tri-state switcher, scale bar, collapsed AI capsule)
-      [0, viewH - 76, viewW, viewH],
-    ]
-    if (selId) {
-      // Open floating Built Shelter Card or Virtual Blueprint Detail Card (anchored at left: 400px)
-      blockedRects.push(cur.hasSelectedProposed ? [392, 68, 696, 394] : [392, 68, 684, 318])
+    if (calloutLayerRef.current) {
+      calloutLayerRef.current.classList.toggle('is-zoomed', isZoomed)
+      const zStr = zoom.toFixed(2)
+      if (calloutLayerRef.current.dataset.zoom !== zStr) calloutLayerRef.current.dataset.zoom = zStr
     }
-    if (cur.layerPanelOpen || cur.filterPanelOpen) {
-      // Open floating Layer Control or Shelter Display Filter Popover
-      blockedRects.push([392, Math.max(70, viewH - 612), 728, viewH - 60])
-    }
-    if (cur.agentOpen) {
-      // Open floating AgentDock (400px wide right dock)
-      blockedRects.push([viewW - 426, Math.max(70, viewH - 586), viewW, viewH])
-    } else {
-      // Collapsed 256×52px AI Command Capsule extra clearance
-      blockedRects.push([viewW - 284, viewH - 82, viewW, viewH])
+    const setCoState = (el: HTMLButtonElement, state: 'visible' | 'offscreen' | 'occluded' | 'capped' | 'dropped') => {
+      if (el.dataset.coState !== state) el.dataset.coState = state
     }
 
-    const maxVirtualPills = zoom >= 14.2 ? 12 : 7
+    // Measure live floating UI chrome via getBoundingClientRect() relative to the map canvas (zero phantom dead zones)
+    const rawChromeRects: Array<[number, number, number, number]> = []
+    const blockedRects: Array<[number, number, number, number]> = []
+    const chromePad = 6
+    const chromeNodes = document.querySelectorAll(CHROME_OVERLAY_SELECTOR)
+    for (let i = 0; i < chromeNodes.length; i++) {
+      const el = chromeNodes[i]
+      const r = el.getBoundingClientRect()
+      if (r.width < 4 || r.height < 4) continue
+      const rl = r.left - canvasRect.left
+      const rt = r.top - canvasRect.top
+      const rr = r.right - canvasRect.left
+      const rb = r.bottom - canvasRect.top
+      if (rr <= 0 || rl >= viewW || rb <= 0 || rt >= viewH) continue
+      rawChromeRects.push([rl, rt, rr, rb])
+      blockedRects.push([
+        Math.max(0, rl - chromePad),
+        Math.max(0, rt - chromePad),
+        Math.min(viewW, rr + chromePad),
+        Math.min(viewH, rb + chromePad),
+      ])
+    }
+
+    // Cap placed virtual pills ONLY after viewport filtering; remove cap completely at zoom >= 14.2
+    const maxVirtualInView = isZoomed ? Infinity : zoom >= 13.7 ? 16 : 8
 
     type UnifiedEntry =
       | { kind: 'built'; item: CalloutItem; score: number }
@@ -2626,15 +2665,6 @@ export function MapView({
     for (const vit of vItems) {
       const isHov = vit.siteId === hovId
       const isSel = vit.siteId === selId
-      const eligible = isHov || isSel || vit.overviewRank < maxVirtualPills
-      if (!eligible) {
-        const dom = calloutRefs.current.get(vit.siteId)
-        if (dom) {
-          dom.root.style.visibility = 'hidden'
-          if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
-        }
-        continue
-      }
       unified.push({
         kind: 'virtual',
         item: vit,
@@ -2656,8 +2686,166 @@ export function MapView({
       }
       return false
     }
+    const findCoveringChrome = (x: number, y: number): [number, number, number, number] | null => {
+      for (let i = 0; i < rawChromeRects.length; i++) {
+        const p = rawChromeRects[i]
+        if (x >= p[0] && x <= p[2] && y >= p[1] && y <= p[3]) return p
+      }
+      return null
+    }
     const fitsInFrame = (l: number, t: number, r: number, b: number) =>
       l >= 10 && r <= viewW - 10 && t >= 10 && b <= viewH - 10
+
+    const mapInternal = map as unknown as {
+      _camera?: {
+        projectedCamera?: { mercatorMatrix?: ArrayLike<number>; mercator?: { mercatorMatrix?: ArrayLike<number> } }
+      }
+      transform?: {
+        mercatorMatrix?: ArrayLike<number>
+        projectedCamera?: { mercatorMatrix?: ArrayLike<number>; mercator?: { mercatorMatrix?: ArrayLike<number> } }
+      }
+    }
+    const mercMat = is3DView
+      ? (mapInternal._camera?.projectedCamera?.mercatorMatrix
+        ?? mapInternal._camera?.projectedCamera?.mercator?.mercatorMatrix
+        ?? mapInternal.transform?.projectedCamera?.mercatorMatrix
+        ?? mapInternal.transform?.projectedCamera?.mercator?.mercatorMatrix
+        ?? mapInternal.transform?.mercatorMatrix)
+      : undefined
+
+    const resolveAnchor = (
+      lon: number,
+      lat: number,
+      liveH: number,
+      crownRimLift: number,
+    ): { tipX: number; upTipY: number; downTipY: number; occluded: boolean } | null => {
+      const pt = map.project([lon, lat])
+
+      if (!is3DView) {
+        const tipX = pt.x
+        if (tipX < 16 || tipX > viewW - 16 || pt.y < 14 || pt.y > viewH - 14) return null
+        const occluded = Boolean(findCoveringChrome(tipX, pt.y))
+        const upTipY = Math.max(14, Math.min(viewH - 14, pt.y - crownRimLift))
+        const downTipY = Math.max(14, Math.min(viewH - 14, pt.y + crownRimLift))
+        return { tipX, upTipY, downTipY, occluded }
+      }
+
+      // Project exact 3D tower crown via MapLibre's GPU mercatorMatrix (exact perspective foreshortening + radial lean)
+      let rawTipX = pt.x
+      let rawTipY = pt.y
+      let usedExact3D = false
+      if (mercMat && mercMat.length >= 16) {
+        const mc = maplibregl.MercatorCoordinate.fromLngLat([lon, lat], liveH)
+        const cx = mercMat[0] * mc.x + mercMat[4] * mc.y + mercMat[8] * mc.z + mercMat[12]
+        const cy = mercMat[1] * mc.x + mercMat[5] * mc.y + mercMat[9] * mc.z + mercMat[13]
+        const cw = mercMat[3] * mc.x + mercMat[7] * mc.y + mercMat[11] * mc.z + mercMat[15]
+        if (cw > 0.001) {
+          const sx = ((cx / cw) + 1) * 0.5 * viewW
+          const sy = (1 - (cy / cw)) * 0.5 * viewH - crownRimLift
+          if (Number.isFinite(sx) && Number.isFinite(sy) && sy < pt.y - 2) {
+            rawTipX = sx
+            rawTipY = sy
+            usedExact3D = true
+          }
+        }
+      }
+      if (!usedExact3D) {
+        const cosLat = Math.max(0.25, Math.cos((lat * Math.PI) / 180))
+        const dxLon = (100 * cosB) / (111320 * cosLat)
+        const dxLat = (-100 * sinB) / 111320
+        const ptSide = map.project([lon + dxLon, lat + dxLat])
+        const pxPerMeter = Math.hypot(ptSide.x - pt.x, ptSide.y - pt.y) / 100
+        rawTipY = pt.y - (liveH * pxPerMeter * sinPitch + crownRimLift)
+      }
+
+      // Keep column whenever its vertical shaft span [rawTipY, pt.y] visibly intersects the viewport
+      if (pt.y < 64 || pt.y > viewH + 220 || rawTipY > viewH - 42) return null
+
+      // Clamp 3D high-zoom overshoot onto the visible upper shaft so tall towers never vanish at zoom 15-18
+      // (122px lets upward 26px pills with 18px stem sit at y=75..104, clearing the 64px topbar + 6px pad!)
+      const maxAnchorY = Math.min(viewH - 28, pt.y - 12)
+      const minAnchorY = Math.min(maxAnchorY, pt.y >= 140 ? 122 : 74)
+      let anchorY = Math.max(minAnchorY, Math.min(maxAnchorY, rawTipY))
+
+      const shaftXAt = (y: number) => {
+        const dy = rawTipY - pt.y
+        if (Math.abs(dy) < 1) return rawTipX
+        const t = Math.max(0, Math.min(1, (y - pt.y) / dy))
+        return pt.x + t * (rawTipX - pt.x)
+      }
+
+      let tipX = shaftXAt(anchorY)
+      if (tipX < 16 || tipX > viewW - 16) return null
+
+      // If upper crown sits behind topbar or KPI strip while lower shaft is visible, slide anchor down along the leaning shaft
+      let guard = 0
+      while (guard < 4) {
+        const hit = findCoveringChrome(tipX, anchorY)
+        if (!hit) break
+        const nextY = hit[3] + 8
+        if (nextY > maxAnchorY) break
+        anchorY = nextY
+        tipX = shaftXAt(anchorY)
+        guard += 1
+      }
+      if (tipX < 16 || tipX > viewW - 16) return null
+      const occluded = Boolean(findCoveringChrome(tipX, anchorY))
+      return { tipX, upTipY: anchorY, downTipY: anchorY, occluded }
+    }
+
+    const tryGrid = (
+      tipX: number,
+      anchorY: number,
+      stems: number[],
+      dxs: number[],
+      pillW: number,
+      pillH: number,
+      padX: number,
+      padY: number,
+      below: boolean,
+      requireCleanStem: boolean,
+    ): { stemH: number; pillDx: number; below: boolean; box: [number, number, number, number] } | null => {
+      for (let si = 0; si < stems.length; si++) {
+        const s = stems[si]
+        if (requireCleanStem) {
+          const stemHit = below
+            ? hitsAny(placed, tipX - 3, anchorY + 2, tipX + 3, anchorY + s - 2)
+            : hitsAny(placed, tipX - 3, anchorY - s + 2, tipX + 3, anchorY - 2)
+          if (stemHit) continue
+        }
+        for (let di = 0; di < dxs.length; di++) {
+          const dx = dxs[di]
+          const cx = tipX + dx
+          const l = cx - pillW / 2 - padX
+          const r = cx + pillW / 2 + padX
+          const t = below ? anchorY + s - padY : anchorY - s - pillH - padY
+          const b = below ? anchorY + s + pillH + padY : anchorY - s + padY
+          if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+            return { stemH: s, pillDx: dx, below, box: [l, t, r, b] }
+          }
+        }
+      }
+      return null
+    }
+
+    const applyElbow = (root: HTMLButtonElement, stemEl: HTMLSpanElement | null, pillDx: number, activePillW: number) => {
+      const half = activePillW / 2 - 10
+      const overshoot = Math.abs(pillDx) - half
+      if (overshoot > 2 && stemEl) {
+        stemEl.style.setProperty('--elbow-w', `${Math.round(overshoot + 4)}px`)
+        root.classList.toggle('is-elbow-right', pillDx > 0)
+        root.classList.toggle('is-elbow-left', pillDx < 0)
+      } else {
+        if (stemEl) stemEl.style.setProperty('--elbow-w', '0px')
+        root.classList.remove('is-elbow-right', 'is-elbow-left')
+      }
+    }
+
+    const zoomedDxList = zoom >= 15.0
+      ? [0, -38, 38, -68, 68, -96, 96, -124, 124]
+      : [0, -38, 38, -68, 68, -96, 96]
+
+    let placedVirtualCount = 0
 
     for (let i = 0; i < unified.length; i++) {
       const entry = unified[i]
@@ -2669,158 +2857,122 @@ export function MapView({
         const isHovered = vItem.siteId === hovId
         const isSelected = vItem.siteId === selId
 
-        const pt = map.project([vItem.lon, vItem.lat])
-        const cosLat = Math.max(0.25, Math.cos((vItem.lat * Math.PI) / 180))
-        const dxLon = (100 * cosB) / (111320 * cosLat)
-        const dxLat = (-100 * sinB) / 111320
-        const ptSide = map.project([vItem.lon + dxLon, vItem.lat + dxLat])
-        const pxPerMeter = Math.hypot(ptSide.x - pt.x, ptSide.y - pt.y) / 100
-
         const liveH = proposedHeightsRef.current.get(vItem.siteId) ?? vItem.targetH
-        const crownRimLift = pitchDeg > 1 ? 12 : (vItem.radius2d + 8)
-        const liftPx = pitchDeg > 1 ? liveH * pxPerMeter * sinPitch + crownRimLift : crownRimLift
-        const tipX = pt.x
-        const tipY = pt.y - liftPx
-
-        if (tipX < 28 || tipX > viewW - 28 || tipY < 58 || tipY > viewH - 54) {
+        const crownRimLift = is3DView ? 12 : (vItem.radius2d + 8)
+        const anchor = resolveAnchor(vItem.lon, vItem.lat, liveH, crownRimLift)
+        if (!anchor || (anchor.occluded && !isHovered)) {
           root.style.visibility = 'hidden'
           if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
+          setCoState(root, !anchor ? 'offscreen' : 'occluded')
+          continue
+        }
+        if (!isHovered && !isSelected && placedVirtualCount >= maxVirtualInView) {
+          root.style.visibility = 'hidden'
+          if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
+          setCoState(root, 'capped')
           continue
         }
 
+        const { tipX, upTipY, downTipY } = anchor
         const liveVal = proposedValuesRef.current.get(vItem.siteId) ?? vItem.servedPersons
         const isRolling = proposedMorphIdsRef.current.has(vItem.siteId)
         const fullValText = formatFullVal(liveVal, false, isRolling)
         const compactValText = formatCompactVal(liveVal, false, isRolling)
         const fullW = estimateVirtualPillWidth(vItem.shortName, fullValText, false)
-        const compactW = estimateVirtualPillWidth(vItem.shortName, compactValText, true) + 4
+        const compactW = estimateVirtualPillWidth(vItem.shortName, compactValText, true, isZoomed) + 4
         const fullH = 26
-        const compactH = 19
+        const compactH = isZoomed ? 20 : 19
 
         let mode: 'full' | 'compact' = 'full'
-        let stemH = pitchDeg > 1 ? 18 : 12
+        let stemH = is3DView ? 18 : 12
         let pillDx = 0
+        let isBelow = false
         let placedBox: [number, number, number, number] | null = null
 
         if (isHovered) {
           mode = 'full'
-          stemH = lastStemBySidRef.current.get(vItem.siteId) ?? (pitchDeg > 1 ? 18 : 12)
-          pillDx = lastDxBySidRef.current.get(vItem.siteId) ?? 0
+          stemH = lastStemBySidRef.current.get(vItem.siteId) ?? (is3DView ? 18 : 12)
+          isBelow = lastBelowBySidRef.current.get(vItem.siteId) ?? (upTipY < 105)
+          const rawDx = lastDxBySidRef.current.get(vItem.siteId) ?? 0
+          const minDx = 14 + fullW / 2 - tipX
+          const maxDx = viewW - 14 - fullW / 2 - tipX
+          pillDx = Math.max(minDx, Math.min(maxDx, rawDx))
           const cx = tipX + pillDx
-          placedBox = [cx - fullW / 2 - 4, tipY - stemH - fullH - 3, cx + fullW / 2 + 4, tipY - stemH + 3]
+          const ay = isBelow ? downTipY : upTipY
+          placedBox = isBelow
+            ? [cx - fullW / 2 - 4, ay + stemH - 3, cx + fullW / 2 + 4, ay + stemH + fullH + 3]
+            : [cx - fullW / 2 - 4, ay - stemH - fullH - 3, cx + fullW / 2 + 4, ay - stemH + 3]
         } else {
-          const lowStems = pitchDeg > 1 ? [18, 44] : [12, 38]
-          const highStems = pitchDeg > 1 ? [70, 96] : [64, 90]
-          const allStems = [...lowStems, ...highStems]
-          const maxNudge = Math.max(30, Math.min(96, Math.floor(fullW / 2) - 8))
-          const dxCandidates = [...new Set([
-            0,
-            -Math.min(44, maxNudge), Math.min(44, maxNudge),
-            -Math.min(74, maxNudge), Math.min(74, maxNudge),
-            -maxNudge, maxNudge,
-          ])]
-          const stemCrossesPlaced = (s: number) => hitsAny(placed, tipX - 3, tipY - s + 2, tipX + 3, tipY - 2)
-          const tipBuriedInChrome = hitsAny(blockedRects, tipX - 6, tipY - 6, tipX + 6, tipY + 6)
+          const lowStems = is3DView ? [18, 44] : [12, 36]
+          const highStems = is3DView ? [70, 96] : [60, 84]
+          const allUpStems = [...lowStems, ...highStems]
+          const belowStems = is3DView ? [14, 40, 66] : [10, 34, 58]
+          const dxFull = isMidOrZoomed
+            ? zoomedDxList
+            : [0, -44, 44, -74, 74, -96, 96]
 
-          if (!tipBuriedInChrome) {
-            outerVLow: for (const s of lowStems) {
-              if (stemCrossesPlaced(s)) continue
-              for (const dx of dxCandidates) {
-                const cx = tipX + dx
-                const l = cx - fullW / 2 - 4
-                const r = cx + fullW / 2 + 4
-                const b = tipY - s + 3
-                const t = tipY - s - fullH - 3
-                if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-                  mode = 'full'
-                  stemH = s
-                  pillDx = dx
-                  placedBox = [l, t, r, b]
-                  break outerVLow
-                }
-              }
-            }
-            if (!placedBox) {
-              outerVHigh: for (const s of highStems) {
-                if (stemCrossesPlaced(s)) continue
-                for (const dx of dxCandidates) {
-                  const cx = tipX + dx
-                  const l = cx - fullW / 2 - 4
-                  const r = cx + fullW / 2 + 4
-                  const b = tipY - s + 3
-                  const t = tipY - s - fullH - 3
-                  if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-                    mode = 'full'
-                    stemH = s
-                    pillDx = dx
-                    placedBox = [l, t, r, b]
-                    break outerVHigh
-                  }
-                }
-              }
-            }
-            if (!placedBox) {
-              outerVAny: for (const s of allStems) {
-                for (const dx of dxCandidates) {
-                  const cx = tipX + dx
-                  const l = cx - fullW / 2 - 4
-                  const r = cx + fullW / 2 + 4
-                  const b = tipY - s + 3
-                  const t = tipY - s - fullH - 3
-                  if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-                    mode = 'full'
-                    stemH = s
-                    pillDx = dx
-                    placedBox = [l, t, r, b]
-                    break outerVAny
-                  }
-                }
-              }
-            }
-            if (!placedBox) {
-              const cMaxNudge = Math.max(12, Math.floor(compactW / 2) - 6)
-              const cDx = [...new Set([0, -cMaxNudge, cMaxNudge])]
-              outerVCompact: for (const s of allStems) {
-                for (const dx of cDx) {
-                  const cx = tipX + dx
-                  const l = cx - compactW / 2 - 3
-                  const r = cx + compactW / 2 + 3
-                  const b = tipY - s + 2
-                  const t = tipY - s - compactH - 2
-                  if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-                    mode = 'compact'
-                    stemH = s
-                    pillDx = dx
-                    placedBox = [l, t, r, b]
-                    break outerVCompact
-                  }
-                }
-              }
+          const hit =
+            tryGrid(tipX, upTipY, lowStems, dxFull, fullW, fullH, 4, 3, false, true)
+            ?? tryGrid(tipX, upTipY, highStems, dxFull, fullW, fullH, 4, 3, false, true)
+            ?? tryGrid(tipX, upTipY, allUpStems, dxFull, fullW, fullH, 4, 3, false, false)
+            ?? tryGrid(tipX, downTipY, belowStems, dxFull, fullW, fullH, 4, 3, true, true)
+            ?? tryGrid(tipX, downTipY, belowStems, dxFull, fullW, fullH, 4, 3, true, false)
+
+          if (hit) {
+            mode = 'full'
+            stemH = hit.stemH
+            pillDx = hit.pillDx
+            isBelow = hit.below
+            placedBox = hit.box
+          } else {
+            const cDx = isZoomed
+              ? zoomedDxList
+              : [...new Set([0, -Math.max(14, Math.floor(compactW / 2) - 4), Math.max(14, Math.floor(compactW / 2) - 4)])]
+            const extUpStems = isZoomed ? [...allUpStems, 120] : allUpStems
+            const extBelowStems = isZoomed ? [...belowStems, 92] : belowStems
+            const cHit =
+              tryGrid(tipX, upTipY, extUpStems, cDx, compactW, compactH, 3, 2, false, false)
+              ?? tryGrid(tipX, downTipY, extBelowStems, cDx, compactW, compactH, 3, 2, true, false)
+            if (cHit) {
+              mode = 'compact'
+              stemH = cHit.stemH
+              pillDx = cHit.pillDx
+              isBelow = cHit.below
+              placedBox = cHit.box
             }
           }
           if (!placedBox) {
             root.style.visibility = 'hidden'
             if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
+            setCoState(root, 'dropped')
             continue
           }
         }
 
         if (placedBox) placed.push(placedBox)
+        if (!isHovered && !isSelected) placedVirtualCount += 1
         if (!isHovered) {
           lastStemBySidRef.current.set(vItem.siteId, stemH)
           lastDxBySidRef.current.set(vItem.siteId, pillDx)
+          lastBelowBySidRef.current.set(vItem.siteId, isBelow)
         }
 
+        const finalTipY = isBelow ? downTipY : upTipY
         root.style.visibility = 'visible'
+        setCoState(root, 'visible')
         if (dom.pillEl) dom.pillEl.style.pointerEvents = 'auto'
-        root.style.transform = `translate3d(${tipX.toFixed(1)}px, ${tipY.toFixed(1)}px, 0) translate(-50%, -100%)`
+        root.style.transform = isBelow
+          ? `translate3d(${tipX.toFixed(1)}px, ${finalTipY.toFixed(1)}px, 0) translate(-50%, 0%)`
+          : `translate3d(${tipX.toFixed(1)}px, ${finalTipY.toFixed(1)}px, 0) translate(-50%, -100%)`
         root.style.zIndex = String(isHovered ? 66 : isSelected ? 54 : vItem.facilityType === 'permanent' ? 40 : 37)
         root.classList.toggle('is-compact', mode === 'compact')
         root.classList.remove('is-dot')
+        root.classList.toggle('is-below', isBelow)
         root.classList.toggle('is-rolling', isRolling)
         root.classList.toggle('is-tall-stem', stemH > 52)
         if (dom.pillEl) dom.pillEl.style.setProperty('--pill-dx', `${pillDx}px`)
         if (dom.stemEl) dom.stemEl.style.height = `${stemH}px`
+        applyElbow(root, dom.stemEl, pillDx, mode === 'compact' ? compactW : fullW)
         if (dom.valEl) {
           const nextValStr = mode === 'compact' ? compactValText : fullValText
           if (dom.valEl.textContent !== nextValStr) dom.valEl.textContent = nextValStr
@@ -2838,26 +2990,17 @@ export function MapView({
       const isMajor = isHero || isSelected || isHovered || item.capRaw >= 1000
       const isFocal = isHero || isSelected || isHovered
 
-      const pt = map.project([item.lon, item.lat])
-      const cosLat = Math.max(0.25, Math.cos((item.lat * Math.PI) / 180))
-      const dxLon = (100 * cosB) / (111320 * cosLat)
-      const dxLat = (-100 * sinB) / 111320
-      const ptSide = map.project([item.lon + dxLon, item.lat + dxLat])
-      const pxPerMeter = Math.hypot(ptSide.x - pt.x, ptSide.y - pt.y) / 100
-
       const liveH = currentHeightsRef.current.get(item.sid) ?? item.targetH
-      // Extra +10px crown rim lift on wide focal towers so callouts float cleanly in open air above crowns
-      const crownRimLift = pitchDeg > 1 ? (isHero ? 12 : 4) : (item.radius2d + 6)
-      const liftPx = pitchDeg > 1 ? liveH * pxPerMeter * sinPitch + crownRimLift : crownRimLift
-      const tipX = pt.x
-      const tipY = pt.y - liftPx
-
-      if (tipX < 28 || tipX > viewW - 28 || tipY < 58 || tipY > viewH - 54) {
+      const crownRimLift = is3DView ? (isHero ? 12 : 4) : (item.radius2d + 6)
+      const anchor = resolveAnchor(item.lon, item.lat, liveH, crownRimLift)
+      if (!anchor || (anchor.occluded && !isHovered)) {
         root.style.visibility = 'hidden'
         if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
+        setCoState(root, !anchor ? 'offscreen' : 'occluded')
         continue
       }
 
+      const { tipX, upTipY, downTipY } = anchor
       const liveVal = currentValuesRef.current.get(item.sid) ?? item.targetVal
       const isRolling = morphingIdsRef.current.has(item.sid)
       const flash = deltaFlashRef.current.get(item.sid)
@@ -2870,191 +3013,142 @@ export function MapView({
       const fullValText = formatFullVal(liveVal, item.isStressed, isRolling)
       const compactValText = formatCompactVal(liveVal, item.isStressed, isRolling)
       const fullW = estimatePillWidth(item.shortName, fullValText, deltaText, false) + (isMajor ? 4 : 0)
-      const compactW = estimatePillWidth(item.shortName, compactValText, '', true) + 4
+      const compactW = estimatePillWidth(item.shortName, compactValText, '', true, isZoomed) + 4
       const fullH = isMajor ? 26 : 22
-      const compactH = 19
+      const compactH = isZoomed ? 20 : 19
 
       let mode: 'full' | 'compact' | 'dot' = 'full'
-      let stemH = pitchDeg > 1 ? (isHero ? 20 : 11) : (isHero ? 12 : 7)
+      let stemH = is3DView ? (isHero ? 20 : 11) : (isHero ? 12 : 7)
       let pillDx = 0
+      let isBelow = false
       let placedBox: [number, number, number, number] | null = null
 
       if (isHovered) {
         // Keep hovered pill anchored strictly where the user's cursor entered (zero jump/flicker!)
         mode = 'full'
-        stemH = lastStemBySidRef.current.get(item.sid) ?? (pitchDeg > 1 ? 12 : 8)
-        pillDx = lastDxBySidRef.current.get(item.sid) ?? 0
+        stemH = lastStemBySidRef.current.get(item.sid) ?? (is3DView ? 12 : 8)
+        isBelow = lastBelowBySidRef.current.get(item.sid) ?? (upTipY < 105)
+        const rawDx = lastDxBySidRef.current.get(item.sid) ?? 0
+        const minDx = 14 + fullW / 2 - tipX
+        const maxDx = viewW - 14 - fullW / 2 - tipX
+        pillDx = Math.max(minDx, Math.min(maxDx, rawDx))
         const cx = tipX + pillDx
-        placedBox = [cx - fullW / 2 - 4, tipY - stemH - fullH - 3, cx + fullW / 2 + 4, tipY - stemH + 3]
+        const ay = isBelow ? downTipY : upTipY
+        placedBox = isBelow
+          ? [cx - fullW / 2 - 4, ay + stemH - 3, cx + fullW / 2 + 4, ay + stemH + fullH + 3]
+          : [cx - fullW / 2 - 4, ay - stemH - fullH - 3, cx + fullW / 2 + 4, ay - stemH + 3]
       } else if (isFocal) {
-        // Multi-beacon hero staging: prefer mild horizontal side-step on Tier 1-2 BEFORE tall vertical stacking,
-        // and strongly avoid stems cutting behind already-placed foreground hero pills!
-        const lowStems = pitchDeg > 1 ? [20, 46] : [12, 38]
-        const highStems = pitchDeg > 1 ? [74, 100] : [64, 90]
+        const lowStems = is3DView ? [20, 46] : [12, 38]
+        const highStems = is3DView ? [74, 100] : [64, 90]
         const allFocalStems = [...lowStems, ...highStems]
-        const maxNudge = Math.max(28, Math.min(96, Math.floor(fullW / 2) - 8))
-        const dxCandidates = [...new Set([
-          0,
-          -Math.min(44, maxNudge), Math.min(44, maxNudge),
-          -Math.min(72, maxNudge), Math.min(72, maxNudge),
-          -maxNudge, maxNudge,
-        ])]
-        const stemCrossesPlaced = (s: number) => hitsAny(placed, tipX - 3, tipY - s + 2, tipX + 3, tipY - 2)
+        const belowStems = is3DView ? [14, 40, 66] : [10, 34, 58]
+        const dxCandidates = isMidOrZoomed
+          ? zoomedDxList
+          : [0, -44, 44, -72, 72, -96, 96]
 
-        // Hide hero pill ONLY if the tower crown itself is deep inside an open side panel
-        const tipBuriedInChrome = hitsAny(blockedRects, tipX - 6, tipY - 6, tipX + 6, tipY + 6)
-        if (!tipBuriedInChrome) {
-          // Pass 1a: Low/medium stems with side-nudge AND clean unobstructed stem
-          outerLowClean: for (const s of lowStems) {
-            if (stemCrossesPlaced(s)) continue
-            for (const dx of dxCandidates) {
-              const cx = tipX + dx
-              const l = cx - fullW / 2 - 4
-              const r = cx + fullW / 2 + 4
-              const b = tipY - s + 3
-              const t = tipY - s - fullH - 3
-              if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-                mode = 'full'
-                stemH = s
-                pillDx = dx
-                placedBox = [l, t, r, b]
-                break outerLowClean
-              }
-            }
-          }
-          // Pass 1b: Tall stems with clean unobstructed stem
-          if (!placedBox) {
-            outerHighClean: for (const s of highStems) {
-              if (stemCrossesPlaced(s)) continue
-              for (const dx of dxCandidates) {
-                const cx = tipX + dx
-                const l = cx - fullW / 2 - 4
-                const r = cx + fullW / 2 + 4
-                const b = tipY - s + 3
-                const t = tipY - s - fullH - 3
-                if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-                  mode = 'full'
-                  stemH = s
-                  pillDx = dx
-                  placedBox = [l, t, r, b]
-                  break outerHighClean
-                }
-              }
-            }
-          }
-          // Pass 1c: Any tier clear of UI chrome & placed pills (tall stems soften visually via .is-tall-stem)
-          if (!placedBox) {
-            outerFocalAny: for (const s of allFocalStems) {
-              for (const dx of dxCandidates) {
-                const cx = tipX + dx
-                const l = cx - fullW / 2 - 4
-                const r = cx + fullW / 2 + 4
-                const b = tipY - s + 3
-                const t = tipY - s - fullH - 3
-                if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-                  mode = 'full'
-                  stemH = s
-                  pillDx = dx
-                  placedBox = [l, t, r, b]
-                  break outerFocalAny
-                }
-              }
-            }
-          }
-          // Pass 1d: In ultra-dense multi-beacon clusters, fall back to compact hero micro-tag (0 overlap; expands on hover!)
-          if (!placedBox) {
-            const cMaxNudge = Math.max(12, Math.floor(compactW / 2) - 6)
-            const cDxCandidates = [...new Set([0, -cMaxNudge, cMaxNudge])]
-            outerFocalCompact: for (const s of allFocalStems) {
-              for (const dx of cDxCandidates) {
-                const cx = tipX + dx
-                const l = cx - compactW / 2 - 3
-                const r = cx + compactW / 2 + 3
-                const b = tipY - s + 2
-                const t = tipY - s - compactH - 2
-                if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-                  mode = 'compact'
-                  stemH = s
-                  pillDx = dx
-                  placedBox = [l, t, r, b]
-                  break outerFocalCompact
-                }
-              }
-            }
-          }
-          // Pass 2: Semantic hero dot clear of chrome & placed pills
-          if (!placedBox) {
-            for (const s of [10, 28, 46, 64]) {
-              const l = tipX - 8
-              const r = tipX + 8
-              const b = tipY - s + 2
-              const t = tipY - s - 15
-              if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-                mode = 'dot'
-                stemH = s
-                pillDx = 0
-                placedBox = [l, t, r, b]
-                break
-              }
+        const hit =
+          tryGrid(tipX, upTipY, lowStems, dxCandidates, fullW, fullH, 4, 3, false, true)
+          ?? tryGrid(tipX, upTipY, highStems, dxCandidates, fullW, fullH, 4, 3, false, true)
+          ?? tryGrid(tipX, upTipY, allFocalStems, dxCandidates, fullW, fullH, 4, 3, false, false)
+          ?? tryGrid(tipX, downTipY, belowStems, dxCandidates, fullW, fullH, 4, 3, true, true)
+          ?? tryGrid(tipX, downTipY, belowStems, dxCandidates, fullW, fullH, 4, 3, true, false)
+
+        if (hit) {
+          mode = 'full'
+          stemH = hit.stemH
+          pillDx = hit.pillDx
+          isBelow = hit.below
+          placedBox = hit.box
+        } else {
+          const cDx = isZoomed
+            ? zoomedDxList
+            : [...new Set([0, -Math.max(14, Math.floor(compactW / 2) - 4), Math.max(14, Math.floor(compactW / 2) - 4)])]
+          const cHit =
+            tryGrid(tipX, upTipY, isZoomed ? [...allFocalStems, 124] : allFocalStems, cDx, compactW, compactH, 3, 2, false, false)
+            ?? tryGrid(tipX, downTipY, isZoomed ? [...belowStems, 92] : belowStems, cDx, compactW, compactH, 3, 2, true, false)
+          if (cHit) {
+            mode = 'compact'
+            stemH = cHit.stemH
+            pillDx = cHit.pillDx
+            isBelow = cHit.below
+            placedBox = cHit.box
+          } else {
+            const dHit =
+              tryGrid(tipX, upTipY, [10, 28, 46, 64], [0], 14, 14, 1, 1, false, false)
+              ?? tryGrid(tipX, downTipY, [10, 28, 46], [0], 14, 14, 1, 1, true, false)
+            if (dHit) {
+              mode = 'dot'
+              stemH = dHit.stemH
+              pillDx = 0
+              isBelow = dHit.below
+              placedBox = dHit.box
             }
           }
         }
         if (!placedBox) {
           root.style.visibility = 'hidden'
           if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
+          setCoState(root, 'dropped')
           continue
         }
       } else {
-        // Routine shelter: strictly clear of BOTH active UI chrome AND higher-priority pills
-        const allowStaggerFull = zoom >= 12.6 || item.capRaw >= 600
-        const fullCandidates = allowStaggerFull
-          ? (pitchDeg > 1 ? [11, 33] : [7, 29])
-          : (pitchDeg > 1 ? [11] : [7])
-        for (const s of fullCandidates) {
-          const l = tipX - fullW / 2 - 4
-          const r = tipX + fullW / 2 + 4
-          const b = tipY - s + 3
-          const t = tipY - s - fullH - 3
-          if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-            mode = 'full'
-            stemH = s
-            placedBox = [l, t, r, b]
-            break
-          }
-        }
-        if (!placedBox) {
-          const compactCandidates = pitchDeg > 1 ? [9, 27] : [6, 24]
-          for (const s of compactCandidates) {
-            const l = tipX - compactW / 2 - 3
-            const r = tipX + compactW / 2 + 3
-            const b = tipY - s + 2
-            const t = tipY - s - compactH - 2
-            if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
-              mode = 'compact'
-              stemH = s
-              placedBox = [l, t, r, b]
-              break
-            }
-          }
-        }
-        if (!placedBox) {
-          const dotCandidates = pitchDeg > 1 ? [6, 20, 34] : [4, 18]
-          for (const s of dotCandidates) {
-            const l = tipX - 8
-            const r = tipX + 8
-            const b = tipY - s + 2
-            const t = tipY - s - 15
-            if (fitsInFrame(l, t, r, b) && !hitsAny(blockedRects, l, t, r, b) && !hitsAny(placed, l, t, r, b)) {
+        // Routine built shelter: full horizontal side-nudge & 4 stem tiers (+ downward fallback) so adjacent pillars never drop labels
+        const upStems = isMidOrZoomed
+          ? (is3DView ? [11, 33, 56, 78] : [7, 29, 52, 74])
+          : (zoom >= 12.6 || item.capRaw >= 600
+            ? (is3DView ? [11, 33] : [7, 29])
+            : (is3DView ? [11] : [7]))
+        const belowStems = isMidOrZoomed
+          ? (is3DView ? [12, 34, 58] : [9, 31, 54])
+          : (is3DView ? [12] : [9])
+        const dxFull = isMidOrZoomed ? zoomedDxList : [0, -32, 32]
+
+        const hit =
+          (isMidOrZoomed ? tryGrid(tipX, upTipY, upStems, dxFull, fullW, fullH, 4, 3, false, true) : null)
+          ?? tryGrid(tipX, upTipY, upStems, dxFull, fullW, fullH, 4, 3, false, false)
+          ?? tryGrid(tipX, downTipY, belowStems, dxFull, fullW, fullH, 4, 3, true, false)
+
+        if (hit) {
+          mode = 'full'
+          stemH = hit.stemH
+          pillDx = hit.pillDx
+          isBelow = hit.below
+          placedBox = hit.box
+        } else {
+          const compactUpStems = isMidOrZoomed
+            ? (is3DView ? [10, 32, 54, 76, 98] : [6, 28, 50, 72, 94])
+            : (is3DView ? [9, 27] : [6, 24])
+          const compactBelowStems = isMidOrZoomed
+            ? (is3DView ? [10, 32, 54, 76] : [8, 30, 52, 74])
+            : (is3DView ? [10] : [8])
+          const cDx = isZoomed ? zoomedDxList : [0, -24, 24]
+          const cHit =
+            tryGrid(tipX, upTipY, compactUpStems, cDx, compactW, compactH, 3, 2, false, false)
+            ?? tryGrid(tipX, downTipY, compactBelowStems, cDx, compactW, compactH, 3, 2, true, false)
+          if (cHit) {
+            mode = 'compact'
+            stemH = cHit.stemH
+            pillDx = cHit.pillDx
+            isBelow = cHit.below
+            placedBox = cHit.box
+          } else {
+            const dotUpStems = is3DView ? [6, 20, 34, 48] : [4, 18, 32]
+            const dHit =
+              tryGrid(tipX, upTipY, dotUpStems, [0, -18, 18], 14, 14, 1, 1, false, false)
+              ?? tryGrid(tipX, downTipY, [6, 20, 34], [0, -18, 18], 14, 14, 1, 1, true, false)
+            if (dHit) {
               mode = 'dot'
-              stemH = s
-              placedBox = [l, t, r, b]
-              break
+              stemH = dHit.stemH
+              pillDx = dHit.pillDx
+              isBelow = dHit.below
+              placedBox = dHit.box
             }
           }
         }
         if (!placedBox) {
           root.style.visibility = 'hidden'
           if (dom.pillEl) dom.pillEl.style.pointerEvents = 'none'
+          setCoState(root, 'dropped')
           continue
         }
       }
@@ -3063,11 +3157,16 @@ export function MapView({
       if (!isHovered) {
         lastStemBySidRef.current.set(item.sid, stemH)
         lastDxBySidRef.current.set(item.sid, pillDx)
+        lastBelowBySidRef.current.set(item.sid, isBelow)
       }
 
+      const finalTipY = isBelow ? downTipY : upTipY
       root.style.visibility = 'visible'
+      setCoState(root, 'visible')
       if (dom.pillEl) dom.pillEl.style.pointerEvents = 'auto'
-      root.style.transform = `translate3d(${tipX.toFixed(1)}px, ${tipY.toFixed(1)}px, 0) translate(-50%, -100%)`
+      root.style.transform = isBelow
+        ? `translate3d(${tipX.toFixed(1)}px, ${finalTipY.toFixed(1)}px, 0) translate(-50%, 0%)`
+        : `translate3d(${tipX.toFixed(1)}px, ${finalTipY.toFixed(1)}px, 0) translate(-50%, -100%)`
       root.style.zIndex = String(
         isHovered ? 65
           : isSelected ? 52
@@ -3081,12 +3180,14 @@ export function MapView({
       )
       root.classList.toggle('is-compact', mode === 'compact')
       root.classList.toggle('is-dot', mode === 'dot')
+      root.classList.toggle('is-below', isBelow)
       root.classList.toggle('is-rolling', isRolling)
       root.classList.toggle('is-tall-stem', stemH > 52)
       if (dom.pillEl) {
         dom.pillEl.style.setProperty('--pill-dx', `${pillDx}px`)
       }
       if (dom.stemEl) dom.stemEl.style.height = `${stemH}px`
+      applyElbow(root, dom.stemEl, pillDx, mode === 'compact' ? compactW : mode === 'dot' ? 14 : fullW)
       if (dom.valEl) {
         const nextValStr = mode === 'compact' ? compactValText : fullValText
         if (dom.valEl.textContent !== nextValStr) dom.valEl.textContent = nextValStr
@@ -3105,6 +3206,17 @@ export function MapView({
   }, [])
 
   syncCalloutPositionsRef.current = syncCalloutPositions
+
+  // Re-sync callouts whenever floating HUD panels resize (e.g. switching short vs tall PlanPanel tabs)
+  useEffect(() => {
+    if (!mapReady || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      syncCalloutPositionsRef.current()
+    })
+    const observed = document.querySelectorAll('.dx-panel, .dx-kpi-strip, .dx-topbar, .mp-legend-strip')
+    observed.forEach((el) => ro.observe(el))
+    return () => ro.disconnect()
+  }, [mapReady])
 
   // Helper to push current live heights + selection/hover/ripples into MapLibre GeoJSON sources
   const flushShelterGeoJson = useCallback(() => {
@@ -3205,10 +3317,12 @@ export function MapView({
             ? 'expanded'
             : 'restored'
         changedTone.set(item.sid, tone)
-        // Compute delta against previous settled target (never mid-roll value!) so rapid multi-select keeps exact deltas,
-        // and suppress alarming red negative badges on routine unsolved -> first baseline assessment reveals.
-        const isBaselineReveal = Boolean(prevSt && !prevSt.hadResult && item.hasResult && !item.isStressed && !item.isExpanded)
-        if (targetValChanged && !isBaselineReveal) {
+        // Compute delta only when comparing identical units (solved load <-> solved load, or cold cap <-> cold cap);
+        // clear stale flashes when withdrawing/resetting from solved load back to cold raw capacity!
+        const sameMetricUnit = Boolean(prevSt && prevSt.hadResult === item.hasResult)
+        if (!item.hasResult && prevSt?.hadResult) {
+          deltaFlashRef.current.delete(item.sid)
+        } else if (targetValChanged && sameMetricUnit) {
           deltaFlashRef.current.set(item.sid, {
             delta: item.targetVal - prevTargetV,
             expiresAt: now + MORPH_DURATION_MS + DELTA_FLASH_HOLD_MS,
@@ -4097,7 +4211,7 @@ export function MapView({
                 data-proposed-id={vItem.siteId}
                 data-facility-type={vItem.facilityType}
                 className={`mp-callout is-major is-virtual tone-${tone} ${isSel ? 'is-selected' : ''} ${isHov ? 'is-hovered' : ''}`}
-                title={`${vItem.name}（虚拟规划点位 · 尚未建设）· 点击查看选址参数`}
+                title={`${vItem.name}（规划拟建 · 未建设）· 点击查看选址参数`}
                 aria-label={`${badgeLabel} ${vItem.name} ${initialVal}`}
                 style={{ visibility: 'hidden' }}
                 ref={(el) => {
@@ -4251,11 +4365,11 @@ export function MapView({
         const vTone = isPerm ? 'vperm' : 'vtemp'
         const utilPct = Math.round(Math.max(0, selectedProposed.utilization) * 100)
         return (
-          <aside className={`mp-shelter-card is-virtual tone-${vTone}`} role="dialog" aria-label="虚拟规划点位详情">
+          <aside className={`mp-shelter-card is-virtual tone-${vTone}`} role="dialog" aria-label="规划拟建点位详情">
             <div className="mp-sc-topline">
               <span className={`mp-sc-badge tone-${vTone}`}>
                 <i className={`mp-vdot is-${vTone}`} aria-hidden="true" />
-                虚拟规划点位 · 尚未建设
+                规划拟建 · 未建设
               </span>
               <button
                 type="button"
@@ -4308,10 +4422,6 @@ export function MapView({
             <div className="mp-vc-meta-row">
               <span>覆盖半径 <b className="num">{Math.round(selectedProposed.catchment_radius_m)} m</b></span>
               <span>惠及 <b className="num">{selectedProposed.covered_nodes}</b> 个 100m 网格</span>
-            </div>
-
-            <div className={`mp-vc-rationale is-${selectedProposed.facility_type}`}>
-              <span>消除片区步行盲区 · 虚拟蓝图态</span>
             </div>
           </aside>
         )

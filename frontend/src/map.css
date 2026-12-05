@@ -1285,6 +1285,73 @@
   transition: height 160ms var(--mp-ease), opacity 160ms ease;
 }
 
+.mp-co-stem::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  height: 1.4px;
+  width: var(--elbow-w, 0px);
+  background: rgba(17, 24, 39, 0.28);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.mp-callout.is-elbow-right .mp-co-stem::before {
+  left: 50%;
+  opacity: 1;
+}
+
+.mp-callout.is-elbow-left .mp-co-stem::before {
+  right: 50%;
+  opacity: 1;
+}
+
+/* Downward-flipped callout fallback when upward space hits topbar/KPI or vertical neighbor */
+.mp-callout.is-below {
+  flex-direction: column-reverse;
+}
+
+.mp-callout.is-below .mp-co-stem {
+  background: linear-gradient(0deg, rgba(17, 24, 39, 0.34) 0%, rgba(17, 24, 39, 0.08) 100%);
+}
+
+.mp-callout.is-below .mp-co-stem::before {
+  top: auto;
+  bottom: 0;
+}
+
+.mp-callout.is-below.tone-damaged .mp-co-stem {
+  background: linear-gradient(0deg, rgba(217, 45, 32, 0.78) 0%, rgba(217, 45, 32, 0.16) 100%);
+}
+
+.mp-callout.is-below.tone-expanded .mp-co-stem {
+  background: linear-gradient(0deg, rgba(14, 122, 101, 0.8) 0%, rgba(14, 122, 101, 0.18) 100%);
+}
+
+.mp-callout.is-below.tone-damaged .mp-co-stem::after,
+.mp-callout.is-below.tone-expanded .mp-co-stem::after,
+.mp-callout.is-below.tone-vperm .mp-co-stem::after,
+.mp-callout.is-below.tone-vtemp .mp-co-stem::after {
+  bottom: auto;
+  top: -2px;
+}
+
+.mp-callout.tone-damaged .mp-co-stem::before {
+  background: rgba(217, 45, 32, 0.52);
+}
+
+.mp-callout.tone-expanded .mp-co-stem::before {
+  background: rgba(14, 122, 101, 0.54);
+}
+
+.mp-callout.tone-vperm .mp-co-stem::before {
+  background: rgba(109, 40, 217, 0.54);
+}
+
+.mp-callout.tone-vtemp .mp-co-stem::before {
+  background: rgba(2, 132, 199, 0.54);
+}
+
 .mp-callout.is-tall-stem .mp-co-stem {
   opacity: 0.44;
 }
@@ -1365,6 +1432,20 @@
 .mp-callout.is-compact .mp-co-name,
 .mp-callout.is-compact .mp-co-delta {
   display: none;
+}
+
+/* At zoom >= 14.2 (.is-zoomed), compact pills retain readable shelter names instead of dropping them */
+.mp-callouts-layer.is-zoomed .mp-callout.is-compact .mp-co-pill {
+  height: 20px;
+  padding: 0 6px 0 5px;
+  gap: 3.5px;
+  font-size: 10px;
+}
+
+.mp-callouts-layer.is-zoomed .mp-callout.is-compact .mp-co-name {
+  display: inline;
+  font-size: 10px;
+  font-weight: 600;
 }
 
 .mp-callout.is-compact .mp-co-dot {
@@ -1509,6 +1590,10 @@
   background: linear-gradient(180deg, rgba(109, 40, 217, 0.85) 0%, rgba(167, 139, 250, 0.18) 100%);
 }
 
+.mp-callout.is-below.tone-vperm .mp-co-stem {
+  background: linear-gradient(0deg, rgba(109, 40, 217, 0.85) 0%, rgba(167, 139, 250, 0.18) 100%);
+}
+
 .mp-callout.tone-vperm .mp-co-stem::after {
   content: '';
   position: absolute;
@@ -1539,6 +1624,10 @@
 .mp-callout.tone-vtemp .mp-co-stem {
   width: 1.8px;
   background: linear-gradient(180deg, rgba(2, 132, 199, 0.85) 0%, rgba(56, 189, 248, 0.18) 100%);
+}
+
+.mp-callout.is-below.tone-vtemp .mp-co-stem {
+  background: linear-gradient(0deg, rgba(2, 132, 199, 0.85) 0%, rgba(56, 189, 248, 0.18) 100%);
 }
 
 .mp-callout.tone-vtemp .mp-co-stem::after {
@@ -1761,31 +1850,6 @@
 .mp-vc-meta-row b {
   color: var(--mp-ink);
   font-weight: 700;
-}
-
-.mp-vc-rationale {
-  margin-top: 10px;
-  padding: 7px 10px;
-  border-radius: 10px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.35;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-
-.mp-vc-rationale.is-permanent {
-  background: rgba(109, 40, 217, 0.08);
-  border: 1px dashed rgba(109, 40, 217, 0.34);
-  color: #5B21B6;
-}
-
-.mp-vc-rationale.is-temporary {
-  background: rgba(2, 132, 199, 0.08);
-  border: 1px dashed rgba(2, 132, 199, 0.34);
-  color: #0369A1;
 }
 
 /* ==================== ROUND 8: SELECTIVE SHELTER DISPLAY FILTER POPOVER ==================== */
