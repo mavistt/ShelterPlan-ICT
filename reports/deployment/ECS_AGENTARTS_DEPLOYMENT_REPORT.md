@@ -38,7 +38,7 @@
 | D2 | 保留现有前端 | DONE（代码审查） | 没有修改前端视觉、地图交互或业务布局；生产由 Nginx 托管既有 `frontend/dist`。 |
 | E1 | 自动回归 | PARTIAL | 结果详见第 6 节；前端通过，后端模块 B/C 有 55 项失败，不能宣称全量通过。 |
 | E2 | 灾前→受损→恢复及 Verifier | DONE（本机） | 已通过本机 MCP SDK→C Harness→B Solver→Verifier 的真实本地服务调用；不是 AgentArts、不是云端验收。详情见第 7 节。 |
-| E3 | ECS/公网浏览器/AgentArts 端到端 | BLOCKED | 用户已确认在本机可见终端成功登录 SSH；远端只读核查输出尚未收到，因此未核实主机身份/环境，也未进行任何 ECS 写操作。 |
+| E3 | ECS/公网浏览器/AgentArts 端到端 | BLOCKED | 用户曾确认在本机可见终端成功登录 SSH，但该进程之后已退出；远端只读核查输出尚未收到，因此未核实主机身份/环境，也未进行任何 ECS 写操作。 |
 
 ## 3. 本地改动清单
 
@@ -59,7 +59,7 @@
 
 已检查本机 SSH Agent（无已加载密钥）、SSH 客户端、现有 `known_hosts` 项。使用已记录主机密钥的严格校验做了一次无密码只读连接尝试，服务器返回 `Permission denied (publickey,password)`。这只说明原有密钥未能认证；没有读取 `.env` 中的密码、没有绕过主机校验。
 
-本机可见 Windows Terminal 中已打开交互连接 `ssh -o StrictHostKeyChecking=yes root@1.95.74.95`；用户确认已成功登录。当前还没有远端 shell 命令输出，故无法确认登录主体、实例是否确为华为云 ECS、系统版本/资源/防火墙或已有服务。尚未对 ECS 做任何写操作。需先取得第 4 节的只读核查结果；若 SSH 显示主机密钥变化，先在华为云控制台核对指纹，不要接受未知变更。
+本机可见 Windows Terminal 中曾打开交互连接 `ssh -o StrictHostKeyChecking=yes root@1.95.74.95`；用户确认当时已成功登录。后续检查发现该 `ssh.exe` 进程已退出，目前没有可复用会话；原有密钥的无交互认证仍返回 `Permission denied (publickey,password)`。没有远端 shell 命令输出，故无法确认登录主体、实例是否确为华为云 ECS、系统版本/资源/防火墙或已有服务。尚未对 ECS 做任何写操作。需重新建立交互登录并取得第 4 节只读核查结果；若 SSH 显示主机密钥变化，先在华为云控制台核对指纹，不要接受未知变更。
 
 推荐登录后的只读检查：
 
@@ -187,7 +187,7 @@ sudo journalctl -u shelterplan-b -u shelterplan-c -u shelterplan-mcp -n 100 --no
 
 人工或外部阻塞项，按顺序：
 
-1. **回传远端只读检查输出**：用户已确认 SSH 密码登录成功，密码未提供给 Codex。请在已登录的本机 Windows Terminal 远端 shell 粘贴第 4 节命令并把输出贴回；当前工具不能直接读取该交互终端的滚屏。若用户能提供一个已授权的专用 SSH key/部署账号，后续 ECS 检查与部署即可自动继续；否则需要在 root 登录 shell 配合只读检查和受控账号/密钥初始化。
+1. **重新登录并提供只读检查输出**：此前交互登录成功，但会话已退出，密码未提供给 Codex。请在本机运行 `ssh -o StrictHostKeyChecking=yes root@1.95.74.95`，在 SSH 提示符输入密码，然后粘贴第 4 节命令并把输出贴回；当前工具不能直接读取用户交互终端的滚屏。若用户能提供一个已授权的专用 SSH key/部署账号，后续 ECS 检查与部署即可自动继续；否则需要在 root 登录 shell 配合只读检查和受控账号/密钥初始化。
 2. **确认 ECS 资源和身份**：通过华为云控制台或安全 metadata 核实主机、系统、CPU/RAM/磁盘、安全组和当前服务；没有身份/资源确认前不做安装或改动。
 3. **准备公网 TLS 名称**：提供一个已指向该 ECS 的域名（DNS A/AAAA）和可签发证书的 HTTP 验证条件，或现有受信 CA 证书。没有域名/证书不能安全发布 AgentArts 远程 MCP。
 4. **AgentArts 租户人工操作**：登录并确认 AgentArts 已开通、可使用一个支持工具调用的模型以及 API 调用额度；创建远程 MCP、配置 ECS MCP key、创建智能体、调试工具、部署 API。人工创建后把 app/runtime ID、API URL（不含 key）、Trace ID 提供给后续联调；所有 API Key 留在控制台/本地安全凭据，不发聊天、不提交 Git。
