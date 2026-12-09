@@ -2,7 +2,7 @@
 
 适用基线：`feat/defense-ui`，提交 `44517be761d0ff3ea105b4f5179b62b443ad2466`；部署适配分支：`deployment/agentarts-minimal`。
 
-> 当前工作只完成了代码与本地部署准备。此仓库没有华为云 ECS、域名或 AgentArts 控制台会话，因此未创建云主机/智能体、未发布 API，也没有真实云端 Trace。以下步骤是部署操作说明，不代表云端已经成功。
+> 已通过 SSH 元数据和系统信息核实目标为华为云 ECS `ecs-4856.novalocal`（Ubuntu 22.04.5、x86_64、2 vCPU、7.4 GiB RAM、40 GiB 根盘），私网地址 `192.168.0.79`，可用区 `cn-southwest-2e`。只读检查时没有 B/C/MCP、Nginx 或 80/443 监听。内部服务尚未安装，AgentArts 应用和 Trace 也未创建。
 
 ## 1. 检查结论
 
@@ -13,7 +13,7 @@
 - `backend/app.py` 与 C API 本身不做用户认证；B API 也有 OpenAPI/Swagger。生产只让三者绑定 loopback，公网只开放 Nginx 443/80。页面使用 Nginx Basic Auth，MCP 使用单独的 `X-API-Key`。
 - Git LFS 跟踪 `data/raw/chn_pop_2025_CN_100m_R2025A_v1.tif`（约 880 MB）和 `data/raw/guangdong-latest.osm.pbf`（约 168 MB）。`data/processed/regions` 还有多个 25–45 MB 的 GeoJSON/Parquet/GraphML 文件。部署须执行 `git lfs pull`，不得清理或重建这些数据及评测报告。
 - 生产仅安装 B/C 运行依赖：`requirements-b.txt` + `requirements-c.txt`。不要用当前 `requirements-lock.txt` 部署 B/C：其中锁定的 NumPy 2.x、PyArrow 26 与 B 的 `<2`、`<19` 约束不一致。完整 GIS/A 数据生产依赖在运行时并非必需。
-- Linux 部署建议 Ubuntu 24.04 LTS + Python 3.12。前端用 Vite 7，构建机需要 Node.js 20.19+ 或 22.12+；Linux 运行站点只需要 Nginx。服务不运行 Windows 专用启动逻辑。
+- 已核实 ECS 为 Ubuntu 22.04.5 + Python 3.10；Module B 的依赖约束支持 Python 3.10，部署使用系统 `python3-venv`，不要求升级系统 Python。前端用 Vite 7，构建机需要 Node.js 20.19+ 或 22.12+；Linux 运行站点只需要 Nginx。服务不运行 Windows 专用启动逻辑。
 
 ## 2. Windows 本地启动与检查
 
@@ -90,24 +90,16 @@ npm run build
 
 ## 3. Ubuntu ECS 部署
 
-以下按 Ubuntu 24.04、部署工作树已发布到可访问的 `deployment/agentarts-minimal` 分支、DNS 已指向 ECS 公网 IP 编写。安全组只开放 TCP 80/443；不要开放 8000/8080/8010。
+已核实 ECS Ubuntu 22.04.5。以下命令先部署内部 B/C/MCP；B/C/MCP 只绑定 loopback，安全组不开放 8000/8080/8010。脚本生成 MCP Key 到 `/etc/shelterplan/shelterplan.env` 且不回显，不覆盖现有部署目录或环境文件。
 
 ### 3.1 系统依赖、代码和 LFS 数据
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y git git-lfs python3.12-venv nginx apache2-utils certbot python3-certbot-nginx gettext-base
-sudo adduser --system --group --no-create-home shelterplan
-sudo install -d -o shelterplan -g shelterplan /opt/shelterplan /var/lib/shelterplan /var/lib/shelterplan/trace /opt/shelterplan/outputs
-sudo git lfs install --system
-# Publish the local deployment branch to an authorized remote before this clone step.
-sudo -u shelterplan git clone --depth 1 --branch deployment/agentarts-minimal https://github.com/mavistt/ShelterPlan-ICT.git /opt/shelterplan
-sudo -u shelterplan git -C /opt/shelterplan lfs pull
-sudo -u shelterplan python3.12 -m venv /opt/shelterplan/.venv
-sudo -u shelterplan /opt/shelterplan/.venv/bin/python -m pip install --upgrade pip
-sudo -u shelterplan /opt/shelterplan/.venv/bin/python -m pip install -r /opt/shelterplan/requirements-b.txt -r /opt/shelterplan/requirements-c.txt
-sudo -u shelterplan /opt/shelterplan/.venv/bin/python -m pip check
+git clone --depth 1 --branch deployment/agentarts-minimal https://github.com/mavistt/ShelterPlan-ICT.git /tmp/shelterplan-deployment
+sudo bash /tmp/shelterplan-deployment/scripts/deploy/bootstrap_ecs_services.sh
 ```
+
+脚本验证系统与剩余磁盘空间，安装 B/C/MCP 依赖并拉取 Git LFS 文件，使用受限系统账号创建 Python 环境和 systemd 服务，最后执行 `/healthz`、跨区域版本和 MCP SDK 健康检查。安装中断时先查看报错与日志；脚本不会删除或重置已存在的 `/opt/shelterplan` 数据。
 
 在 Windows 构建机完成上一节的 `npm ci`、前端测试和 `npm run build` 后，把静态产物传到 ECS（无需在 ECS 安装 Node.js）：
 
@@ -125,13 +117,13 @@ sudo chown -R shelterplan:shelterplan /opt/shelterplan/frontend/dist
 
 ### 3.2 环境文件与 systemd
 
+脚本初次部署时创建权限为 `0640 root:shelterplan` 的 `/etc/shelterplan/shelterplan.env`，并生成 MCP Key。管理员要将该 Key 填入 AgentArts 控制台时，可在本机 SSH shell 单独读取；不要把包含 Key 的输出粘贴到聊天、截图或提交到 Git：
+
 ```bash
-sudo install -d -m 0750 -o root -g shelterplan /etc/shelterplan
-sudo install -m 0600 /opt/shelterplan/.env.production.example /etc/shelterplan/shelterplan.env
-sudoedit /etc/shelterplan/shelterplan.env
+sudo grep -E '^(SHELTERPLAN_REGION_ID|SHELTERPLAN_DATA_VERSION|SHELTERPLAN_MCP_API_KEY)=' /etc/shelterplan/shelterplan.env
 ```
 
-把 `SHELTERPLAN_DOMAIN` 改成真实域名；将 `SHELTERPLAN_MCP_API_KEY` 改为 `openssl rand -hex 32` 生成的 64 位十六进制值。密钥只写入 ECS `/etc/shelterplan/shelterplan.env`，不可写入仓库。若要用 D 内的 C 自然语言入口，另行配置真实 OpenAI-compatible 模型的 URL、模型名和 Key；否则只调用 D 的结构化 API/查看页，不要将 RuleLLM 结果称为 AgentArts 结果。
+默认区域为 `shiqi`，数据状态为 `DEMO_ONLY`。切换区域时须同步 `SHELTERPLAN_REGION_ID`、`SHELTERPLAN_DATA_VERSION` 和 `SHELTERPLAN_PILOT_CONFIG`，重启服务并重新跑完整版本一致性检查。密钥只保存在 ECS 环境文件和 AgentArts 加密鉴权配置中。若要用 D 内的 C 自然语言入口，另行配置真实 OpenAI-compatible 模型的 URL、模型名和 Key；否则只使用 D 的结构化 API/查看页，不要把 RuleLLM 结果称为 AgentArts 结果。
 
 ```bash
 sudo install -m 0644 /opt/shelterplan/deploy/systemd/shelterplan-b.service /etc/systemd/system/
@@ -149,16 +141,44 @@ sudo -u shelterplan /opt/shelterplan/.venv/bin/python /opt/shelterplan/scripts/h
 
 ### 3.3 TLS、站点认证与 Nginx
 
-先为域名配置 A 记录并开放 80/443，申请证书并创建页面 Basic Auth：
+ECS 已核实的公网访问地址为 `1.95.74.95`，可使用 Let’s Encrypt IP 地址证书，无需先配置域名。该证书须用 `shortlived` profile，寿命 160 小时（约 6.7 天），必须确保自动续期。Certbot 5.4+ 的 webroot 模式支持 IP 证书。申请证书和 AgentArts 公网回连都需要安全组 TCP 80/443 入方向规则；该云资源访问范围变更还未获准或执行。获得批准后执行：
 
 ```bash
-sudo certbot certonly --nginx -d planning.example.com
+sudo apt-get install -y snapd nginx apache2-utils gettext-base
+sudo snap install --classic certbot
+sudo ln -sf /snap/bin/certbot /usr/local/bin/certbot
+sudo install -d -m 0755 /var/www/letsencrypt/.well-known/acme-challenge
+sudo tee /etc/nginx/conf.d/shelterplan-acme.conf >/dev/null <<'NGINX'
+server {
+    listen 80;
+    server_name 1.95.74.95;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+        auth_basic off;
+    }
+    location / { return 404; }
+}
+NGINX
+sudo nginx -t && sudo systemctl enable --now nginx
+sudo certbot certonly --webroot -w /var/www/letsencrypt --ip-address 1.95.74.95 \
+  --cert-name 1.95.74.95 --preferred-profile shortlived --preferred-challenges http \
+  --non-interactive --agree-tos --register-unsafely-without-email
+sudo rm /etc/nginx/conf.d/shelterplan-acme.conf
+sudo sed -i 's/^SHELTERPLAN_DOMAIN=.*/SHELTERPLAN_DOMAIN=1.95.74.95/' /etc/shelterplan/shelterplan.env
 sudo htpasswd -c /etc/nginx/shelterplan.htpasswd shelterplan
 sudo chown root:www-data /etc/nginx/shelterplan.htpasswd
 sudo chmod 0640 /etc/nginx/shelterplan.htpasswd
+sudo install -d -m 0755 /etc/letsencrypt/renewal-hooks/deploy
+sudo tee /etc/letsencrypt/renewal-hooks/deploy/50-shelterplan-reload-nginx >/dev/null <<'HOOK'
+#!/bin/sh
+systemctl reload nginx
+HOOK
+sudo chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/50-shelterplan-reload-nginx
+sudo certbot renew --dry-run
 ```
 
-在环境文件中设置相同的真实 `SHELTERPLAN_DOMAIN`，然后渲染密钥映射和站点配置：
+确认续期 dry-run 成功后，证书路径为 `/etc/letsencrypt/live/1.95.74.95/`。检查 snap/systemd 自动续期 timer 正常运行，然后渲染 HTTPS 站点配置：
 
 ```bash
 sudo bash /opt/shelterplan/scripts/install_nginx_config.sh
@@ -172,8 +192,8 @@ sudo bash /opt/shelterplan/scripts/install_nginx_config.sh
 curl -fsS http://127.0.0.1:8000/healthz
 curl -fsS http://127.0.0.1:8080/healthz
 sudo -u shelterplan /opt/shelterplan/.venv/bin/python /opt/shelterplan/scripts/healthcheck_stack.py
-curl -fsS -u shelterplan https://planning.example.com/__a/v2/regions
-curl -fsS -u shelterplan https://planning.example.com/api/c/healthz
+curl -fsS -u shelterplan https://1.95.74.95/__a/v2/regions
+curl -fsS -u shelterplan https://1.95.74.95/api/c/healthz
 ```
 
 `healthcheck_stack.py` 会比较 B capabilities、C regions、A v2 regions 的每个 `region_id -> data_version` 映射，并检查 MCP `get_capabilities` 的固定区域/版本确实属于 B 的来源目录；它还会通过 Streamable HTTP MCP 完成初始化与核心工具发现。Nginx 不代理 B；不要配置公网 B 路由。
@@ -183,7 +203,7 @@ curl -fsS -u shelterplan https://planning.example.com/api/c/healthz
 官方当前流程：先在 AgentArts 自定义接入远程 HTTP MCP，再将该 MCP 添加为单智能体技能，选用带工具调用能力的模型，调试后提交版本并部署为 API。
 
 1. 登录 AgentArts，选择目标空间；在“我的资产 > MCP”选择“创建 MCP > 空白创建”。服务名填 `ShelterPlan`，描述为“调用 Module B 执行 ShelterPlan 灾前评估、灾损、恢复及独立验证；数据状态为 DEMO_ONLY”。
-2. 选择 HTTP，安装方式选 `Streamable HTTP`，服务 URL 填 `https://<你的域名>/mcp`。选择 API Key 鉴权，位置选 Header，参数名为 `X-API-Key`，值粘贴 ECS `SHELTERPLAN_MCP_API_KEY`。安装后等 MCP 状态为“已部署”。AgentArts 访问自建 MCP 要求公网可达，不能填 localhost/私网地址。
+2. 选择 HTTP 下的 `Streamable HTTP`，以表单模式填写服务 URL `https://1.95.74.95/mcp`。鉴权配置选择 API Key，位置 Header、参数名 `X-API-Key`，值从 ECS 环境文件本地复制到控制台密钥框。单击“安装”，在 MCP 列表确认部署成功。AgentArts 需要访问公网 URL，不能填 localhost/私网地址。
 3. 在“开发中心 > 智能体管理 > 单智能体”新建应用，例如“ShelterPlan 规划助手”。选择能调用外部工具的模型（模型卡片需有“工具”能力）；模型须已接入且鉴权状态成功。计费以所选模型、平台/API Key 托管配置为准。
 4. 在单智能体配置提示词中加入以下约束：
 
@@ -191,15 +211,15 @@ curl -fsS -u shelterplan https://planning.example.com/api/c/healthz
    规划工具只有 ShelterPlan MCP。每次新任务先调用 get_capabilities，严格使用返回的 region_id 和 data_version；当前 MCP 实例固定到环境文件配置的默认区域，submit_task 不支持切换其他区域。用户要求其他区域时须说明当前实例范围，不得跨区域混用或改写版本。缺少预算、受损避难所 ID、恢复候选或其他必填参数时先追问，不得编造。submit_task 内部会提交并等待 B job；返回后可调用 get_job 核对终态，再调用 get_result。只引用工具返回的数据，明确写 DEMO_ONLY / PASS_DEMO 不代表现场核验；仅当 optimality_proven=true 时才可称“已证明最优”。
    ```
 
-5. 在“为应用添加技能”中添加刚部署的 `ShelterPlan` MCP，保存配置；在调试区先发起缺少预算的任务，确认 AgentArts 会追问而不是编造，再输入明确参数的任务，确认执行链里出现 `get_capabilities`、`submit_task`、`get_job`、`get_result`。
-6. 调试成功后单击“提交版本”，勾选部署至实例，在“部署智能体”中选择版本与运行时名称。首次部署选择入站身份认证；按平台发布窗口的实际选项配置 API Key（用于调用 AgentArts 应用 API，与 MCP 的 `X-API-Key` 是两把不同密钥）。按需决定日志、指标、调用链，注意它们可能产生云资源费用。
-7. 发布并部署成功后，在应用卡片复制应用 ID；进入“渠道管理/查看 API”或“调用路径”复制该应用真实 API URL。记录实际 `app_id`、`runtime_name`、URL 与 Trace ID；不要把密钥写入仓库或前端。
+5. 在单智能体配置页的“技能”区域，单击 MCP 服务的添加图标，找到已部署的 `ShelterPlan`，选择“添加全部”或逐项添加四个工具，再单击“确定”。调试时先发起缺少预算的任务，确认 AgentArts 会追问而不是编造，再输入明确参数的任务，确认调用详情出现 `get_capabilities`、`submit_task`、`get_job`、`get_result`。
+6. 调试成功后单击“提交版本”，勾选部署至实例。在“部署智能体”中选择版本与运行时名称。首次部署时入站身份认证只能选择一次；如果当前租户提供 API Key 认证，可用于轻量 API 集成，其密钥用于 AgentArts 应用 API，与 MCP 的 `X-API-Key` 是两把不同密钥。日志、指标和调用链可能产生 LTS/AOM/APM 费用，按需决定是否开启。
+7. 发布并部署成功后，在“发布部署”页单击“分享”进入“渠道管理”，再单击“查看API”复制实际 URL；应用卡片“调用路径”可复制 `agent-arts-...` 格式的运行时名称。记录实际应用 ID、runtime name、URL 与 Trace ID；不要把密钥写入仓库或前端。
 
-以上菜单与 MCP 安装类型依据华为云当前官方文档：[自定义接入 MCP](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0136.html)、[为应用添加 MCP 服务](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0021.html)、[选择并配置模型](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0017.html)、[发布并部署应用为 API 服务](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0031.html)。若控制台对租户显示不同的菜单/认证选项，以该账户当前界面和官方链接为准，不要照搬其他版本的字段名。
+以上菜单与 MCP 安装类型依据华为云当前官方文档：[自定义接入 MCP](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0136.html)、[为单智能体添加 MCP 服务](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0021.html)、[选择并配置模型](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0017.html)、[发布并部署应用为 API 服务](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0031.html)。如租户界面提供不同鉴权选项，以当前页面和官方文档为准。
 
 ## 5. AgentArts 应用 API 调用
 
-发布的低代码单智能体应用 API 使用控制台复制的调用路径；当前官方示例路径形态为 `POST /runtimes/{runtime_name}/invocations`。以 AgentArts 实际复制的完整 URL 为准。API Key 鉴权的请求包含 `Authorization: Bearer <AgentArts 应用 API Key>`、`x-hw-agentarts-session-id` 和 JSON `query`。下面只给出环境变量占位符，不是可直接调用的云端 API：
+发布的低代码单智能体应用 API 路径为 `POST /runtimes/{runtime_name}/invocations`。以 AgentArts 实际复制的完整 URL 为准；认证方式必须与部署时所选入站身份认证一致。单智能体请求体使用 `inputs: {"query": "..."}`；下面只给出环境变量占位符，不是可直接调用的云端 API：
 
 ```bash
 export AGENTARTS_APP_URL='从 AgentArts 控制台复制的完整 API URL'
@@ -209,10 +229,10 @@ curl -sS -X POST "$AGENTARTS_APP_URL" \
   -H 'x-hw-agentarts-session-id: shelterplan-acceptance-2026' \
   -H 'Content-Type: application/json' \
   -H 'X-Invoke-Mode: published' \
-  -d '{"query":"请调用 ShelterPlan 工具，先读取可用区域和数据版本；对石岐街道执行一次灾前评估、避难点受损后的灾后恢复。若恢复预算、受损场所或候选措施缺失，请先逐项追问，不得假设。所有数值注明 DEMO_ONLY。"}'
+  -d '{"inputs":{"query":"请调用 ShelterPlan 工具，先读取可用区域和数据版本；对石岐街道执行一次灾前评估、避难点受损后的灾后恢复。若恢复预算、受损场所或候选措施缺失，请先逐项追问，不得假设。所有数值注明 DEMO_ONLY。"}}'
 ```
 
-官方步骤见[通过 API 调用单/多智能体](https://support.huaweicloud.com/bestpractice-agentarts/agentarts_06_0021.html)。该 API Key 属于 AgentArts 应用；不要把它填入 D 浏览器代码，也不要与 MCP `X-API-Key` 混用。
+官方接口说明见[调用工作流/智能体](https://support.huaweicloud.com/api-agentarts/InvokeRuntime.html)。AgentArts API 密钥不要放入 D 浏览器代码，也不要与 MCP `X-API-Key` 混用。
 
 ## 6. 一次真实调用与证据归档
 
@@ -228,15 +248,16 @@ curl -sS -X POST "$AGENTARTS_APP_URL" \
 
 ## 7. 前端与生产 API 边界
 
-- 页面继续由 `frontend/dist` 静态托管，URL 是 `https://<你的域名>/`。`/api/c/*` 由 Nginx 转到 C（端口 8080），`/__a/v2/*` 由 Nginx 转到新增的 C 只读地图适配路由；MapLibre worker 由 Nginx 用原有 `__module_d` URL 指向 Vite 构建产物。Vite 5173 仅供开发，不做生产入口。
+- 页面继续由 `frontend/dist` 静态托管，目标 URL 是 `https://1.95.74.95/`。`/api/c/*` 由 Nginx 转到 C（端口 8080），`/__a/v2/*` 由 Nginx 转到新增的 C 只读地图适配路由；MapLibre worker 由 Nginx 用原有 `__module_d` URL 指向 Vite 构建产物。Vite 5173 仅供开发，不做生产入口。
 - C 对 `/__a/v2/layers/{region}/{layer}` 继续严格限制区域和 manifest 文件路径，并校验 SHA-256；接口不允许切换区域后复用其他区域资产。
 - 未把 D 前端自然语言入口改成 AgentArts。D 仍调用 C 的 `/api/c/v1/...` 接口；若后续要让 D 调用 AgentArts，应由 C 增加服务端代理，API Key 只放 ECS EnvironmentFile/密钥服务，浏览器只访问同源 `/api/...`，禁止把 AgentArts Key 放在 `VITE_*`。
 
 ## 8. 尚需人工操作 / 阻塞项
 
-- 提供/创建 Ubuntu ECS、固定公网 IP、安全组、防火墙和域名 DNS；申请有效 HTTPS 证书。
-- 部署分支 `deployment/agentarts-minimal` 已推送至 `origin`；ECS 可按 3.1 节直接克隆。尚未在 ECS 拉取 LFS 数据、安装依赖或启动服务。
-- 在 ECS 安装运行依赖、拉取 LFS 文件、配置私有环境文件与 Basic Auth、启动 systemd 并验收版本健康检查。
+- 目标 ECS 已确认 Ubuntu 22.04.5，SSH 地址 `1.95.74.95`；公网 80/443 尚未监听/外部不通，安全组规则还未读取。
+- 部署分支 `deployment/agentarts-minimal` 已推送至 `origin`；提交并推送 bootstrap 更新后，在 ECS 执行 3.1 节命令。当前尚未拉取 LFS 数据、安装依赖或启动服务。
+- 先完成内网 B/C/MCP 服务、systemd 和全地区版本检查，再构建并上传 D 静态文件。
+- 开放 TCP 80/443 需单独获批；随后用 IP `shortlived` 证书配置自动续期，再安装 Nginx Basic Auth 与 MCP Key 认证。
 - 开通 AgentArts 租户/空间，接入可用且支持工具调用的付费模型，创建 MCP/智能体、配置两种不同密钥、调试并发布 API。
 - 运行真实云端灾前→受损→恢复请求，保存 AgentArts Trace，读取同一 B `result_id` 并完成数字对照。
-- 当前尚无真实 AgentArts `app_id`、API URL、公网站点 URL或云端端口状态。部署后 ECS 内部端口仍应为 B 8000、C 8080、MCP 8010；公网仅有 HTTPS 443（80 重定向）。
+- 当前尚无真实 AgentArts `app_id`、API URL或运行中的公网站点。部署后 ECS 内部端口应为 B 8000、C 8080、MCP 8010；公网只开放 HTTPS 443 与证书验证/跳转所需 HTTP 80，不开放内部端口。

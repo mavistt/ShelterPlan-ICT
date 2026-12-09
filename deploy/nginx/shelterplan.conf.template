@@ -14,7 +14,14 @@ limit_req_status 429;
 server {
     listen 80;
     server_name ${SHELTERPLAN_DOMAIN};
-    return 301 https://$host$request_uri;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+        default_type text/plain;
+        auth_basic off;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
 }
 
 server {
