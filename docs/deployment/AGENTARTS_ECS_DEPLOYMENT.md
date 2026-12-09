@@ -4,6 +4,13 @@
 
 > 已通过 SSH 元数据和系统信息核实目标为华为云 ECS `ecs-4856.novalocal`（Ubuntu 22.04.5、x86_64、2 vCPU、7.4 GiB RAM、40 GiB 根盘），私网地址 `192.168.0.79`，可用区 `cn-southwest-2e`。只读检查时没有 B/C/MCP、Nginx 或 80/443 监听。内部服务尚未安装，AgentArts 应用和 Trace 也未创建。
 
+## 当前真实部署状态（2026-12-09）
+
+- ECS 上 B、C、MCP 的 systemd 服务已启用并运行，分别仅监听 `127.0.0.1:8000`、`127.0.0.1:8080`、`127.0.0.1:8010`；官方 MCP SDK 初始化、四个工具发现、全部地区 `region_id -> data_version` 一致性检查均已通过。
+- 已通过真实 ECS MCP → C Harness → B Solver → Verifier 完成一次灾前/受损/恢复验收；结果为 `OPTIMAL` / `PASS_DEMO`，证据文件见 `reports/deployment/evidence/ecs_direct_mcp_acceptance_20261209.json`。它不是 AgentArts Trace。
+- 前端原有 `dist` 已传到 `/opt/shelterplan/frontend/dist`；Nginx、TLS 和公网 80/443 尚未配置，所以当前没有可访问的 ECS 页面网址。
+- AgentArts MCP 注册、智能体、应用 API 和 AgentArts Trace 尚未创建；待 80/443 入方向规则获批准并开通公网 HTTPS 后联调。
+
 ## 1. 检查结论
 
 - Module B、C、MCP 分别使用 `127.0.0.1:8000`、`127.0.0.1:8080`、`127.0.0.1:8010`；MCP Streamable HTTP 单端点是 `/mcp`。MCP 没有独立 `/healthz`，本仓库的 `scripts/healthcheck_stack.py` 会用官方 MCP SDK 执行 initialize、tools/list 和 get_capabilities。
@@ -11,7 +18,7 @@
 - D 使用 `/api/c/*` 和 `/__a/v2/*`。之前 C API 代理由 Vite dev/preview 提供，A v2 数据路由由 Vite 插件提供，静态 `vite build` 不包含这些 HTTP 路由。新增 C 只读路由和 Nginx 路由后，正式静态站点沿用相同 URL/JSON 契约。
 - `agent/mcp_server.py` 使用官方 `mcp` Python SDK 的 `streamable-http`，路径为 `/mcp`；现有 `tests/module_c/test_mcp_http.py` 用同一 SDK 的 HTTP 客户端覆盖 initialize、工具发现和调用。AgentArts 公网端仍须按本文实测。
 - `backend/app.py` 与 C API 本身不做用户认证；B API 也有 OpenAPI/Swagger。生产只让三者绑定 loopback，公网只开放 Nginx 443/80。页面使用 Nginx Basic Auth，MCP 使用单独的 `X-API-Key`。
-- Git LFS 跟踪 `data/raw/chn_pop_2025_CN_100m_R2025A_v1.tif`（约 880 MB）和 `data/raw/guangdong-latest.osm.pbf`（约 168 MB）。`data/processed/regions` 还有多个 25–45 MB 的 GeoJSON/Parquet/GraphML 文件。部署须执行 `git lfs pull`，不得清理或重建这些数据及评测报告。
+- Git LFS 跟踪 `data/raw/chn_pop_2025_CN_100m_R2025A_v1.tif`（922,251,437 字节）和 `data/raw/guangdong-latest.osm.pbf`（175,917,900 字节）。本地完整 LFS 原件及评测资产均保留；Ubuntu 源码通过固定 commit 的 codeload 归档部署（包含服务使用的 processed 区域数据，不包含 LFS 原件）。运行时不读取 `data/raw`，本次没有删除、覆盖或重建这些文件。
 - 生产仅安装 B/C 运行依赖：`requirements-b.txt` + `requirements-c.txt`。不要用当前 `requirements-lock.txt` 部署 B/C：其中锁定的 NumPy 2.x、PyArrow 26 与 B 的 `<2`、`<19` 约束不一致。完整 GIS/A 数据生产依赖在运行时并非必需。
 - 已核实 ECS 为 Ubuntu 22.04.5 + Python 3.10；Module B 的依赖约束支持 Python 3.10，部署使用系统 `python3-venv`，不要求升级系统 Python。前端用 Vite 7，构建机需要 Node.js 20.19+ 或 22.12+；Linux 运行站点只需要 Nginx。服务不运行 Windows 专用启动逻辑。
 

@@ -1,0 +1,129 @@
+{
+  "evidence_type": "direct_streamable_mcp_to_module_b_verifier_acceptance",
+  "agentarts_trace": false,
+  "created_at_utc": "2026-12-09T15:32:49Z",
+  "mcp_url_internal": "http://127.0.0.1:8010/mcp",
+  "session_id": "ecs-acceptance-9b785bf9d553",
+  "mcp_tools": [
+    "get_capabilities",
+    "get_job",
+    "get_result",
+    "submit_task"
+  ],
+  "region_id": "shiqi",
+  "data_version": "shelterplan_module_a_v2.0-demo__shiqi",
+  "data_status": "DEMO_ONLY",
+  "task": {
+    "ok": true,
+    "task_type": "disaster_recovery",
+    "task_id": "c-046ebbcf-6b7f-4b7f-86b0-908aa1e872a6",
+    "job_id": "225283fd-f4e5-467f-a049-1773fca401ee",
+    "result_id": "c3cda9fe-1004-4857-87bc-7b829a9034ac",
+    "execution_trace_id": "a7492280-5cf0-440b-8e8f-17988034fcee",
+    "data_version": "shelterplan_module_a_v2.0-demo__shiqi",
+    "data_status": "DEMO_ONLY",
+    "solver_status": "OPTIMAL",
+    "optimality_proven": true,
+    "verification_status": "PASS_DEMO",
+    "duration_ms": 10289.911
+  },
+  "stages": [
+    {
+      "stage_id": "baseline",
+      "result_id": "6a11ac20-1367-44f1-9b82-d3217c707d95",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO"
+    },
+    {
+      "stage_id": "damage",
+      "result_id": "e73ff730-e40f-4445-9678-b7bb9e062c9b",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO"
+    },
+    {
+      "stage_id": "diagnose",
+      "result_id": "e73ff730-e40f-4445-9678-b7bb9e062c9b",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO"
+    },
+    {
+      "stage_id": "recovery",
+      "result_id": "3f95dc60-fa14-4c5e-b964-a2bbfdaa9ed6",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO"
+    },
+    {
+      "stage_id": "compare",
+      "result_id": "3f95dc60-fa14-4c5e-b964-a2bbfdaa9ed6",
+      "solver_status": null,
+      "verification_status": null
+    },
+    {
+      "stage_id": "verify",
+      "result_id": "3f95dc60-fa14-4c5e-b964-a2bbfdaa9ed6",
+      "solver_status": "OPTIMAL",
+      "verification_status": "PASS_DEMO"
+    }
+  ],
+  "harness_tool_calls": [
+    {
+      "tool_name": "submit_task",
+      "status": "ok",
+      "result_id": null
+    },
+    {
+      "tool_name": "get_job",
+      "status": "ok",
+      "result_id": "c3cda9fe-1004-4857-87bc-7b829a9034ac"
+    },
+    {
+      "tool_name": "get_result",
+      "status": "ok",
+      "result_id": "c3cda9fe-1004-4857-87bc-7b829a9034ac"
+    }
+  ],
+  "module_b": {
+    "result_id": "c3cda9fe-1004-4857-87bc-7b829a9034ac",
+    "task_id": "c-046ebbcf-6b7f-4b7f-86b0-908aa1e872a6",
+    "task_type": "disaster_recovery",
+    "data_version": "shelterplan_module_a_v2.0-demo__shiqi",
+    "data_status": "DEMO_ONLY",
+    "solver_status": "OPTIMAL",
+    "optimality_proven": true,
+    "verification_status": "PASS_DEMO",
+    "execution_trace_id": "a7492280-5cf0-440b-8e8f-17988034fcee"
+  },
+  "mcp_get_result_matches": true,
+  "numeric_comparisons": {
+    "served_demand": {
+      "mcp_summary": 11757.966963123275,
+      "module_b": 11757.966963123275,
+      "equal": true
+    },
+    "total_demand": {
+      "mcp_summary": 120343.36288926548,
+      "module_b": 120343.36288926548,
+      "equal": true
+    },
+    "weighted_walk_time_min": {
+      "mcp_summary": 8.637821366456162,
+      "module_b": 8.637821366456162,
+      "equal": true
+    },
+    "baseline_served_demand": {
+      "mcp_summary": 11957.966963123272,
+      "module_b": 11957.966963123272,
+      "equal": true
+    },
+    "damaged_served_demand": {
+      "mcp_summary": 11757.966963123275,
+      "module_b": 11757.966963123275,
+      "equal": true
+    },
+    "recovered_served_demand": {
+      "mcp_summary": 11757.966963123275,
+      "module_b": 11757.966963123275,
+      "equal": true
+    }
+  }
+}
