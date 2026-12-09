@@ -235,7 +235,7 @@ curl -sS -X POST "$AGENTARTS_APP_URL" \
 ## 8. 尚需人工操作 / 阻塞项
 
 - 提供/创建 Ubuntu ECS、固定公网 IP、安全组、防火墙和域名 DNS；申请有效 HTTPS 证书。
-- 将本地部署分支提交并发布到受控 Git 远端，或通过安全发布包传输代码；当前没有推送部署分支。
+- 部署分支 `deployment/agentarts-minimal` 已推送至 `origin`；ECS 可按 3.1 节直接克隆。尚未在 ECS 拉取 LFS 数据、安装依赖或启动服务。
 - 在 ECS 安装运行依赖、拉取 LFS 文件、配置私有环境文件与 Basic Auth、启动 systemd 并验收版本健康检查。
 - 开通 AgentArts 租户/空间，接入可用且支持工具调用的付费模型，创建 MCP/智能体、配置两种不同密钥、调试并发布 API。
 - 运行真实云端灾前→受损→恢复请求，保存 AgentArts Trace，读取同一 B `result_id` 并完成数字对照。
