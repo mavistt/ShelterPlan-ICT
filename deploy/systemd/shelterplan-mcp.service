@@ -1,0 +1,25 @@
+[Unit]
+Description=ShelterPlan Streamable HTTP MCP service
+After=network-online.target shelterplan-b.service
+Requires=shelterplan-b.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=shelterplan
+Group=shelterplan
+WorkingDirectory=/opt/shelterplan
+EnvironmentFile=/etc/shelterplan/shelterplan.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/shelterplan/.venv/bin/python -m agent.mcp_server --transport http --host 127.0.0.1 --port 8010
+Restart=on-failure
+RestartSec=5
+UMask=0027
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/shelterplan/outputs /var/lib/shelterplan
+
+[Install]
+WantedBy=multi-user.target

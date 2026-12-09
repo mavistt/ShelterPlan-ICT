@@ -15,9 +15,9 @@ Design rules
 * State is in memory plus an optional on-disk store; see `agent/state_store.py`
   for exactly what survives a restart and what does not.
 
-Authentication is deliberately out of scope for a local demo: bind to
-127.0.0.1. Deployment (HTTPS, bearer tokens, multi-worker) is an AgentArts
-concern and is marked unverified in docs/module_c/V21_AGENTARTS_MAPPING.md.
+Authentication stays at the Nginx boundary in the production deployment. Keep
+this service on loopback with one worker: session state is process-local, and
+the deployment example does not expose this API directly to the internet.
 """
 from __future__ import annotations
 
@@ -44,6 +44,7 @@ from agent.service import HarnessService
 from agent.state_store import SessionStore
 from agent.structured_runner import StructuredRunner, TurnRecord
 from agent.workflow.dialogue import DialogueState
+from agent.a_v2_api import router as a_v2_router
 
 STATUS_NEEDS_CLARIFICATION = "NEEDS_CLARIFICATION"
 STATUS_RUNNING = "RUNNING"
@@ -963,6 +964,7 @@ def create_app(*, conversation: ConversationService | None = None,
     app = FastAPI(title="ShelterPlan Module C application API", version="2.1.0",
                   description="Stable entry point for the Module D web client.",
                   lifespan=lifespan)
+    app.include_router(a_v2_router)
     app.state.conversation = conversation
     app.add_middleware(
         CORSMiddleware,

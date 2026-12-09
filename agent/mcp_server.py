@@ -69,13 +69,16 @@ def _error_payload(exc: Exception) -> dict[str, Any]:
 
 @mcp.tool()
 def get_capabilities() -> dict[str, Any]:
-    """Return the registered task types, solver bounds and current data admission status.
+    """Return task types, solver bounds, active region/version and data status.
 
-    Call this before planning so you know which task types exist and whether the
-    loaded source is demo-only.
+    Call this before planning so you know which task types exist, which region
+    this MCP instance is pinned to, and whether the loaded source is demo-only.
     """
     try:
-        return {"ok": True, "capabilities": get_service().capabilities()}
+        service = get_service()
+        capabilities = service.capabilities()
+        capabilities["region_id"] = service.config.default_region_id
+        return {"ok": True, "capabilities": capabilities}
     except Exception as exc:  # noqa: BLE001
         return _error_payload(exc)
 

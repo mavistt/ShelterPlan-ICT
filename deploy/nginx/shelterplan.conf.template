@@ -1,0 +1,88 @@
+# Rendered from /opt/shelterplan/deploy/nginx/shelterplan.conf.template.
+# This file is included from nginx's http context (conf.d).
+map_hash_bucket_size 128;
+map $http_x_api_key $shelterplan_mcp_key_valid {
+    default 0;
+    "${SHELTERPLAN_MCP_API_KEY}" 1;
+}
+
+limit_req_zone $binary_remote_addr zone=shelterplan_web:10m rate=10r/s;
+limit_req_zone $binary_remote_addr zone=shelterplan_mcp:10m rate=10r/s;
+limit_conn_zone $binary_remote_addr zone=shelterplan_conn:10m;
+limit_req_status 429;
+
+server {
+    listen 80;
+    server_name ${SHELTERPLAN_DOMAIN};
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    server_name ${SHELTERPLAN_DOMAIN};
+
+    ssl_certificate /etc/letsencrypt/live/${SHELTERPLAN_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${SHELTERPLAN_DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:ShelterPlanTLS:10m;
+    ssl_session_timeout 10m;
+
+    root /opt/shelterplan/frontend/dist;
+    index index.html;
+    client_max_body_size 1m;
+    # D loads several hashed JS chunks and map GeoJSON layers in parallel.
+    limit_req zone=shelterplan_web burst=100 nodelay;
+    limit_conn shelterplan_conn 30;
+
+    auth_basic "ShelterPlan";
+    auth_basic_user_file /etc/nginx/shelterplan.htpasswd;
+
+    # Vite emits the bundled worker at build time; keep the existing D URL.
+    location = /__module_d/maplibre-worker.mjs {
+        alias /opt/shelterplan/frontend/dist/maplibre-gl-worker.mjs;
+        default_type text/javascript;
+        add_header Cache-Control "public, max-age=3600";
+    }
+
+    location = /mcp {
+        auth_basic off;
+        if ($shelterplan_mcp_key_valid = 0) { return 401; }
+        limit_req zone=shelterplan_mcp burst=40 nodelay;
+        client_max_body_size 64k;
+        proxy_pass http://127.0.0.1:8010/mcp;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_request_buffering off;
+        proxy_read_timeout 210s;
+        proxy_send_timeout 30s;
+    }
+    location /mcp/ { return 404; }
+
+    location ^~ /api/c/ {
+        proxy_pass http://127.0.0.1:8080/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 210s;
+        proxy_send_timeout 30s;
+    }
+
+    location ^~ /__a/v2/ {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_buffering off;
+        proxy_read_timeout 120s;
+    }
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

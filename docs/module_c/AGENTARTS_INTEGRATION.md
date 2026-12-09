@@ -1,4 +1,6 @@
-# Module C｜AgentArts 接入说明（下一轮）
+# Module C｜AgentArts 架构背景（早期方案）
+
+> 当前 ECS 部署、MCP API Key Header、AgentArts 控制台发布和验收步骤以 [`docs/deployment/AGENTARTS_ECS_DEPLOYMENT.md`](../deployment/AGENTARTS_ECS_DEPLOYMENT.md) 为准。本文件保留早期工作流设计讨论；其中 Bearer MCP 鉴权和“下一轮/未访问 AgentArts”状态已不作为当前部署操作说明。
 
 本轮不访问 AgentArts、不部署云端。本文给出接入时**只需要做**的事，以及**不要重复做**的事。
 
