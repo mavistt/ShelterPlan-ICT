@@ -95,8 +95,8 @@ npm run build
 ### 3.1 系统依赖、代码和 LFS 数据
 
 ```bash
-git clone --depth 1 --branch deployment/agentarts-minimal https://github.com/mavistt/ShelterPlan-ICT.git /tmp/shelterplan-deployment
-sudo bash /tmp/shelterplan-deployment/scripts/deploy/bootstrap_ecs_services.sh
+curl -fsSL https://raw.githubusercontent.com/mavistt/ShelterPlan-ICT/deployment/agentarts-minimal/scripts/deploy/bootstrap_ecs_services.sh -o /tmp/bootstrap_ecs_services.sh
+sudo bash /tmp/bootstrap_ecs_services.sh
 ```
 
 脚本验证系统与剩余磁盘空间，安装 B/C/MCP 依赖并拉取 Git LFS 文件，使用受限系统账号创建 Python 环境和 systemd 服务，最后执行 `/healthz`、跨区域版本和 MCP SDK 健康检查。安装中断时先查看报错与日志；脚本不会删除或重置已存在的 `/opt/shelterplan` 数据。

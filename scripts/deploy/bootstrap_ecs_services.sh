@@ -10,6 +10,7 @@ readonly ENV_DIR=/etc/shelterplan
 readonly UNIT_DIR=/etc/systemd/system
 readonly BRANCH=deployment/agentarts-minimal
 readonly REPO=https://github.com/mavistt/ShelterPlan-ICT.git
+readonly ARCHIVE=https://codeload.github.com/mavistt/ShelterPlan-ICT/tar.gz
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -23,7 +24,7 @@ source /etc/os-release
 
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-  ca-certificates git git-lfs python3 python3-venv python3-pip python3-dev \
+  ca-certificates git python3 python3-venv python3-pip python3-dev \
   build-essential libgomp1 curl
 
 python3 - <<'PY'
@@ -41,9 +42,26 @@ if ! id shelterplan >/dev/null 2>&1; then
 fi
 
 install -d -o shelterplan -g shelterplan -m 0750 "$APP_ROOT" "$DATA_ROOT" "$DATA_ROOT/trace" "$APP_ROOT/outputs"
-git lfs install --system
-GIT_LFS_SKIP_SMUDGE=1 runuser -u shelterplan -- git clone --depth 1 --branch "$BRANCH" "$REPO" "$APP_ROOT"
-runuser -u shelterplan -- git -C "$APP_ROOT" lfs pull
+# The full Git pack transfer was unreliable from this ECS network. Pin the
+# codeload archive to the deployment branch commit and record its checksum.
+COMMIT="$(git ls-remote "$REPO" "refs/heads/$BRANCH" | awk 'NR == 1 {print $1}')"
+[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail "Could not resolve deployment branch commit."
+ARCHIVE_TMP="$(mktemp /tmp/shelterplan-source.XXXXXX.tar.gz)"
+trap 'rm -f "$ARCHIVE_TMP"' EXIT
+curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+  --connect-timeout 20 --max-time 900 "$ARCHIVE/$COMMIT" -o "$ARCHIVE_TMP"
+chown shelterplan:shelterplan "$ARCHIVE_TMP"
+runuser -u shelterplan -- tar -xzf "$ARCHIVE_TMP" --strip-components=1 -C "$APP_ROOT"
+ARCHIVE_SHA256="$(sha256sum "$ARCHIVE_TMP" | awk '{print $1}')"
+printf 'repository=https://github.com/mavistt/ShelterPlan-ICT\nbranch=%s\ncommit=%s\narchive_sha256=%s\n' \
+  "$BRANCH" "$COMMIT" "$ARCHIVE_SHA256" > "$APP_ROOT/.deployment-source"
+chown shelterplan:shelterplan "$APP_ROOT/.deployment-source"
+chmod 0640 "$APP_ROOT/.deployment-source"
+rm -f "$ARCHIVE_TMP"
+trap - EXIT
+[[ -f "$APP_ROOT/requirements-b.txt" && -f "$APP_ROOT/requirements-c.txt" \
+   && -f "$APP_ROOT/agent/mcp_server.py" && -f "$APP_ROOT/backend/app.py" ]] \
+  || fail "Downloaded source archive is missing expected application files."
 
 python3 - <<'PY'
 import sys

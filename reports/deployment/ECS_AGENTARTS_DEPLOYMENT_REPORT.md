@@ -149,8 +149,8 @@ $env:SHELTERPLAN_B_BASE_URL='http://127.0.0.1:8000'
 Ubuntu ECS 真实 SSH 核查已确认系统为 22.04.5。部署分支提交并推送后，可在现有 root SSH 会话执行内部部署：
 
 ```bash
-git clone --depth 1 --branch deployment/agentarts-minimal https://github.com/mavistt/ShelterPlan-ICT.git /tmp/shelterplan-deployment
-sudo bash /tmp/shelterplan-deployment/scripts/deploy/bootstrap_ecs_services.sh
+curl -fsSL https://raw.githubusercontent.com/mavistt/ShelterPlan-ICT/deployment/agentarts-minimal/scripts/deploy/bootstrap_ecs_services.sh -o /tmp/bootstrap_ecs_services.sh
+sudo bash /tmp/bootstrap_ecs_services.sh
 ```
 
 脚本运行将从 Git LFS 拉下原始数据，安装 Python 3.10 兼容依赖并启用三个 systemd 服务；MCP 随机 key 只保存在 `/etc/shelterplan/shelterplan.env`，输出中不展示。脚本最终执行全地区版本目录检查和 MCP Streamable HTTP SDK 探测。当前命令尚未在 ECS 执行，不能写作部署成功。前端 `dist`、Nginx HTTPS 安装和公网 AgentArts 联调后续进行。
