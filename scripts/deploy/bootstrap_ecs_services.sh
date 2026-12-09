@@ -125,8 +125,20 @@ for unit in shelterplan-b shelterplan-c shelterplan-mcp; do
   }
 done
 
-curl --fail --silent --show-error http://127.0.0.1:8000/healthz >/dev/null
-curl --fail --silent --show-error http://127.0.0.1:8080/healthz >/dev/null
+wait_for_http() {
+  local url="$1"
+  for _ in $(seq 1 60); do
+    if curl --fail --silent "$url" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 2
+  done
+  curl --fail --silent --show-error "$url" >/dev/null || fail "Timed out waiting for $url"
+}
+
+# systemd marks a unit active before Uvicorn has completed import/startup.
+wait_for_http http://127.0.0.1:8000/healthz
+wait_for_http http://127.0.0.1:8080/healthz
 runuser -u shelterplan -- "$APP_ROOT/.venv/bin/python" "$APP_ROOT/scripts/healthcheck_stack.py"
 
 printf '\nActive listeners (expected 127.0.0.1:8000, :8080, :8010 only):\n'
