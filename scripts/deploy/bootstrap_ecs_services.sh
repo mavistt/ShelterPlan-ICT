@@ -11,6 +11,7 @@ readonly UNIT_DIR=/etc/systemd/system
 readonly BRANCH=deployment/agentarts-minimal
 readonly REPO=https://github.com/mavistt/ShelterPlan-ICT.git
 readonly ARCHIVE=https://codeload.github.com/mavistt/ShelterPlan-ICT/tar.gz
+readonly PIP_INDEX_URL="${SHELTERPLAN_PIP_INDEX_URL:-https://pypi.org/simple}"
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -20,7 +21,11 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 source /etc/os-release
 [[ "${ID:-}" == ubuntu && "${VERSION_ID:-}" == "22.04" ]] || fail "Expected the verified Ubuntu 22.04 ECS; found ${PRETTY_NAME:-unknown}."
 [[ "$(uname -m)" == x86_64 ]] || fail "Expected x86_64; found $(uname -m)."
-[[ ! -e "$APP_ROOT" ]] || fail "$APP_ROOT already exists; refusing to replace or reset existing deployment data."
+if [[ -e "$APP_ROOT" ]]; then
+  [[ -f "$APP_ROOT/.deployment-source" ]] || fail "$APP_ROOT already exists without this deployment marker; refusing to replace data."
+  grep -Fxq "branch=$BRANCH" "$APP_ROOT/.deployment-source" || fail "$APP_ROOT belongs to a different deployment; refusing to replace data."
+  printf 'Resuming the matching partial deployment in %s\n' "$APP_ROOT"
+fi
 
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
@@ -41,24 +46,29 @@ if ! id shelterplan >/dev/null 2>&1; then
   useradd --system --gid shelterplan --home-dir /nonexistent --shell /usr/sbin/nologin shelterplan
 fi
 
-install -d -o shelterplan -g shelterplan -m 0750 "$APP_ROOT" "$DATA_ROOT" "$DATA_ROOT/trace" "$APP_ROOT/outputs"
-# The full Git pack transfer was unreliable from this ECS network. Pin the
-# codeload archive to the deployment branch commit and record its checksum.
-COMMIT="$(git ls-remote "$REPO" "refs/heads/$BRANCH" | awk 'NR == 1 {print $1}')"
-[[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail "Could not resolve deployment branch commit."
-ARCHIVE_TMP="$(mktemp /tmp/shelterplan-source.XXXXXX.tar.gz)"
-trap 'rm -f "$ARCHIVE_TMP"' EXIT
-curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
-  --connect-timeout 20 --max-time 900 "$ARCHIVE/$COMMIT" -o "$ARCHIVE_TMP"
-chown shelterplan:shelterplan "$ARCHIVE_TMP"
-runuser -u shelterplan -- tar -xzf "$ARCHIVE_TMP" --strip-components=1 -C "$APP_ROOT"
-ARCHIVE_SHA256="$(sha256sum "$ARCHIVE_TMP" | awk '{print $1}')"
-printf 'repository=https://github.com/mavistt/ShelterPlan-ICT\nbranch=%s\ncommit=%s\narchive_sha256=%s\n' \
-  "$BRANCH" "$COMMIT" "$ARCHIVE_SHA256" > "$APP_ROOT/.deployment-source"
-chown shelterplan:shelterplan "$APP_ROOT/.deployment-source"
-chmod 0640 "$APP_ROOT/.deployment-source"
-rm -f "$ARCHIVE_TMP"
-trap - EXIT
+install -d -o shelterplan -g shelterplan -m 0750 "$DATA_ROOT" "$DATA_ROOT/trace" "$APP_ROOT/outputs"
+if [[ ! -e "$APP_ROOT/.deployment-source" ]]; then
+  install -d -o shelterplan -g shelterplan -m 0750 "$APP_ROOT"
+  # The full Git pack transfer was unreliable from this ECS network. Pin the
+  # codeload archive to the deployment branch commit and record its checksum.
+  COMMIT="$(git ls-remote "$REPO" "refs/heads/$BRANCH" | awk 'NR == 1 {print $1}')"
+  [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || fail "Could not resolve deployment branch commit."
+  ARCHIVE_TMP="$(mktemp /tmp/shelterplan-source.XXXXXX.tar.gz)"
+  trap 'rm -f "$ARCHIVE_TMP"' EXIT
+  curl --fail --location --silent --show-error --retry 3 --retry-all-errors \
+    --connect-timeout 20 --max-time 900 "$ARCHIVE/$COMMIT" -o "$ARCHIVE_TMP"
+  chown shelterplan:shelterplan "$ARCHIVE_TMP"
+  runuser -u shelterplan -- tar -xzf "$ARCHIVE_TMP" --strip-components=1 -C "$APP_ROOT"
+  ARCHIVE_SHA256="$(sha256sum "$ARCHIVE_TMP" | awk '{print $1}')"
+  printf 'repository=https://github.com/mavistt/ShelterPlan-ICT\nbranch=%s\ncommit=%s\narchive_sha256=%s\n' \
+    "$BRANCH" "$COMMIT" "$ARCHIVE_SHA256" > "$APP_ROOT/.deployment-source"
+  chown shelterplan:shelterplan "$APP_ROOT/.deployment-source"
+  chmod 0640 "$APP_ROOT/.deployment-source"
+  rm -f "$ARCHIVE_TMP"
+  trap - EXIT
+else
+  printf 'Preserving source already extracted at %s\n' "$APP_ROOT"
+fi
 [[ -f "$APP_ROOT/requirements-b.txt" && -f "$APP_ROOT/requirements-c.txt" \
    && -f "$APP_ROOT/agent/mcp_server.py" && -f "$APP_ROOT/backend/app.py" ]] \
   || fail "Downloaded source archive is missing expected application files."
@@ -70,8 +80,8 @@ if sys.version_info < (3, 10):
 print(f"Using Python {sys.version.split()[0]}")
 PY
 runuser -u shelterplan -- python3 -m venv "$APP_ROOT/.venv"
-runuser -u shelterplan -- "$APP_ROOT/.venv/bin/python" -m pip install --upgrade --no-cache-dir pip
-runuser -u shelterplan -- "$APP_ROOT/.venv/bin/python" -m pip install --no-cache-dir \
+runuser -u shelterplan -- "$APP_ROOT/.venv/bin/python" -m pip install --index-url "$PIP_INDEX_URL" --upgrade --no-cache-dir pip
+runuser -u shelterplan -- "$APP_ROOT/.venv/bin/python" -m pip install --index-url "$PIP_INDEX_URL" --no-cache-dir \
   -r "$APP_ROOT/requirements-b.txt" -r "$APP_ROOT/requirements-c.txt"
 runuser -u shelterplan -- "$APP_ROOT/.venv/bin/python" -m pip check
 

@@ -96,7 +96,7 @@ npm run build
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/mavistt/ShelterPlan-ICT/deployment/agentarts-minimal/scripts/deploy/bootstrap_ecs_services.sh -o /tmp/bootstrap_ecs_services.sh
-sudo bash /tmp/bootstrap_ecs_services.sh
+sudo env SHELTERPLAN_PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple bash /tmp/bootstrap_ecs_services.sh
 ```
 
 脚本验证系统与剩余磁盘空间，安装 B/C/MCP 依赖并拉取 Git LFS 文件，使用受限系统账号创建 Python 环境和 systemd 服务，最后执行 `/healthz`、跨区域版本和 MCP SDK 健康检查。安装中断时先查看报错与日志；脚本不会删除或重置已存在的 `/opt/shelterplan` 数据。
