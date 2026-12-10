@@ -67,3 +67,52 @@ ECS 源码由 codeload 固定归档部署：应用归档 commit `02ec25571b9d5c8
 3. **真实云端证据**：需要创建后的 AgentArts app/runtime ID、实际 API URL、一次发布 API 调用响应和平台 Trace ID；目前这些值均不存在，不填假值。AgentArts 入站 API key、MCP key 均不得发到聊天或提交到仓库。
 
 AgentArts 文档中确认：自定义远程 MCP 必须公网可达，HTTP 下支持 Streamable HTTP 与 Header API Key；单智能体可添加 MCP 工具，模型需支持工具；部署 API 运行时路径为 `POST /runtimes/{runtime_name}/invocations`，需 `x-hw-agentarts-session-id` 和平台部署认证。详细页面及步骤见 `docs/deployment/AGENTARTS_ECS_DEPLOYMENT.md`。
+
+
+# ShelterPlan ECS / AgentArts live deployment update ? 2026-12-10
+
+This supplement records the actual ECS deployment after the 2026-12-09 report. It supersedes that report's statements that ports 80/443 were unreachable and Nginx/TLS were not installed. No AgentArts console result is inferred from the MCP checks below.
+
+## Live ECS state
+
+- ECS: Huawei Cloud `ecs-4856.novalocal`, Ubuntu 22.04.5, public EIP `1.95.74.95`, private address `192.168.0.79`.
+- systemd services `shelterplan-b`, `shelterplan-c`, `shelterplan-mcp`, `nginx`, and `shelterplan-certbot-renew.timer` are all `active` and `enabled`.
+- B: `127.0.0.1:8000`; C: `127.0.0.1:8080`; MCP: `127.0.0.1:8010/mcp`. These three ports fail public TCP connection tests. Nginx is the only public HTTP listener on ports 80/443.
+- Public TCP/80 and TCP/443 are reachable from the deployment workstation. HTTP redirects to HTTPS; HTTPS serves the D static build with Basic Auth. The MCP path uses a distinct `X-API-Key` header and Nginx rate limiting. B is not reverse-proxied.
+- Public page: `https://1.95.74.95/`. C routes: `/api/c/*` and `/__a/v2/*`. MCP endpoint: `https://1.95.74.95/mcp`.
+- Authenticated requests returned: `/` 200, `/api/c/healthz` 200, `/__a/v2/regions` 200 with 3 regions. Unauthenticated `/` and `/mcp` returned 401. TLS verification succeeded from the deployment workstation.
+- The verified certificate issuer is Let's Encrypt (not staging), valid 2026-12-10 through 2026-12-16 UTC. Certbot 5.11.0's `renew --dry-run` succeeded. A twice-daily systemd timer runs renewal checks and reloads Nginx through a deploy hook. IP certificates use the short-lived six-day profile; renewal must remain enabled.
+- Static build permissions are read-only for `www-data`. The Nginx MCP upstream `Host` is pinned to `127.0.0.1:8010` to satisfy the MCP SDK's loopback Host validation. The former public Host forwarding produced HTTP 421 and is fixed in the template.
+
+## Public MCP ? B ? Verifier acceptance
+
+A genuine HTTPS Streamable HTTP client initialized MCP with protocol `2025-03-26`, discovered `get_capabilities`, `submit_task`, `get_job`, and `get_result`, submitted a disaster-recovery task, polled the job, and retrieved the result. The MCP server reported version `1.30.0`.
+
+Effective recovery run:
+
+- Task `c-e5104b47-b0ac-42ee-ada3-1ff74ca6579b`; job `f3b264c3-79ec-4c66-a3fd-36b4768b33e0`; result `77ed8f3e-da83-4499-9ede-63c8e8764709`; execution trace `0702a4f4-4512-455d-b01f-741c5a6ee061`.
+- Region `shiqi`; data version `shelterplan_module_a_v2.0-demo__shiqi`; data status `DEMO_ONLY`; solver `OPTIMAL`, `optimality_proven=true`, verifier `PASS_DEMO`.
+- All six stages completed: `baseline`, `damage`, `diagnose`, `recovery`, `compare`, `verify`.
+- Baseline served demand: 11,957.966963; damaged: 11,757.966963; recovered: 12,693.718949; recovery gain: 935.751986. The solver selected `HYPOTHETICAL_CAP_01`, `_02`, and `_04`.
+- The acceptance used the repository's declared HYPOTHETICAL assumptions from `configs/module_b_hypothetical.yaml`: eight high-utilization candidate sites, +25% registered capacity per site, one abstract cost unit per site, budget 3, no human confirmation. These are demo assumptions, not construction estimates or field guidance.
+- Six returned numeric fields (served demand, total demand, weighted walk time, baseline, damaged, and recovered served demand) matched the authoritative B result for the same `result_id`. The public map API and B `supported_sources` returned identical region-to-data-version mappings for east_district, shiqi, and xiaolan.
+- Evidence: `reports/deployment/evidence/ecs_public_mcp_recovery_acceptance_20261210.json`. The earlier one-candidate run is retained as `ecs_public_mcp_acceptance_20261210.json`; it completed all stages but selected no option and had zero recovery gain.
+
+This is real public MCP-to-B traffic, **not an AgentArts Trace**. `agentarts_trace` is explicitly `false` in both evidence files.
+
+## AgentArts remains unconfigured
+
+No AgentArts app/agent/runtime was created or published from this workspace. Application ID, runtime name, published API URL, API call result, and AgentArts Trace ID are therefore not available and are intentionally blank. The workspace has no authenticated AgentArts console connector; the ECS only has the SSH credential, and its IAM agency metadata endpoint returned 401. The backend and MCP are ready for the official remote-MCP setup once the account console and a tool-capable model are available:
+
+1. In AgentArts, create a custom remote MCP service using Streamable HTTP URL `https://1.95.74.95/mcp` and Header API Key authentication. Enter the ECS MCP key from the local ignored `.env` as `X-API-Key`; do not reuse it as the AgentArts published-API key.
+2. Test and add the four discovered tools to a single agent; select a model enabled for tool calls.
+3. Create/submit a version and deploy/publish it as an API using the current console workflow. Only then record the console-issued app/runtime/API identifiers and call the published runtime API.
+4. Save the platform's actual Trace and compare its `get_result` output with the same B `result_id`. Do not label this direct MCP acceptance as an AgentArts Trace.
+
+Official references: [remote custom MCP](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0136.html), [add MCP tools to an agent](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0021.html), [tool-capable models](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0017.html), [publish an API](https://support.huaweicloud.com/lowcode-agentarts/agentarts_05_0031.html), and [invoke a published runtime](https://support.huaweicloud.com/api-agentarts/InvokeRuntime.html).
+
+## Local secret handling and regression state
+
+The existing local `F:\ShelterPlan-ICT-main\.env` now also contains `SHELTERPLAN_MCP_API_KEY`, `SHELTERPLAN_WEB_USER`, and `SHELTERPLAN_WEB_PASSWORD`; values were not printed or committed. The ECS copy remains in `/etc/shelterplan/shelterplan.env` with root-only permissions. No AgentArts API key or cloud credential was added.
+
+Latest ECS `scripts/healthcheck_stack.py`: `status=ok`; B/C/MCP versions agree for all three regions. Earlier regression run on this workstation: frontend 57 tests passed and Vite build succeeded; targeted Module B/C pytest had 27 passed and 55 known failures (manifest/hash expectation mismatch and a Shiqi `OPTIMAL`/`FEASIBLE` expectation); full pytest collection was blocked by missing local pandas/geopandas. The current ECS healthcheck and public HTTP/MCP acceptance pass; the full backend suite was not represented as passing.

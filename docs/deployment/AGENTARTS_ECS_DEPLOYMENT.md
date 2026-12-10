@@ -268,3 +268,12 @@ curl -sS -X POST "$AGENTARTS_APP_URL" \
 - 开通 AgentArts 租户/空间，接入可用且支持工具调用的付费模型，创建 MCP/智能体、配置两种不同密钥、调试并发布 API。
 - 运行真实云端灾前→受损→恢复请求，保存 AgentArts Trace，读取同一 B `result_id` 并完成数字对照。
 - 当前尚无真实 AgentArts `app_id`、API URL或运行中的公网站点。部署后 ECS 内部端口应为 B 8000、C 8080、MCP 8010；公网只开放 HTTPS 443 与证书验证/跳转所需 HTTP 80，不开放内部端口。
+
+
+## 2026-12-10: actual ECS status
+
+The live site is `https://1.95.74.95/` (Basic Auth; local credentials are in the ignored workspace `.env`). The public MCP endpoint is `https://1.95.74.95/mcp` with the separate `X-API-Key` value from that `.env`. B/C/MCP remain loopback-only at 8000/8080/8010; Nginx listens on 80/443. A trusted Let's Encrypt IP certificate is installed with a six-day lifetime, Certbot 5.11.0, a passing renewal dry run, and an enabled twice-daily timer.
+
+Public HTTPS checks returned 200 for the authenticated D page, `/api/c/healthz`, and `/__a/v2/regions`; the unauthenticated page and MCP returned 401. The public Streamable HTTP MCP path completed a six-stage disaster-recovery request through B and Verifier, with all six key numeric values matching the B result and all three region-version mappings matching. Its evidence is `reports/deployment/evidence/ecs_public_mcp_recovery_acceptance_20261210.json` and is explicitly not an AgentArts Trace.
+
+AgentArts app/runtime/API identifiers and a platform Trace remain unavailable until the user completes the authenticated AgentArts console configuration described above; no values are fabricated.
